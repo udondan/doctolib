@@ -1,0 +1,16 @@
+[package]
+name = "doctolib-core"
+version = "0.0.0"
+description = "Client for Doctolib used by the doctolib CLI and MCP server (unofficial, not affiliated with Doctolib)"
+readme = "README.md"
+keywords = ["doctolib", "appointments"]
+categories = ["api-bindings"]
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
