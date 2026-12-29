@@ -172,7 +172,10 @@ async fn reports_what_never_gets_an_answer() {
     assert_eq!(error.status(), "invalid_input");
     assert_eq!(server.count(), 0);
 
-    server.config.timeout = Duration::from_nanos(1);
+    // Nothing accepts the connection, so there is never an answer.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.config.base_url = format!("http://{}", silent.local_addr().unwrap());
+    server.config.timeout = Duration::from_millis(100);
     let error = server.client().keywords("x").await.unwrap_err();
     assert_eq!(error.status(), "timeout");
 
