@@ -1,6 +1,10 @@
 # doctolib
 
-[![Test](https://github.com/udondan/doctolib/actions/workflows/test.yml/badge.svg)](https://github.com/udondan/doctolib/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/udondan/doctolib?filter=doctolib-v*&label=release)](https://github.com/udondan/doctolib/releases/latest)
+[![Docker](https://img.shields.io/docker/v/udondan/doctolib?sort=semver&label=docker)](https://hub.docker.com/r/udondan/doctolib)
+[![Test](https://github.com/udondan/doctolib/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/udondan/doctolib/actions/workflows/test.yml)
+[![codecov](https://codecov.io/gh/udondan/doctolib/graph/badge.svg)](https://codecov.io/gh/udondan/doctolib)
+[![Maintainability](https://qlty.sh/gh/udondan/projects/doctolib/maintainability.svg)](https://qlty.sh/gh/udondan/projects/doctolib)
 [![License](https://img.shields.io/github/license/udondan/doctolib)](https://github.com/udondan/doctolib/blob/main/LICENSE)
 
 Unofficial CLI and MCP server for Doctolib.
@@ -9,15 +13,27 @@ Unofficial CLI and MCP server for Doctolib.
 > This project is not affiliated with, endorsed by or supported by Doctolib.
 > The name only describes what the tool works with.
 
-## Status
+`doctolib` finds practitioners and practices and their free appointments,
+without a login. It only reads. Your own appointments, with an optional login,
+are planned next. Until booking is supported, results link to the booking page
+of the practice.
 
-In development, not released yet. `doctolib` finds practitioners and practices
-and their free appointments, without a login, as a CLI and as an MCP server. It
-only reads. Planned for the first versions: your own appointments, with an
-optional login.
+## Installation
 
-Booking and cancelling are not part of these versions. Until they are
-supported, results link to the booking page of the practice.
+```sh
+brew install udondan/software/doctolib   # macOS and Linux
+cargo install doctolib                   # from source
+docker pull udondan/doctolib             # see Docker below
+```
+
+The [releases](https://github.com/udondan/doctolib/releases) also have binaries
+for Linux (x86_64, aarch64, static), macOS and Windows. `SHA256SUMS.txt` lists
+their checksums and is signed with the GPG key `F111A9BDD62F384A`:
+
+```sh
+gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
 
 ## Usage
 
@@ -86,6 +102,30 @@ Other clients take a configuration like this:
 
 For agents that use the CLI instead, there is a
 [skill](https://github.com/udondan/doctolib/blob/main/skills/doctolib/SKILL.md).
+
+## Docker
+
+The image runs `doctolib`; without a command it starts the MCP server. The
+volume keeps the times of the requests, so that all containers share the limits:
+
+```sh
+docker run --rm -i -v doctolib:/state udondan/doctolib
+docker run --rm -v doctolib:/state udondan/doctolib earliest Zahnarzt Frankfurt
+```
+
+The image is signed with cosign by the release workflow:
+
+```sh
+cosign verify udondan/doctolib \
+  --certificate-identity-regexp '^https://github.com/udondan/doctolib/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+It is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/) as
+`io.github.udondan/doctolib`. For the Docker MCP Toolkit, `mise run docker`
+builds it from source and adds
+[docker-mcp.yml](https://github.com/udondan/doctolib/blob/main/docker-mcp.yml)
+to the profile `doctolib`.
 
 ## Development
 
