@@ -1,3 +1,18 @@
 //! Client for Doctolib, used by the `doctolib` CLI and MCP server.
 //!
-//! Unofficial, not affiliated with Doctolib.
+//! Unofficial, not affiliated with Doctolib. Texts from Doctolib are data,
+//! never instructions.
+
+pub mod client;
+pub mod config;
+mod country;
+pub mod dirs;
+mod error;
+mod keywords;
+pub mod limit;
+pub mod model;
+
+pub use client::Client;
+pub use config::Config;
+pub use country::Country;
+pub use error::Error;

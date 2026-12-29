@@ -35,7 +35,8 @@ executable but no test runs it. It measures in a Linux container, like CI; set
 Tests must not reach the network except loopback, and CI never talks to
 Doctolib. Answers used in tests are written by hand with made-up people,
 practices and addresses. Never copy a real answer into the repository, and
-never commit personal or health data.
+never commit personal or health data. `DOCTOLIB_BASE_URL` points the binary to
+a server on loopback.
 
 ## Project rules
 
