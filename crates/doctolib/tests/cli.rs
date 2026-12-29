@@ -74,22 +74,22 @@ fn rejects_unusable_arguments() {
 }
 
 #[test]
-fn reports_an_invalid_log_level() {
+fn reports_a_log_it_cannot_write() {
     let state = tempfile::tempdir().unwrap();
-    let output = command(
-        state.path(),
-        "http://127.0.0.1:1",
-        &["-o", "text", "keywords", "x"],
-    )
-    .env("DOCTOLIB_LOG", "doctolib=loud")
-    .output()
-    .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.starts_with("error: invalid DOCTOLIB_LOG"),
-        "{stderr}"
-    );
+    for (level, message) in [
+        ("doctolib=loud", "error: invalid DOCTOLIB_LOG"),
+        ("debug", "error: cannot open the log file"),
+    ] {
+        let args = ["-o", "text", "keywords", "x"];
+        let output = command(state.path(), "http://127.0.0.1:1", &args)
+            .env("DOCTOLIB_LOG", level)
+            .env("DOCTOLIB_LOG_FILE", state.path().join("missing/log"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with(message), "{stderr}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
