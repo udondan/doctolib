@@ -1,5 +1,7 @@
 //! The countries whose Doctolib the client can talk to.
 
+use crate::model::{Area, Place};
+
 /// A country with its own Doctolib site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -21,6 +23,23 @@ impl Country {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Germany => "de",
+        }
+    }
+
+    /// The whole country.
+    pub(crate) fn place(self) -> Place {
+        match self {
+            Self::Germany => Place {
+                name: "Deutschland".to_owned(),
+                latitude: 51.2,
+                longitude: 10.4,
+                area: Area {
+                    south: 47.2,
+                    north: 55.1,
+                    west: 5.8,
+                    east: 15.1,
+                },
+            },
         }
     }
 

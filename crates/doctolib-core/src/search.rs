@@ -180,7 +180,7 @@ impl Client {
                 name: text.to_owned(),
             };
             let found = self.search_keyword(&keyword, &place, query).await?;
-            if found.total > 0 {
+            if found.total > 0 || self.is_slug(&keyword).await? {
                 return Ok(found);
             }
         }
@@ -188,6 +188,18 @@ impl Client {
             return Err(Error::NotFound(format!("no speciality fits {text:?}")));
         };
         self.search_keyword(keyword, &place, query).await
+    }
+
+    /// Whether there is anybody with `keyword` in the country. Doctolib
+    /// answers alike to an unknown slug and to a search without results.
+    async fn is_slug(&self, keyword: &Keyword) -> Result<bool, Error> {
+        let everybody = SearchQuery {
+            page: 1,
+            ..SearchQuery::default()
+        };
+        let country = self.country.place();
+        let found = self.search_keyword(keyword, &country, &everybody).await?;
+        Ok(found.total > 0)
     }
 
     async fn search_keyword(

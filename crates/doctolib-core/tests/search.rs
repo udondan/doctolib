@@ -14,7 +14,7 @@ fn answer(parts: &Parts, body: &str) -> Response {
     Json(match parts.uri.path() {
         "/search" => places(parts.uri.query().unwrap()),
         "/patient-health-search/api/v1/autocomplete" => keywords(body["query"].as_str().unwrap()),
-        "/patient-health-search/api/v1/hcp/search" => found(body["keyword"].as_str().unwrap()),
+        "/patient-health-search/api/v1/hcp/search" => found(&body),
         _ => profile(),
     })
     .into_response()
@@ -43,14 +43,19 @@ fn keywords(text: &str) -> Value {
             { "slug": "kinderhautarzt", "name": "Kinderhautarzt" },
             { "slug": "hautarzt", "name": "Hautarzt / Dermatologe" },
         ]),
-        "zahnmedizin" | "zahn" => json!([{ "slug": "prophylaxe", "name": "Prophylaxe" }]),
+        "zahnmedizin" | "zahn" | "seltenes-fach" => {
+            json!([{ "slug": "prophylaxe", "name": "Prophylaxe" }])
+        }
         _ => json!([]),
     };
     json!({ "searchEntries": entries, "profiles": [] })
 }
 
-fn found(keyword: &str) -> Value {
-    if keyword == "zahn" {
+fn found(body: &Value) -> Value {
+    // Nobody at the place, but in the country.
+    let place = &body["location"]["place"]["name"];
+    let elsewhere = body["keyword"] == "seltenes-fach" && *place != "Deutschland";
+    if body["keyword"] == "zahn" || elsewhere {
         return json!({ "total": 0, "healthcareProviders": [] });
     }
     json!({ "total": 41, "healthcareProviders": [
@@ -183,6 +188,10 @@ async fn tries_a_slug_before_the_best_guess() {
     let client = server.client();
     let result = client.search(&query("zahnmedizin")).await.unwrap();
     assert_eq!(result.speciality.slug, "zahnmedizin");
+    // The slug exists, only nobody at the place.
+    let result = client.search(&query("seltenes-fach")).await.unwrap();
+    assert_eq!(result.speciality.slug, "seltenes-fach");
+    assert_eq!(result.total, 0);
     // There is no such slug, so the first suggestion is searched.
     let result = client.search(&query("zahn")).await.unwrap();
     assert_eq!(result.speciality.slug, "prophylaxe");
