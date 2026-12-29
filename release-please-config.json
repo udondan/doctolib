@@ -83,14 +83,12 @@
   "packages": {
     "crates/doctolib-core": {
       "component": "doctolib-core",
-      "release-as": "0.1.0",
       "exclude-paths": [
         "crates/doctolib-core/tests"
       ]
     },
     "crates/doctolib": {
       "component": "doctolib",
-      "release-as": "0.1.0",
       "exclude-paths": [
         "crates/doctolib/tests"
       ],
