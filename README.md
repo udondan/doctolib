@@ -12,11 +12,9 @@ Unofficial CLI and MCP server for Doctolib.
 ## Status
 
 In development, not released yet. `doctolib` finds practitioners and practices
-and their free appointments, without a login. Planned for the first versions, all
-read-only:
-
-- list your own appointments, with an optional login
-- the same as MCP tools, with `doctolib mcp`
+and their free appointments, without a login, as a CLI and as an MCP server. It
+only reads. Planned for the first versions: your own appointments, with an
+optional login.
 
 Booking and cancelling are not part of these versions. Until they are
 supported, results link to the booking page of the practice.
@@ -62,6 +60,29 @@ to the times of the requests, so each is looked up once. Map data ©
 [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 `-v` and `-vv` log the requests to stderr, without the search terms.
+
+## MCP server
+
+`doctolib mcp` serves the same functions as MCP tools on stdin and stdout:
+`doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots` and
+`doctolib_keywords`. For Claude Code:
+
+```sh
+claude mcp add doctolib -- doctolib mcp
+```
+
+Other clients take a configuration like this:
+
+```json
+{
+  "mcpServers": {
+    "doctolib": { "command": "doctolib", "args": ["mcp"] }
+  }
+}
+```
+
+For agents that use the CLI instead, there is a
+[skill](https://github.com/udondan/doctolib/blob/main/skills/doctolib/SKILL.md).
 
 ## Development
 

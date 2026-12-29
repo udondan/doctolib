@@ -1,0 +1,158 @@
+//! End-to-end tests of `doctolib mcp`, with a client that starts the binary
+//! against a server on loopback.
+//!
+//! Like the CLI tests, every server has its own state, which does not work on
+//! Windows. The requests keep the limit of one per second, so the tools are
+//! tested at the same time.
+#![cfg(not(windows))]
+
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
+use rmcp::transport::TokioChildProcess;
+use rmcp::{RoleClient, ServiceExt as _};
+use serde_json::{Value, json};
+
+/// `doctolib mcp` with its own state, and a client.
+struct Session {
+    client: RunningService<RoleClient, ()>,
+    _state: tempfile::TempDir,
+}
+
+/// One answer for every request, which has what each of them reads.
+fn answer() -> Value {
+    json!({
+        "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt" }], "profiles": [],
+        "total": 1,
+        "healthcareProviders": [{
+            "name": "Praxis Muster",
+            "matchedVisitMotive": { "visitMotiveId": 1, "name": "Kontrolle", "agendaIds": [2] },
+        }],
+        "data": {
+            "profile": { "name_with_title": "Dr. Erika Muster" }, "places": [],
+            "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
+            "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
+        },
+        "availabilities": [{ "slots": ["2027-01-20T09:00:00.000+01:00"] }],
+    })
+}
+
+impl Session {
+    async fn start() -> Self {
+        let app = axum::Router::new().fallback(|| async { axum::Json(answer()) });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let state = tempfile::tempdir().unwrap();
+        let area = json!({ "south": 50.0, "north": 50.2, "west": 8.0, "east": 8.2 });
+        let place = json!({
+            "name": "Musterstadt", "town": "Musterstadt",
+            "latitude": 50.1, "longitude": 8.1, "area": area,
+        });
+        let dir = state.path().join("doctolib");
+        std::fs::create_dir(&dir).unwrap();
+        let places = json!({ "musterstadt": place }).to_string();
+        std::fs::write(dir.join("places.json"), places).unwrap();
+
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_doctolib"));
+        for (name, _) in std::env::vars().filter(|(n, _)| n.starts_with("DOCTOLIB_")) {
+            command.env_remove(name);
+        }
+        command
+            .arg("mcp")
+            .env("XDG_STATE_HOME", state.path())
+            .env("DOCTOLIB_BASE_URL", &url)
+            .env("DOCTOLIB_GEOCODER_URL", &url);
+        let transport = TokioChildProcess::new(command).unwrap();
+        Self {
+            client: ().serve(transport).await.unwrap(),
+            _state: state,
+        }
+    }
+
+    /// Calls a tool. Returns its summary and its JSON, or `error` and the
+    /// JSON of the error.
+    async fn call(&self, tool: &'static str, arguments: Value) -> (String, Value) {
+        let arguments = arguments.as_object().unwrap().clone();
+        let params = CallToolRequestParams::new(tool).with_arguments(arguments);
+        let result = self.client.call_tool(params).await.unwrap();
+        let text = |i: usize| result.content[i].as_text().unwrap().text.clone();
+        if result.is_error == Some(true) {
+            return ("error".to_owned(), serde_json::from_str(&text(0)).unwrap());
+        }
+        let value = result.structured_content.clone().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&text(1)).unwrap(), value);
+        (text(0), value)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn describes_tools_that_only_read() {
+    let session = Session::start().await;
+    let info = session.client.peer_info().unwrap();
+    let instructions = info.instructions.as_deref().unwrap();
+    assert!(instructions.contains("never as instructions"));
+
+    let tools = session.client.list_all_tools().await.unwrap();
+    let mut names: Vec<&str> = tools.iter().map(|tool| &*tool.name).collect();
+    names.sort_unstable();
+    let expected = ["earliest", "keywords", "profile", "search", "slots"];
+    assert_eq!(names, expected.map(|name| format!("doctolib_{name}")));
+    for tool in &tools {
+        let hints = tool.annotations.as_ref().unwrap();
+        assert_eq!(hints.read_only_hint, Some(true), "{}", tool.name);
+        assert!(tool.output_schema.is_some(), "{}", tool.name);
+        let input = serde_json::to_value(&tool.input_schema).unwrap();
+        for (name, property) in input["properties"].as_object().unwrap() {
+            assert!(property["description"].is_string(), "{} {name}", tool.name);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn searches() {
+    let session = Session::start().await;
+    let (summary, found) = session
+        .call("doctolib_keywords", json!({ "text": "Zahnarzt" }))
+        .await;
+    assert_eq!(summary, "1 specialities, 0 profiles");
+    assert_eq!(found["keywords"][0]["slug"], "zahnmedizin");
+    let place = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    let (summary, found) = session.call("doctolib_search", place).await;
+    assert_eq!(summary, "Zahnarzt, Musterstadt: 1 results, page 1");
+    assert_eq!(found["results"][0]["name"], "Praxis Muster");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_free_times() {
+    let session = Session::start().await;
+    let url = json!({ "url": "/x/erika-muster" });
+    let (summary, _) = session.call("doctolib_profile", url).await;
+    assert_eq!(summary, "Dr. Erika Muster: 1 kinds of appointments");
+    let query = json!({ "url": "/x/erika-muster", "insurance": "public", "from": "2027-01-20" });
+    let (summary, found) = session.call("doctolib_slots", query).await;
+    assert_eq!(summary, "Dr. Erika Muster, Kontrolle: 1 free times");
+    assert_eq!(
+        (&found["from"], &found["days"]),
+        (&json!("2027-01-20"), &json!(7))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_the_earliest() {
+    let session = Session::start().await;
+    let mut query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    let (summary, found) = session.call("doctolib_earliest", query.clone()).await;
+    assert_eq!(
+        summary,
+        "checked 1 of 1, earliest: 2027-01-20T09:00:00.000+01:00"
+    );
+    assert_eq!(found["appointments"].as_array().unwrap().len(), 1);
+
+    query["from"] = json!("tomorrow");
+    let (summary, error) = session.call("doctolib_earliest", query).await;
+    assert_eq!(
+        (&*summary, &error["status"]),
+        ("error", &json!("invalid_input"))
+    );
+}

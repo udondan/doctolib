@@ -17,7 +17,8 @@ const MIN_DAYS: u32 = 2;
 const MAX_CHECK: usize = 50;
 
 /// The kind of insurance of the patient.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Insurance {
     Public,
     Private,
