@@ -38,6 +38,10 @@ practices and addresses. Never copy a real answer into the repository, and
 never commit personal or health data. `DOCTOLIB_BASE_URL` and
 `DOCTOLIB_GEOCODER_URL` point the binary to a server on loopback.
 
+The tests compare the MCP tools with
+`crates/doctolib/tests/data/mcp-tools.json`; after a change, check the new list
+and run them with `DOCTOLIB_UPDATE_GOLDEN=1`.
+
 ## Project rules
 
 - For now, the tool only reads. Don't add code that books, changes or cancels
@@ -60,3 +64,10 @@ Commit messages and pull request titles follow
 
 Pull requests are merged by squash, with the pull request title as the commit
 message. Allowed scopes are `doctolib-core`, `doctolib` and `deps`.
+
+release-please writes the release notes of each crate from the changes to its
+files outside `tests/`. When a change belongs to one crate but also touches the
+other, name that crate as scope; it then appears in the notes of that crate
+only. The tags of a release start `publish.yml`, which publishes the crates, the
+binaries, the Docker image, the entry in the MCP Registry and the Homebrew
+formula.

@@ -12,6 +12,9 @@ use rmcp::transport::TokioChildProcess;
 use rmcp::{RoleClient, ServiceExt as _};
 use serde_json::{Value, json};
 
+/// The tool list that clients see. `DOCTOLIB_UPDATE_GOLDEN=1` rewrites it.
+const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/mcp-tools.json");
+
 /// `doctolib mcp` with its own state, and a client.
 struct Session {
     client: RunningService<RoleClient, ()>,
@@ -93,9 +96,9 @@ async fn describes_tools_that_only_read() {
     let instructions = info.instructions.as_deref().unwrap();
     assert!(instructions.contains("never as instructions"));
 
-    let tools = session.client.list_all_tools().await.unwrap();
-    let mut names: Vec<&str> = tools.iter().map(|tool| &*tool.name).collect();
-    names.sort_unstable();
+    let mut tools = session.client.list_all_tools().await.unwrap();
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    let names: Vec<&str> = tools.iter().map(|tool| &*tool.name).collect();
     let expected = ["earliest", "keywords", "profile", "search", "slots"];
     assert_eq!(names, expected.map(|name| format!("doctolib_{name}")));
     for tool in &tools {
@@ -107,6 +110,16 @@ async fn describes_tools_that_only_read() {
             assert!(property["description"].is_string(), "{} {name}", tool.name);
         }
     }
+
+    let list = serde_json::to_string_pretty(&tools).unwrap() + "\n";
+    if std::env::var_os("DOCTOLIB_UPDATE_GOLDEN").is_some() {
+        std::fs::write(GOLDEN, &list).unwrap();
+    }
+    let golden = std::fs::read_to_string(GOLDEN).unwrap();
+    assert_eq!(
+        list, golden,
+        "the tool list changed, check it and rerun with DOCTOLIB_UPDATE_GOLDEN=1"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,0 +1,7 @@
+.git/
+.github/
+.claude/
+.qlty/
+target/
+lcov.info
+DOCKERHUB.md
