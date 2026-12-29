@@ -118,8 +118,13 @@ impl Limiter {
     pub fn block(&self, retry_after: Option<Duration>) -> Error {
         let wait = retry_after.map_or(self.limits.block, |time| time.clamp(self.limits.block, DAY));
         let until = Timestamp::now() + wait;
-        let stored = self.update(|state| state.blocked_until = Some(until));
-        stored.err().unwrap_or(Error::Blocked { until })
+        // A longer block from an earlier refusal stays.
+        let stored = self.update(|state| {
+            let until = state.blocked_until.map_or(until, |old| old.max(until));
+            state.blocked_until = Some(until);
+            until
+        });
+        stored.map_or_else(|error| error, |until| Error::Blocked { until })
     }
 
     /// Changes the state, under the lock of all processes.

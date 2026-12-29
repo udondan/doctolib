@@ -78,7 +78,7 @@ impl Client {
         self.limiter.wait().await?;
         let response = request.send().await.map_err(Error::from_reqwest)?;
         let status = response.status();
-        tracing::debug!(path, %status, "response");
+        tracing::info!(path, %status, "response");
         if refused(&response) {
             return Err(self.limiter.block(retry_after(&response)));
         }

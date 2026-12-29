@@ -104,7 +104,7 @@ async fn processes_share_the_limit() {
     };
     let (json, text) = tokio::join!(
         start(&["keywords", "Geheim"]),
-        start(&["-vv", "-o", "text", "keywords", "Geheim"])
+        start(&["-v", "-o", "text", "keywords", "Geheim"])
     );
     let found: Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(found["keywords"][0]["slug"], "zahnmedizin");
