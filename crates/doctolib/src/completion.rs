@@ -25,9 +25,8 @@ bash:
   echo 'eval "$(doctolib completion bash)"' \
     > ~/.local/share/bash-completion/completions/doctolib
 
-zsh:
-  printf '%s\n' '#compdef doctolib' 'eval "$(doctolib completion zsh)"' \
-    > "${fpath[1]}/_doctolib"
+zsh, which has to run compinit before this line:
+  echo 'eval "$(doctolib completion zsh)"' >> ~/.zshrc
 
 fish:
   mkdir -p ~/.config/fish/completions
@@ -39,6 +38,7 @@ elvish:
   echo 'eval (doctolib completion elvish | slurp)' >> ~/.config/elvish/rc.elv
 
 PowerShell:
+  New-Item -ItemType Directory -Force (Split-Path $PROFILE) | Out-Null
   Add-Content $PROFILE 'doctolib completion powershell | Out-String | Invoke-Expression'"#;
 
 /// The program that the scripts complete and call, found on the `PATH`.
@@ -49,6 +49,10 @@ const BIN: &str = "doctolib";
 /// tab, also when `_doctolib` loads the script with `eval` or `source`.
 const ZSH_AUTOLOAD: &str =
     r#"if (( ${funcstack[(Ie)_doctolib]} )); then _clap_dynamic_completer_doctolib "$@"; fi"#;
+
+/// The script for PowerShell. The one of `clap_complete` runs the typed line,
+/// so that completing `doctolib > file` overwrites the file.
+const POWERSHELL: &str = include_str!("completion.ps1");
 
 /// The shells with completion scripts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -98,18 +102,6 @@ fn shell_name(value: &str) -> &str {
         .unwrap_or(name)
 }
 
-impl Shell {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Bash => "bash",
-            Self::Elvish => "elvish",
-            Self::Fish => "fish",
-            Self::Powershell => "powershell",
-            Self::Zsh => "zsh",
-        }
-    }
-}
-
 /// Answers a completion request of a script and exits, if [`VAR`] is set.
 /// Returns otherwise.
 pub(crate) fn complete(command: fn() -> clap::Command) {
@@ -122,9 +114,13 @@ pub(crate) fn complete(command: fn() -> clap::Command) {
 
 /// Writes the completion script for the shell.
 pub(crate) fn script(shell: Shell, out: &mut impl io::Write) -> io::Result<()> {
+    if let Shell::Powershell = shell {
+        return out.write_all(POWERSHELL.as_bytes());
+    }
+    let name = shell.to_possible_value().expect("no shell is hidden");
     let shells = Shells::builtins();
     let completer = shells
-        .completer(shell.name())
+        .completer(name.get_name())
         .expect("clap_complete supports every shell of Shell");
     completer.write_registration(VAR, BIN, BIN, BIN, out)?;
     if let Shell::Zsh = shell {
@@ -170,6 +166,16 @@ mod tests {
             assert!(text.contains("doctolib"), "{shell:?}");
             assert_eq!(text.contains("funcstack"), *shell == Shell::Zsh);
         }
+    }
+
+    #[test]
+    fn never_runs_the_line_in_powershell() {
+        let mut out = Vec::new();
+        script(Shell::Powershell, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("Invoke-Expression"), "{text}");
+        assert!(text.contains(&format!("$env:{VAR} = ")), "{text}");
+        assert!(text.contains(&format!("-CommandName {BIN} ")), "{text}");
     }
 
     #[test]
