@@ -12,6 +12,12 @@ pub enum Error {
     /// Input that cannot be used, found before any request.
     #[error("{0}")]
     InvalidInput(String),
+    /// Several kinds of appointments fit.
+    #[error("several kinds of appointments fit, choose one of: {}", candidates.join("; "))]
+    AmbiguousReason { candidates: Vec<String> },
+    /// No kind of appointment fits.
+    #[error("no such kind of appointment can be booked online, there are: {}", candidates.join("; "))]
+    UnknownReason { candidates: Vec<String> },
     /// The service refused a request, now or earlier, so nothing is sent for
     /// a while.
     #[error("{service} refuses requests from here, the next one is allowed after {until}")]
@@ -54,6 +60,8 @@ impl Error {
     pub fn status(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
+            Self::AmbiguousReason { .. } => "ambiguous_reason",
+            Self::UnknownReason { .. } => "unknown_reason",
             Self::Blocked { .. } => "blocked",
             Self::LimitReached { .. } => "limit_reached",
             Self::State(_) => "state_error",
@@ -73,6 +81,12 @@ impl Error {
             retry_after: match self {
                 Self::Blocked { until, .. } | Self::LimitReached { until, .. } => Some(*until),
                 _ => None,
+            },
+            candidates: match self {
+                Self::AmbiguousReason { candidates } | Self::UnknownReason { candidates } => {
+                    candidates.clone()
+                }
+                _ => Vec::new(),
             },
         }
     }

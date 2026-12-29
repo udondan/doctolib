@@ -10,7 +10,8 @@ use std::io::{self, IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
 use clap::{ArgAction, Args, Parser, Subcommand};
-use doctolib_core::{Client, Config, Country, SearchQuery};
+use doctolib_core::{Client, Config, Country, SearchQuery, SlotsQuery};
+use jiff::civil::Date;
 
 use crate::output::Format;
 
@@ -56,25 +57,92 @@ enum Command {
     /// The place is looked up on OpenStreetMap, which gets the text of the
     /// place and nothing else.
     Search {
-        /// The speciality, like `Zahnarzt`, or its slug from `keywords`.
-        speciality: String,
-        /// A town, a postal code or an address.
-        place: String,
-        /// Only who speaks this language, a code like `en`. Can be repeated.
-        #[arg(long = "language", value_name = "CODE")]
-        languages: Vec<String>,
-        /// Only who offers video consultations.
-        #[arg(long)]
-        telehealth: bool,
+        #[command(flatten)]
+        search: SearchArgs,
         /// The page of the results.
         #[arg(long, default_value_t = 1)]
         page: u32,
+    },
+    /// List the free appointments of a profile.
+    Slots {
+        /// The address of the profile, as printed by `search`.
+        url: String,
+        /// The kind of appointment: its number or a part of its name, as
+        /// printed by `profile`. Not needed if there is only one.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Only what can be booked with this kind of insurance.
+        #[arg(long, value_enum)]
+        insurance: Option<Insurance>,
+        /// The first day, like 2027-01-31. Default: today.
+        #[arg(long)]
+        from: Option<Date>,
+        /// The number of days, 1 to 15.
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+    },
+    /// Find the earliest free appointments with a speciality at a place.
+    ///
+    /// Checks the first practitioners of the search, with one request each,
+    /// for the kind of appointment that Doctolib picks for the search. The
+    /// others can have earlier appointments.
+    Earliest {
+        #[command(flatten)]
+        search: SearchArgs,
+        /// How many practitioners to check, 1 to 50.
+        #[arg(long, default_value_t = 10)]
+        check: usize,
+        /// The first day, like 2027-01-31. Default: today.
+        #[arg(long)]
+        from: Option<Date>,
     },
     /// Show the practices of a profile, and what can be booked online.
     Profile {
         /// The address of the profile, as printed by `search`.
         url: String,
     },
+}
+
+#[derive(Debug, Args)]
+struct SearchArgs {
+    /// The speciality, like `Zahnarzt`, or its slug from `keywords`.
+    speciality: String,
+    /// A town, a postal code or an address.
+    place: String,
+    /// Only who speaks this language, a code like `en`. Can be repeated.
+    #[arg(long = "language", value_name = "CODE")]
+    languages: Vec<String>,
+    /// Only who offers video consultations.
+    #[arg(long)]
+    telehealth: bool,
+}
+
+impl SearchArgs {
+    fn query(self, page: u32) -> SearchQuery {
+        SearchQuery {
+            speciality: self.speciality,
+            place: self.place,
+            languages: self.languages,
+            telehealth: self.telehealth,
+            page,
+        }
+    }
+}
+
+/// The kind of insurance of the patient.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Insurance {
+    Public,
+    Private,
+}
+
+impl From<Insurance> for doctolib_core::Insurance {
+    fn from(insurance: Insurance) -> Self {
+        match insurance {
+            Insurance::Public => Self::Public,
+            Insurance::Private => Self::Private,
+        }
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -111,22 +179,35 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             let result = client()?.keywords(&text).await?;
             output::show(&result, format, out, text::keywords)
         }
-        Command::Search {
-            speciality,
-            place,
-            languages,
-            telehealth,
-            page,
-        } => {
-            let query = SearchQuery {
-                speciality,
-                place,
-                languages,
-                telehealth,
-                page,
-            };
-            let result = client()?.search(&query).await?;
+        Command::Search { search, page } => {
+            let result = client()?.search(&search.query(page)).await?;
             output::show(&result, format, out, text::search)
+        }
+        Command::Slots {
+            url,
+            reason,
+            insurance,
+            from,
+            days,
+        } => {
+            let query = SlotsQuery {
+                url,
+                reason,
+                insurance: insurance.map(Into::into),
+                from,
+                days,
+            };
+            let result = client()?.slots(&query).await?;
+            output::show(&result, format, out, text::slots)
+        }
+        Command::Earliest {
+            search,
+            check,
+            from,
+        } => {
+            let query = search.query(1);
+            let result = client()?.earliest(&query, check, from).await?;
+            output::show(&result, format, out, text::earliest)
         }
         Command::Profile { url } => {
             let result = client()?.profile(&url).await?;

@@ -1,0 +1,224 @@
+//! Free appointments, with answers written by hand.
+
+mod common;
+
+use axum::Json;
+use axum::http::request::Parts;
+use axum::response::{IntoResponse as _, Response};
+use common::Server;
+use doctolib_core::{Client, Error, Insurance, SearchQuery, SlotsQuery};
+use jiff::civil::{Date, date};
+use serde_json::{Value, json};
+
+const DAY: Date = date(2027, 1, 20);
+
+fn answer(parts: &Parts, _: &str) -> Response {
+    let query = parts.uri.query().unwrap_or_default();
+    Json(match parts.uri.path() {
+        "/search" => json!([{
+            "name": "Musterstadt", "display_name": "Musterstadt", "lat": "50.1", "lon": "8.1",
+            "boundingbox": ["50.0", "50.2", "8.0", "8.2"],
+        }]),
+        "/patient-health-search/api/v1/autocomplete" => json!({
+            "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt" }], "profiles": [],
+        }),
+        "/patient-health-search/api/v1/hcp/search" => page(query),
+        "/availabilities.json" => availabilities(query),
+        _ => profile(),
+    })
+    .into_response()
+}
+
+/// Two pages with practitioners, then an empty one, although there are more.
+fn page(query: &str) -> Value {
+    let provider = |id: u64| {
+        json!({
+            "name": format!("Praxis {id}"), "references": { "practiceId": 3 },
+            "matchedVisitMotive": { "visitMotiveId": id, "name": "Kontrolle", "agendaIds": [id] },
+        })
+    };
+    let providers = match query {
+        "page=0" => json!([provider(1), provider(2), { "name": "Ohne Termine" }]),
+        "page=1" => json!([provider(4), provider(5)]),
+        _ => json!([]),
+    };
+    json!({ "total": 9, "healthcareProviders": providers })
+}
+
+fn availabilities(query: &str) -> Value {
+    let day = |slots: Value| json!({ "date": "2027-01-20", "slots": slots });
+    if query.contains("visit_motive_ids=1&") {
+        json!({ "availabilities": [day(json!([])), day(json!([]))],
+            "next_slot": "2027-01-25T09:00:00.000+01:00" })
+    } else if query.contains("visit_motive_ids=2&") {
+        json!({ "availabilities": [
+            day(json!(["2027-01-20T09:00:00.000+01:00", "2027-01-20T10:00:00.000+01:00"])),
+            day(json!([{ "start_date": "2027-01-21T09:00:00.000+01:00", "steps": [] }])),
+        ] })
+    } else if query.contains("visit_motive_ids=5&") {
+        json!({ "availabilities": [], "next_slot": "soon" })
+    } else {
+        json!({ "availabilities": [], "reason": "not_opened_availability" })
+    }
+}
+
+fn profile() -> Value {
+    let motive = |id: u64, name: &str, insurance: &str| json!({ "id": id, "name": name, "configurations": [{ "insurance": insurance }] });
+    json!({ "data": {
+        "profile": { "name_with_title": "Dr. Erika Muster" }, "places": [],
+        "visit_motives": [
+            motive(1, "Kontrolle", "public"),
+            motive(2, "Kontrolle mit Reinigung", "private"),
+            { "id": 4, "name": "Beratung" },
+        ],
+        "agendas": [
+            { "id": 10, "practice_id": 3, "visit_motive_ids": [1, 2] },
+            { "id": 11, "practice_id": 7, "visit_motive_ids": [2, 4] },
+        ],
+    } })
+}
+
+fn slots(url: &str, reason: Option<&str>) -> SlotsQuery {
+    SlotsQuery {
+        url: url.to_owned(),
+        reason: reason.map(str::to_owned),
+        from: Some(DAY),
+        days: 1,
+        ..SlotsQuery::default()
+    }
+}
+
+fn dentists() -> SearchQuery {
+    SearchQuery {
+        speciality: "Zahnarzt".to_owned(),
+        place: "Musterstadt".to_owned(),
+        ..SearchQuery::default()
+    }
+}
+
+/// The query of the last request.
+fn last(server: &Server) -> String {
+    let requests = server.requests.lock().unwrap();
+    requests.last().unwrap().0.uri.query().unwrap().to_owned()
+}
+
+/// The numbers of the kinds of appointments an error offers, and its status.
+async fn offered(client: &Client, query: &SlotsQuery) -> (String, Vec<String>) {
+    let body = client.slots(query).await.unwrap_err().body();
+    let ids = body.candidates.iter();
+    let ids = ids.map(|c| c.split(' ').next().unwrap().to_owned());
+    (body.status, ids.collect())
+}
+
+#[tokio::test]
+async fn lists_the_free_times() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let mut query = slots("/x/erika-muster", Some("reinigung"));
+    let found = client.slots(&query).await.unwrap();
+    assert_eq!(found.name, "Dr. Erika Muster");
+    assert_eq!(found.visit_reason.id, 2);
+    // Doctolib answers with at least two days; only one was asked for.
+    assert_eq!(found.slots.len(), 2);
+    let next = "2027-01-21T09:00:00.000+01:00";
+    assert_eq!(found.next_slot.as_deref(), Some(next));
+    assert!(!found.not_yet_open);
+    assert_eq!(
+        last(&server),
+        "start_date=2027-01-20&visit_motive_ids=2&agenda_ids=10-11&practice_ids=3-7&limit=2"
+    );
+    query.days = 2;
+    query.insurance = Some(Insurance::Private);
+    let found = client.slots(&query).await.unwrap();
+    assert_eq!(found.slots[2], next);
+    assert_eq!(found.next_slot, None);
+    assert!(last(&server).ends_with("&insurance_sector=private"));
+
+    let found = client.slots(&slots("/x/erika-muster", Some("4"))).await;
+    assert!(found.unwrap().not_yet_open);
+}
+
+#[tokio::test]
+async fn starts_today() {
+    let server = Server::start(answer).await;
+    let mut query = slots("/x/erika-muster", Some("1"));
+    query.from = None;
+    let found = server.client().slots(&query).await.unwrap();
+    let zone = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    let today = || zone.to_datetime(jiff::Timestamp::now()).date();
+    assert!(found.from == today() || found.from.tomorrow().unwrap() == today());
+    assert!(found.next_slot.is_some());
+}
+
+#[tokio::test]
+async fn chooses_the_kind_of_appointment() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let offers = |status: &str, ids: &[&str]| {
+        let ids = ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        (status.to_owned(), ids)
+    };
+    let mut query = slots("/x/erika-muster", None);
+    let all = offers("ambiguous_reason", &["1", "2", "4"]);
+    assert_eq!(offered(&client, &query).await, all);
+    query.reason = Some("kontr".to_owned());
+    let several = offers("ambiguous_reason", &["1", "2"]);
+    assert_eq!(offered(&client, &query).await, several);
+    query.reason = Some("Röntgen".to_owned());
+    let none = offers("unknown_reason", &["1", "2", "4"]);
+    assert_eq!(offered(&client, &query).await, none);
+
+    // The whole name wins over a part of another one.
+    query.reason = Some("kontrolle".to_owned());
+    assert_eq!(client.slots(&query).await.unwrap().visit_reason.id, 1);
+
+    // Only what fits the insurance; one kind does not name any.
+    query.reason = None;
+    query.insurance = Some(Insurance::Public);
+    let public = offers("ambiguous_reason", &["1", "4"]);
+    assert_eq!(offered(&client, &query).await, public);
+
+    // Only what the practice of the address offers.
+    query.url = "/x/erika-muster?pid=practice-3&x=1".to_owned();
+    assert_eq!(client.slots(&query).await.unwrap().visit_reason.id, 1);
+    assert!(last(&server).contains("&practice_ids=3&"));
+}
+
+#[tokio::test]
+async fn finds_the_earliest_appointments() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let found = client.earliest(&dentists(), 3, Some(DAY)).await.unwrap();
+    assert_eq!((found.total, found.checked), (9, 3));
+    let shown = found.appointments.iter();
+    let shown: Vec<_> = shown
+        .map(|a| (&*a.practitioner.name, &a.time[..10]))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Praxis 2", "2027-01-20"), ("Praxis 1", "2027-01-25")]
+    );
+
+    // The next page has one without appointments and one with a broken time.
+    let found = client.earliest(&dentists(), 4, None).await.unwrap();
+    assert_eq!((found.checked, found.appointments.len()), (4, 2));
+    let error = client.earliest(&dentists(), 9, None).await.unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer { .. }), "{error}");
+}
+
+#[tokio::test]
+async fn refuses_numbers_out_of_range() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    for days in [0, 16] {
+        let mut query = slots("/x/erika-muster", None);
+        query.days = days;
+        let error = client.slots(&query).await.unwrap_err();
+        assert_eq!(error.status(), "invalid_input");
+    }
+    for check in [0, 51] {
+        let error = client.earliest(&dentists(), check, None).await.unwrap_err();
+        assert_eq!(error.status(), "invalid_input");
+    }
+    assert_eq!(server.count(), 0);
+}

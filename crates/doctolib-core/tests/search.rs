@@ -258,13 +258,13 @@ async fn reads_a_profile() {
     assert_eq!(found.url, format!("{}{path}", server.config.base_url));
     assert_eq!(found.practices[0].ids, [3]);
     assert_eq!(found.practices[0].name, None);
-    let [control, advice] = &found.visit_reasons[..] else {
+    // The others are disabled or in no calendar.
+    let [control] = &found.visit_reasons[..] else {
         panic!("{found:?}")
     };
     assert_eq!(control.insurances, ["private", "public"]);
     assert_eq!(control.agenda_ids, [20, 21]);
     assert_eq!(control.practice_ids, [3]);
-    assert_eq!(advice.insurances, [""; 0]);
     assert!(
         received(&server)[0]
             .0

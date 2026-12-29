@@ -1,6 +1,7 @@
 //! What the client returns, for output as JSON or YAML.
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 /// What a text can be searched with.
@@ -139,6 +140,58 @@ pub struct VisitReason {
     pub practice_ids: Vec<u64>,
 }
 
+/// The free appointments of a profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Slots {
+    /// The name of the practitioner or the practice.
+    pub name: String,
+    pub visit_reason: ReasonName,
+    /// The first day.
+    pub from: Date,
+    /// The number of days.
+    pub days: u32,
+    /// The free times on these days, in the local time of the practice.
+    pub slots: Vec<String>,
+    /// The first free time after these days, if Doctolib names one.
+    pub next_slot: Option<String>,
+    /// Whether the practice has not opened these days for booking yet, which
+    /// is not the same as fully booked.
+    pub not_yet_open: bool,
+    /// The page on Doctolib, where appointments are booked.
+    pub url: String,
+}
+
+/// A kind of appointment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReasonName {
+    pub id: u64,
+    pub name: String,
+}
+
+/// The earliest free appointments with a speciality at a place.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Earliest {
+    /// The speciality that was searched.
+    pub speciality: Keyword,
+    pub place: Place,
+    /// How many practitioners there are.
+    pub total: u64,
+    /// How many of them were checked. The others can have earlier
+    /// appointments.
+    pub checked: usize,
+    /// The earliest appointment of each practitioner that has one, the
+    /// earliest first.
+    pub appointments: Vec<Appointment>,
+}
+
+/// The earliest free appointment of a practitioner.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Appointment {
+    /// In the local time of the practice.
+    pub time: String,
+    pub practitioner: SearchResult,
+}
+
 /// An error for machines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ErrorBody {
@@ -148,4 +201,7 @@ pub struct ErrorBody {
     /// When requests are allowed again, if the error is about that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<Timestamp>,
+    /// What fits, if the error is about a choice.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
 }

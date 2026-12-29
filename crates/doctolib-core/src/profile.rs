@@ -78,7 +78,8 @@ impl Place {
 }
 
 impl Motive {
-    /// `None` if no calendar has such appointments.
+    /// `None` if no calendar has such appointments, or if they are disabled
+    /// for every insurance.
     fn reason(self, agendas: &[Agenda]) -> Option<VisitReason> {
         let agendas = agendas
             .iter()
@@ -88,14 +89,17 @@ impl Motive {
             .unzip();
         practice_ids.sort_unstable();
         practice_ids.dedup();
-        let enabled = self.configurations.into_iter().flatten();
-        let mut insurances: Vec<String> = enabled
-            .filter(|configuration| configuration.disabled != Some(true))
+        let mut configurations = self.configurations.unwrap_or_default();
+        let specified = !configurations.is_empty();
+        configurations.retain(|configuration| configuration.disabled != Some(true));
+        let bookable = !agenda_ids.is_empty() && (configurations.is_empty() != specified);
+        let mut insurances: Vec<String> = configurations
+            .into_iter()
             .filter_map(|configuration| configuration.insurance)
             .collect();
         insurances.sort_unstable();
         insurances.dedup();
-        (!agenda_ids.is_empty()).then(|| VisitReason {
+        bookable.then(|| VisitReason {
             id: self.id,
             name: full_name(&[self.name]),
             insurances,

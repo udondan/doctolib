@@ -12,9 +12,9 @@ Unofficial CLI and MCP server for Doctolib.
 ## Status
 
 In development, not released yet. `doctolib` finds practitioners and practices
-and shows what they offer online. Planned for the first versions, all read-only:
+and their free appointments, without a login. Planned for the first versions, all
+read-only:
 
-- the earliest free appointments, without a login
 - list your own appointments, with an optional login
 - the same as MCP tools, with `doctolib mcp`
 
@@ -30,11 +30,22 @@ doctolib keywords Zahnarzt
 doctolib search Zahnarzt "Frankfurt am Main" --language en
 # the practices and the kinds of appointments of a profile
 doctolib profile https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+# its free appointments of one kind in the next two weeks
+doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster \
+  --reason Kontrolle --insurance public --days 14
+# the earliest free appointments of the first 20 dentists
+doctolib earliest Zahnarzt "Frankfurt am Main" --check 20
 ```
 
 `search` prints 20 results per page; `--page` shows the next ones and
 `--telehealth` only video consultations. The search cannot filter by the kind of
 insurance; `profile` shows it for each kind of appointment.
+
+`earliest` needs a request for each practitioner and so checks only the first
+ones of the search, 10 by default and at most 50. The others can have earlier
+appointments. It looks at the kind of appointment that Doctolib picks for the
+search, which can be for one kind of insurance only; `slots` lists the others.
+Times are in the local time of the practice.
 
 The output is text on a terminal and JSON otherwise; `-o text`, `-o json` and
 `-o yaml` choose the format. Errors have a stable `status`, like `blocked`.
