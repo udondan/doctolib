@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/udondan/doctolib"
+authors = ["Daniel Schroeder"]
+
+# The library crate uses regular version requirements, so its users don't run
+# into version conflicts. The doctolib binary declares its own dependencies
+# with exact versions. Cargo.lock pins every build.
+[workspace.dependencies]
+doctolib-core = { path = "crates/doctolib-core", version = "0.0.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
