@@ -1,17 +1,65 @@
-//! Runs the built binary.
+//! Runs the built binary against a server on loopback.
+//!
+//! Every test has its own state through `XDG_STATE_HOME`. Windows takes the
+//! directory from the system instead, so the tests do not run there.
+#![cfg(not(windows))]
 
+use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-fn doctolib(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_doctolib"))
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+fn command(state: &Path, url: &str, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_doctolib"));
+    for (name, _) in std::env::vars().filter(|(n, _)| n.starts_with("DOCTOLIB_")) {
+        command.env_remove(name);
+    }
+    command
         .args(args)
+        .env("XDG_STATE_HOME", state)
+        .env("DOCTOLIB_BASE_URL", url);
+    command
+}
+
+/// Runs the binary without a server.
+fn offline(args: &[&str]) -> Output {
+    let state = tempfile::tempdir().unwrap();
+    command(state.path(), "http://127.0.0.1:1", args)
         .output()
         .unwrap()
 }
 
+/// Runs the binary while the server of the test answers.
+async fn run(mut command: Command) -> Output {
+    tokio::task::spawn_blocking(move || command.output().unwrap())
+        .await
+        .unwrap()
+}
+
+/// A server with one answer, and the times of its requests.
+async fn serve(status: StatusCode, body: Value) -> (String, Arc<Mutex<Vec<Instant>>>) {
+    let times = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&times);
+    let app = axum::Router::new().fallback(move || async move {
+        seen.lock().unwrap().push(Instant::now());
+        (status, axum::Json(body))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, times)
+}
+
+fn dentist() -> Value {
+    json!({ "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt" }], "profiles": [] })
+}
+
 #[test]
 fn prints_the_version() {
-    let output = doctolib(&["--version"]);
+    let output = offline(&["--version"]);
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -20,11 +68,68 @@ fn prints_the_version() {
 }
 
 #[test]
-fn runs_without_arguments() {
-    assert!(doctolib(&[]).status.success());
+fn rejects_unusable_arguments() {
+    assert_eq!(offline(&[]).status.code(), Some(2));
+    assert_eq!(offline(&["--unknown"]).status.code(), Some(2));
 }
 
 #[test]
-fn rejects_unknown_arguments() {
-    assert_eq!(doctolib(&["--unknown"]).status.code(), Some(2));
+fn reports_an_invalid_log_level() {
+    let state = tempfile::tempdir().unwrap();
+    let output = command(
+        state.path(),
+        "http://127.0.0.1:1",
+        &["-o", "text", "keywords", "x"],
+    )
+    .env("DOCTOLIB_LOG", "doctolib=loud")
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("error: invalid DOCTOLIB_LOG"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn processes_share_the_limit() {
+    let state = tempfile::tempdir().unwrap();
+    let (url, times) = serve(StatusCode::OK, dentist()).await;
+    let file = state.path().join("doctolib.log");
+    let start = |args: &[&str]| {
+        let mut command = command(state.path(), &url, args);
+        command.env("DOCTOLIB_LOG_FILE", &file);
+        run(command)
+    };
+    let (json, text) = tokio::join!(
+        start(&["keywords", "Geheim"]),
+        start(&["-vv", "-o", "text", "keywords", "Geheim"])
+    );
+    let found: Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(found["keywords"][0]["slug"], "zahnmedizin");
+    assert_eq!(text.stdout, b"zahnmedizin  Zahnarzt\n");
+    let log = String::from_utf8(text.stderr).unwrap();
+    assert!(
+        log.contains("autocomplete") && !log.contains("Geheim"),
+        "{log}"
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), log);
+    let times = times.lock().unwrap();
+    let gap = times[1].duration_since(times[0]);
+    assert!(gap > Duration::from_millis(700), "{gap:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_stops_the_next_process() {
+    let state = tempfile::tempdir().unwrap();
+    let (url, times) = serve(StatusCode::FORBIDDEN, json!({})).await;
+    for _ in 0..2 {
+        let output = run(command(state.path(), &url, &["keywords", "x"])).await;
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["status"], "blocked");
+        assert!(error["retry_after"].is_string());
+    }
+    assert_eq!(times.lock().unwrap().len(), 1);
 }
