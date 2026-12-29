@@ -120,6 +120,8 @@ async fn lists_the_free_times() {
     assert_eq!(found.visit_reason.id, 2);
     // Doctolib answers with at least two days; only one was asked for.
     assert_eq!(found.slots.len(), 2);
+    let next = "2027-01-21T09:00:00.000+01:00";
+    assert_eq!(found.next_slot.as_deref(), Some(next));
     assert!(!found.not_yet_open);
     assert_eq!(
         last(&server),
@@ -128,7 +130,8 @@ async fn lists_the_free_times() {
     query.days = 2;
     query.insurance = Some(Insurance::Private);
     let found = client.slots(&query).await.unwrap();
-    assert_eq!(found.slots[2], "2027-01-21T09:00:00.000+01:00");
+    assert_eq!(found.slots[2], next);
+    assert_eq!(found.next_slot, None);
     assert!(last(&server).ends_with("&insurance_sector=private"));
 
     let found = client.slots(&slots("/x/erika-muster", Some("4"))).await;

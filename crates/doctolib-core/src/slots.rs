@@ -200,7 +200,11 @@ impl Client {
         };
         let from = query.from.unwrap_or_else(|| self.today());
         let answer = self.availabilities(&calendars, from, query.days).await?;
-        let days = answer.availabilities.into_iter().take(query.days as usize);
+        let mut days = answer.availabilities.into_iter();
+        let slots = days.by_ref().take(query.days as usize);
+        let slots = slots.flat_map(|day| day.slots).map(Slot::time).collect();
+        // For a single day, Doctolib answers with the next one as well.
+        let later = days.flat_map(|day| day.slots).map(Slot::time).next();
         Ok(Slots {
             visit_reason: ReasonName {
                 id: reason.id,
@@ -209,10 +213,8 @@ impl Client {
             name: profile.name,
             from,
             days: query.days,
-            slots: days
-                .flat_map(|day| day.slots.into_iter().map(Slot::time))
-                .collect(),
-            next_slot: answer.next_slot,
+            slots,
+            next_slot: later.or(answer.next_slot),
             not_yet_open: answer.reason.as_deref() == Some("not_opened_availability"),
             url: profile.url,
         })
