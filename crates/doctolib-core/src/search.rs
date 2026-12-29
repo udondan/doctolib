@@ -1,0 +1,212 @@
+//! Searches practitioners and practices at a place.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::keywords::full_name;
+use crate::model::{Address, Keyword, MatchedReason, Place, Search, SearchResult};
+use crate::{Client, Country, Error, language};
+
+const PATH: &str = "/patient-health-search/api/v1/hcp/search";
+
+/// What to search.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchQuery {
+    /// A speciality, by its name or its slug.
+    pub speciality: String,
+    /// A town, a postal code or an address.
+    pub place: String,
+    /// Only practitioners who speak one of these languages, codes like `en`.
+    pub languages: Vec<String>,
+    /// Only practitioners with video consultations.
+    pub telehealth: bool,
+    /// The page, from 1.
+    pub page: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    total: u64,
+    healthcare_providers: Vec<Provider>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Provider {
+    title: Option<String>,
+    first_name: Option<String>,
+    name: Option<String>,
+    speciality: Option<Speciality>,
+    location: Option<Location>,
+    languages: Option<Vec<String>>,
+    link: Option<String>,
+    references: Option<References>,
+    matched_visit_motive: Option<Motive>,
+    online_booking: Option<OnlineBooking>,
+}
+
+#[derive(Deserialize)]
+struct Speciality {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Location {
+    address: Option<String>,
+    zipcode: Option<String>,
+    city: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct References {
+    practice_id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Motive {
+    visit_motive_id: Option<u64>,
+    name: Option<String>,
+    allow_new_patients: Option<bool>,
+    agenda_ids: Option<Vec<u64>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OnlineBooking {
+    agenda_ids: Option<Vec<u64>>,
+    telehealth: Option<bool>,
+}
+
+impl Provider {
+    fn result(self, client: &Client) -> SearchResult {
+        let booking = self.online_booking.unwrap_or(OnlineBooking {
+            agenda_ids: None,
+            telehealth: None,
+        });
+        let address = self.location.map(|location| Address {
+            street: location.address,
+            zipcode: location.zipcode,
+            city: location.city,
+        });
+        SearchResult {
+            name: full_name(&[self.title, self.first_name, self.name]),
+            speciality: self.speciality.and_then(|speciality| speciality.name),
+            address: address.unwrap_or_default(),
+            languages: (self.languages.into_iter().flatten())
+                .map(language::from_doctolib)
+                .collect(),
+            telehealth: booking.telehealth.unwrap_or(false),
+            visit_reason: self
+                .matched_visit_motive
+                .and_then(|motive| motive.reason(booking.agenda_ids)),
+            practice_id: self.references.and_then(|r| r.practice_id),
+            url: self.link.and_then(|link| client.url(&link)),
+        }
+    }
+}
+
+impl Motive {
+    /// The kind of appointment, in its own calendars or else in `agenda_ids`.
+    fn reason(self, agenda_ids: Option<Vec<u64>>) -> Option<MatchedReason> {
+        Some(MatchedReason {
+            id: self.visit_motive_id?,
+            name: full_name(&[self.name]),
+            new_patients: self.allow_new_patients,
+            agenda_ids: self.agenda_ids.or(agenda_ids).unwrap_or_default(),
+        })
+    }
+}
+
+/// Whether `text` is the slug of the speciality or one of its names, like
+/// `Hautarzt` of `Hautarzt / Dermatologe`.
+fn names(keyword: &Keyword, text: &str) -> bool {
+    let text = text.to_lowercase();
+    let name = keyword.name.to_lowercase();
+    keyword.slug == text || name == text || name.split('/').any(|part| part.trim() == text)
+}
+
+/// Whether `text` could be a slug, like `zahnmedizin`.
+fn like_slug(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Value {
+    let mut filters = json!({});
+    if !query.languages.is_empty() {
+        let codes = query.languages.iter();
+        let codes: Vec<String> = codes.map(|code| language::to_doctolib(code)).collect();
+        filters["languages"] = json!(codes);
+    }
+    if query.telehealth {
+        filters["telehealth"] = json!(true);
+    }
+    let area = place.area;
+    json!({
+        "keyword": slug,
+        "location": { "place": {
+            "name": place.name,
+            "country": country.code(),
+            "type": "locality",
+            "viewport": {
+                "northeast": { "lat": area.north, "lng": area.east },
+                "southwest": { "lat": area.south, "lng": area.west },
+            },
+            "gpsPoint": { "lat": place.latitude, "lng": place.longitude },
+        } },
+        "filters": filters,
+    })
+}
+
+impl Client {
+    /// One page of the practitioners and practices with a speciality at a
+    /// place.
+    pub async fn search(&self, query: &SearchQuery) -> Result<Search, Error> {
+        if query.page == 0 {
+            return Err(Error::InvalidInput("the first page is 1".to_owned()));
+        }
+        let text = query.speciality.trim();
+        let keywords = self.keywords(text).await?.keywords;
+        let exact = keywords.iter().find(|keyword| names(keyword, text));
+        let place = self.place(&query.place).await?;
+        // Doctolib finds specialities by name only, so a slug is tried as it
+        // is before the best guess.
+        if exact.is_none() && like_slug(text) {
+            let keyword = Keyword {
+                slug: text.to_owned(),
+                name: text.to_owned(),
+            };
+            let found = self.search_keyword(&keyword, &place, query).await?;
+            if found.total > 0 {
+                return Ok(found);
+            }
+        }
+        let Some(keyword) = exact.or(keywords.first()) else {
+            return Err(Error::NotFound(format!("no speciality fits {text:?}")));
+        };
+        self.search_keyword(keyword, &place, query).await
+    }
+
+    async fn search_keyword(
+        &self,
+        keyword: &Keyword,
+        place: &Place,
+        query: &SearchQuery,
+    ) -> Result<Search, Error> {
+        // Doctolib counts from 0.
+        let page = [("page", (query.page - 1).to_string())];
+        let body = body(self.country, &keyword.slug, place, query);
+        let answer: Answer = self.doctolib.post(PATH, &page, &body).await?;
+        let results = answer.healthcare_providers.into_iter();
+        Ok(Search {
+            speciality: keyword.clone(),
+            place: place.clone(),
+            total: answer.total,
+            page: query.page,
+            results: results.map(|provider| provider.result(self)).collect(),
+        })
+    }
+}

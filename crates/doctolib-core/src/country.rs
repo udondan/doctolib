@@ -17,6 +17,20 @@ impl Country {
         }
     }
 
+    /// The code of the country, like `de`.
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Germany => "de",
+        }
+    }
+
+    /// The language of the site.
+    pub(crate) fn locale(self) -> &'static str {
+        match self {
+            Self::Germany => "de",
+        }
+    }
+
     /// The `Accept-Language` of a browser in the country.
     pub(crate) fn accept_language(self) -> &'static str {
         match self {

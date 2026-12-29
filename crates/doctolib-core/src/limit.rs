@@ -5,16 +5,14 @@
 //! reserves the next free time under a lock and then waits for it. After a
 //! refusal, no process sends anything until the block ends.
 
-use std::fs::{self, File};
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, store};
 
 const HOUR: Duration = Duration::from_hours(1);
 const DAY: Duration = Duration::from_hours(24);
@@ -22,6 +20,8 @@ const DAY: Duration = Duration::from_hours(24);
 /// How many requests are allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
+    /// Who the requests go to, for messages.
+    pub service: &'static str,
     /// The time between two requests.
     pub interval: Duration,
     pub per_hour: usize,
@@ -33,9 +33,20 @@ pub struct Limits {
 impl Limits {
     /// The limits for Doctolib.
     pub const DOCTOLIB: Self = Self {
+        service: "Doctolib",
         interval: Duration::from_secs(1),
         per_hour: 600,
         per_day: 2000,
+        block: HOUR,
+    };
+
+    /// The limits for Nominatim, whose usage policy allows one request per
+    /// second. Its answers are cached, so few are needed.
+    pub const NOMINATIM: Self = Self {
+        service: "Nominatim",
+        interval: Duration::from_secs(1),
+        per_hour: 60,
+        per_day: 300,
         block: HOUR,
     };
 }
@@ -51,16 +62,16 @@ struct State {
 
 impl State {
     /// Fails if requests are blocked at `now`.
-    fn check_block(&self, now: Timestamp) -> Result<(), Error> {
+    fn check_block(&self, service: &'static str, now: Timestamp) -> Result<(), Error> {
         match self.blocked_until {
-            Some(until) if until > now => Err(Error::Blocked { until }),
+            Some(until) if until > now => Err(Error::Blocked { service, until }),
             _ => Ok(()),
         }
     }
 
     /// Reserves the time of the next request.
     fn reserve(&mut self, limits: &Limits, now: Timestamp) -> Result<Timestamp, Error> {
-        self.check_block(now)?;
+        self.check_block(limits.service, now)?;
         self.requests.retain(|time| *time + DAY > now);
         for (max, window, period) in [
             (limits.per_day, DAY, "day"),
@@ -69,7 +80,12 @@ impl State {
             // The request that has to leave the window before the next one.
             let oldest = self.requests.iter().rev().nth(max.saturating_sub(1));
             if let Some(until) = oldest.map(|time| *time + window).filter(|end| *end > now) {
-                return Err(Error::LimitReached { max, period, until });
+                return Err(Error::LimitReached {
+                    service: limits.service,
+                    max,
+                    period,
+                    until,
+                });
             }
         }
         let next = self.requests.last().map(|last| *last + limits.interval);
@@ -108,12 +124,12 @@ impl Limiter {
         if !wait.is_zero() {
             tracing::debug!(?wait, "waits for the next request");
             tokio::time::sleep(wait).await;
-            self.update(|state| state.check_block(Timestamp::now()))??;
+            self.update(|state| state.check_block(self.limits.service, Timestamp::now()))??;
         }
         Ok(())
     }
 
-    /// Blocks all requests after a refusal: for `retry_after` if Doctolib
+    /// Blocks all requests after a refusal: for `retry_after` if the service
     /// named a time, at least for the usual time. Returns the error to report.
     pub fn block(&self, retry_after: Option<Duration>) -> Error {
         let wait = retry_after.map_or(self.limits.block, |time| time.clamp(self.limits.block, DAY));
@@ -124,13 +140,14 @@ impl Limiter {
             state.blocked_until = Some(until);
             until
         });
-        stored.map_or_else(|error| error, |until| Error::Blocked { until })
+        let service = self.limits.service;
+        stored.map_or_else(|error| error, |until| Error::Blocked { service, until })
     }
 
     /// Changes the state, under the lock of all processes.
     fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> Result<T, Error> {
         match &self.file {
-            Some(file) => update_file(file, change).map_err(Error::State),
+            Some(file) => store::update(file, change).map_err(Error::State),
             None => Ok(change(
                 &mut self.memory.lock().unwrap_or_else(PoisonError::into_inner),
             )),
@@ -138,29 +155,12 @@ impl Limiter {
     }
 }
 
-/// Changes the state in `path`. The lock is a file of its own, because the
-/// file itself is replaced at once and never half written.
-fn update_file<T>(path: &Path, change: impl FnOnce(&mut State) -> T) -> io::Result<T> {
-    fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
-    let lock = File::create(path.with_extension("lock"))?;
-    lock.lock()?;
-    let mut state = match fs::read(path) {
-        Ok(text) => serde_json::from_slice(&text)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => State::default(),
-        Err(error) => return Err(error),
-    };
-    let result = change(&mut state);
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, serde_json::to_vec(&state)?)?;
-    fs::rename(&temporary, path)?;
-    Ok(result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const LIMITS: Limits = Limits {
+        service: "Test",
         interval: Duration::from_secs(1),
         per_hour: 3,
         per_day: 5,
@@ -245,6 +245,8 @@ mod tests {
             (None, 1),
             (Some(1), 1),
             (Some(7200), 2),
+            // The longer block stays.
+            (None, 2),
             (Some(1 << 40), 24),
         ] {
             let error = limiter.block(retry_after.map(Duration::from_secs));
@@ -259,7 +261,7 @@ mod tests {
     async fn sends_nothing_without_a_usable_state() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("requests.json");
-        fs::write(&file, "nonsense").unwrap();
+        std::fs::write(&file, "nonsense").unwrap();
         let limiter = Limiter::new(LIMITS, Some(file));
         assert_eq!(limiter.wait().await.unwrap_err().status(), "state_error");
         assert_eq!(limiter.block(None).status(), "state_error");

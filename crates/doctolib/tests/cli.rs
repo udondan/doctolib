@@ -20,7 +20,8 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
     command
         .args(args)
         .env("XDG_STATE_HOME", state)
-        .env("DOCTOLIB_BASE_URL", url);
+        .env("DOCTOLIB_BASE_URL", url)
+        .env("DOCTOLIB_GEOCODER_URL", url);
     command
 }
 
@@ -104,7 +105,7 @@ async fn processes_share_the_limit() {
     };
     let (json, text) = tokio::join!(
         start(&["keywords", "Geheim"]),
-        start(&["-v", "-o", "text", "keywords", "Geheim"])
+        start(&["-vv", "-o", "text", "keywords", "Geheim"])
     );
     let found: Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(found["keywords"][0]["slug"], "zahnmedizin");
@@ -134,4 +135,50 @@ async fn a_refusal_stops_the_next_process() {
         assert!(error["retry_after"].is_string());
     }
     assert_eq!(times.lock().unwrap().len(), 1);
+}
+
+/// Runs a command as text against one answer for every request.
+async fn text(answer: Value, args: &[&str]) -> String {
+    let state = tempfile::tempdir().unwrap();
+    let (url, _) = serve(StatusCode::OK, answer).await;
+    let output = run(command(
+        state.path(),
+        &url,
+        &[&["-o", "text"], args].concat(),
+    ))
+    .await;
+    String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn searches_and_shows_profiles() {
+    // Every request gets the answer of a search, which has no place.
+    let args = ["search", "zahnmedizin", "Musterstadt", "--language", "en"];
+    let printed = text(dentist(), &args).await;
+    assert!(
+        printed.starts_with("error: unexpected answer of /search"),
+        "{printed}"
+    );
+
+    let state = tempfile::tempdir().unwrap();
+    let area = json!({ "south": 50.0, "north": 50.2, "west": 8.0, "east": 8.2 });
+    let place = json!({ "name": "Musterstadt", "latitude": 50.1, "longitude": 8.1, "area": area });
+    let places = json!({ "musterstadt": place }).to_string();
+    std::fs::create_dir(state.path().join("doctolib")).unwrap();
+    std::fs::write(state.path().join("doctolib/places.json"), places).unwrap();
+    let answer = json!({
+        "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt" }], "profiles": [],
+        "total": 0, "healthcareProviders": [],
+    });
+    let (url, _) = serve(StatusCode::OK, answer).await;
+    let args = ["-o", "text", "search", "Zahnarzt", "Musterstadt"];
+    let output = run(command(state.path(), &url, &args)).await;
+    assert_eq!(output.stdout, b"Zahnarzt, Musterstadt: 0 results, page 1\n");
+
+    let data = json!({
+        "profile": { "name_with_title": "Dr. Erika Muster" },
+        "places": [], "visit_motives": [], "agendas": [],
+    });
+    let printed = text(json!({ "data": data }), &["profile", "/x/erika-muster"]).await;
+    assert!(printed.starts_with("Dr. Erika Muster\n"), "{printed}");
 }

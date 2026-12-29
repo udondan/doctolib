@@ -11,12 +11,10 @@ Unofficial CLI and MCP server for Doctolib.
 
 ## Status
 
-In development, not released yet. So far, `doctolib keywords` finds the
-specialities, practitioners and practices that fit a text. Planned for the first
-versions, all read-only:
+In development, not released yet. `doctolib` finds practitioners and practices
+and shows what they offer online. Planned for the first versions, all read-only:
 
-- search practitioners at a place and their earliest free appointments, without a
-  login
+- the earliest free appointments, without a login
 - list your own appointments, with an optional login
 - the same as MCP tools, with `doctolib mcp`
 
@@ -26,8 +24,17 @@ supported, results link to the booking page of the practice.
 ## Usage
 
 ```sh
+# the specialities, practitioners and practices that fit a text
 doctolib keywords Zahnarzt
+# dentists in Frankfurt who speak English
+doctolib search Zahnarzt "Frankfurt am Main" --language en
+# the practices and the kinds of appointments of a profile
+doctolib profile https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
 ```
+
+`search` prints 20 results per page; `--page` shows the next ones and
+`--telehealth` only video consultations. The search cannot filter by the kind of
+insurance; `profile` shows it for each kind of appointment.
 
 The output is text on a terminal and JSON otherwise; `-o text`, `-o json` and
 `-o yaml` choose the format. Errors have a stable `status`, like `blocked`.
@@ -37,6 +44,11 @@ one request per second, 600 per hour and 2000 per day. When Doctolib refuses a
 request, `doctolib` sends nothing for at least an hour. The times of the
 requests are stored in `~/.local/state/doctolib` (`%LOCALAPPDATA%` on Windows).
 Requests carry the User-Agent of a desktop browser and no cookies.
+
+Places are looked up with [Nominatim](https://nominatim.openstreetmap.org) of
+OpenStreetMap, which gets only the text of the place. The places are stored next
+to the times of the requests, so each is looked up once. Map data ©
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 `-v` and `-vv` log the requests to stderr, without the search terms.
 

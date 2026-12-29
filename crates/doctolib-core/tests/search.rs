@@ -1,0 +1,257 @@
+//! Searches and profiles, with answers written by hand.
+
+mod common;
+
+use axum::Json;
+use axum::http::request::Parts;
+use axum::response::{IntoResponse as _, Response};
+use common::Server;
+use doctolib_core::{Client, SearchQuery};
+use serde_json::{Value, json};
+
+fn answer(parts: &Parts, body: &str) -> Response {
+    let body: Value = serde_json::from_str(body).unwrap_or_default();
+    Json(match parts.uri.path() {
+        "/search" => places(parts.uri.query().unwrap()),
+        "/patient-health-search/api/v1/autocomplete" => keywords(body["query"].as_str().unwrap()),
+        "/patient-health-search/api/v1/hcp/search" => found(body["keyword"].as_str().unwrap()),
+        _ => profile(),
+    })
+    .into_response()
+}
+
+fn places(query: &str) -> Value {
+    let place = |lat: &str| {
+        json!([{
+            "display_name": "Musterstadt, Hessen, Deutschland", "lat": lat, "lon": "8.1",
+            // South, north, west, east. The west is closer than the margin.
+            "boundingbox": ["50.0", "50.3", "8.09", "8.4"],
+        }])
+    };
+    if query.contains("nirgendwo") {
+        json!([])
+    } else if query.contains("kaputt") {
+        place("north")
+    } else {
+        place("50.1")
+    }
+}
+
+fn keywords(text: &str) -> Value {
+    let entries = match text {
+        "Dermatologe" => json!([
+            { "slug": "kinderhautarzt", "name": "Kinderhautarzt" },
+            { "slug": "hautarzt", "name": "Hautarzt / Dermatologe" },
+        ]),
+        "zahnmedizin" | "zahn" => json!([{ "slug": "prophylaxe", "name": "Prophylaxe" }]),
+        _ => json!([]),
+    };
+    json!({ "searchEntries": entries, "profiles": [] })
+}
+
+fn found(keyword: &str) -> Value {
+    if keyword == "zahn" {
+        return json!({ "total": 0, "healthcareProviders": [] });
+    }
+    json!({ "total": 41, "healthcareProviders": [
+        {
+            "title": "Dr.", "firstName": "Erika", "name": "Muster",
+            "speciality": { "name": "Hautärztin", "slug": "hautarzt" },
+            "location": { "address": "Musterweg 1", "zipcode": "12345", "city": "Musterstadt" },
+            "languages": ["de", "gb"],
+            "link": "/hautarzt/musterstadt/erika-muster?pid=practice-3",
+            "references": { "practiceId": 3 },
+            "matchedVisitMotive": {
+                "visitMotiveId": 1, "name": "Kontrolle ", "allowNewPatients": true,
+                "agendaIds": [2],
+            },
+            "onlineBooking": { "agendaIds": [2, 4], "telehealth": true },
+        },
+        {
+            "name": "Praxis Beispiel",
+            "matchedVisitMotive": { "visitMotiveId": 5, "name": "Beratung" },
+            "onlineBooking": { "agendaIds": [6] },
+        },
+        { "name": "Praxis ohne Termine", "matchedVisitMotive": null, "onlineBooking": null },
+    ] })
+}
+
+fn profile() -> Value {
+    json!({ "data": {
+        "profile": { "name_with_title": "Dr. Erika Muster", "speciality": { "name": "Hautarzt" } },
+        "places": [{
+            "name": "", "address": "Musterweg 1", "zipcode": "12345", "city": "Musterstadt",
+            "landline_number": "069 0000", "practice_ids": [3],
+        }],
+        "visit_motives": [
+            { "id": 1, "name": "Kontrolle", "configurations": [
+                { "insurance": "public", "disabled": false },
+                { "insurance": "private", "disabled": false },
+                { "insurance": "private", "disabled": false },
+            ] },
+            { "id": 2, "name": "Beratung", "configurations": [
+                { "insurance": "public", "disabled": true },
+            ] },
+            { "id": 9, "name": "Ohne Kalender" },
+        ],
+        "agendas": [
+            { "id": 20, "practice_id": 3, "visit_motive_ids": [1, 2] },
+            { "id": 21, "practice_id": 3, "visit_motive_ids": [1] },
+        ],
+    } })
+}
+
+fn query(speciality: &str) -> SearchQuery {
+    SearchQuery {
+        speciality: speciality.to_owned(),
+        place: "Musterstadt".to_owned(),
+        page: 1,
+        ..SearchQuery::default()
+    }
+}
+
+/// The paths and queries of the requests, and their bodies.
+fn received(server: &Server) -> Vec<(String, String)> {
+    let requests = server.requests.lock().unwrap();
+    let show = |(parts, body): &(Parts, String)| (parts.uri.to_string(), body.clone());
+    requests.iter().map(show).collect()
+}
+
+async fn status(client: &Client, query: &SearchQuery) -> &'static str {
+    client.search(query).await.unwrap_err().status()
+}
+
+#[tokio::test]
+async fn searches_a_speciality_at_a_place() {
+    let server = Server::start(answer).await;
+    let query = SearchQuery {
+        languages: vec!["en".to_owned()],
+        telehealth: true,
+        page: 2,
+        ..query("Dermatologe")
+    };
+    let result = server.client().search(&query).await.unwrap();
+    assert_eq!(result.speciality.slug, "hautarzt");
+    assert_eq!(result.place.name, "Musterstadt, Hessen, Deutschland");
+    assert_eq!((result.total, result.page), (41, 2));
+
+    let [erika, praxis, without] = &result.results[..] else {
+        panic!("{result:?}")
+    };
+    assert_eq!(erika.name, "Dr. Erika Muster");
+    assert_eq!(erika.speciality.as_deref(), Some("Hautärztin"));
+    assert_eq!(erika.address.zipcode.as_deref(), Some("12345"));
+    assert_eq!(erika.languages, ["de", "en"]);
+    assert!(erika.telehealth);
+    assert_eq!(erika.practice_id, Some(3));
+    let url = erika.url.as_ref().unwrap();
+    assert!(url.ends_with("/hautarzt/musterstadt/erika-muster?pid=practice-3"));
+    let reason = erika.visit_reason.as_ref().unwrap();
+    assert_eq!((reason.id, &*reason.name), (1, "Kontrolle"));
+    assert_eq!(reason.agenda_ids, [2]);
+    // Without calendars of its own, it is in those of the practice.
+    assert_eq!(praxis.visit_reason.as_ref().unwrap().agenda_ids, [6]);
+    assert_eq!(without.visit_reason, None);
+
+    let requests = received(&server);
+    let (geocoder, search) = (&requests[1], &requests[2]);
+    assert_eq!(
+        geocoder.0,
+        "/search?q=musterstadt&countrycodes=de&format=jsonv2&limit=1"
+    );
+    assert!(search.0.ends_with("?page=1"), "Doctolib counts from 0");
+    let body: Value = serde_json::from_str(&search.1).unwrap();
+    assert_eq!(
+        body["filters"],
+        json!({ "languages": ["gb"], "telehealth": true })
+    );
+    let viewport = &body["location"]["place"]["viewport"];
+    assert_eq!(
+        viewport["southwest"],
+        json!({ "lat": 50.0, "lng": 8.1 - 0.05 })
+    );
+    assert_eq!(viewport["northeast"], json!({ "lat": 50.3, "lng": 8.4 }));
+    // Only Doctolib sees a browser, and only OpenStreetMap the application.
+    let agent = |i: usize| server.requests.lock().unwrap()[i].0.headers["user-agent"].clone();
+    assert_eq!(agent(1), doctolib_core::client::GEOCODER_USER_AGENT);
+    assert_eq!(agent(2), doctolib_core::client::USER_AGENT);
+}
+
+#[tokio::test]
+async fn tries_a_slug_before_the_best_guess() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let result = client.search(&query("zahnmedizin")).await.unwrap();
+    assert_eq!(result.speciality.slug, "zahnmedizin");
+    // There is no such slug, so the first suggestion is searched.
+    let result = client.search(&query("zahn")).await.unwrap();
+    assert_eq!(result.speciality.slug, "prophylaxe");
+}
+
+#[tokio::test]
+async fn reports_what_it_cannot_search() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let mut query = query("Dermatologe");
+    query.page = 0;
+    assert_eq!(status(&client, &query).await, "invalid_input");
+    assert_eq!(server.count(), 0);
+    query.page = 1;
+    for (place, expected) in [
+        (" ", "invalid_input"),
+        ("Nirgendwo", "not_found"),
+        ("Kaputt", "unexpected_answer"),
+    ] {
+        query.place = place.to_owned();
+        assert_eq!(status(&client, &query).await, expected, "{place:?}");
+    }
+    query.place = "Musterstadt".to_owned();
+    query.speciality = "Zauberer".to_owned();
+    assert_eq!(status(&client, &query).await, "not_found");
+}
+
+#[tokio::test]
+async fn looks_up_a_place_once() {
+    let mut server = Server::start(answer).await;
+    let dir = tempfile::tempdir().unwrap();
+    server.config.state_dir = Some(dir.path().to_owned());
+    let place = server.client().place("Musterstadt").await.unwrap();
+    assert_eq!(server.client().place(" musterstadt ").await.unwrap(), place);
+    assert_eq!(server.count(), 1);
+
+    // A file that cannot be used only costs a request.
+    std::fs::write(dir.path().join("places.json"), "nonsense").unwrap();
+    assert_eq!(server.client().place("Musterstadt").await.unwrap(), place);
+    assert_eq!(server.count(), 2);
+}
+
+#[tokio::test]
+async fn reads_a_profile() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let path = "/hautarzt/musterstadt/erika-muster/?pid=practice-3";
+    let found = client.profile(path).await.unwrap();
+    assert_eq!(found.name, "Dr. Erika Muster");
+    assert_eq!(found.speciality.as_deref(), Some("Hautarzt"));
+    assert_eq!(found.url, format!("{}{path}", server.config.base_url));
+    assert_eq!(found.practices[0].ids, [3]);
+    assert_eq!(found.practices[0].name, None);
+    let [control, advice] = &found.visit_reasons[..] else {
+        panic!("{found:?}")
+    };
+    assert_eq!(control.insurances, ["private", "public"]);
+    assert_eq!(control.agenda_ids, [20, 21]);
+    assert_eq!(control.practice_ids, [3]);
+    assert_eq!(advice.insurances, [""; 0]);
+    assert!(
+        received(&server)[0]
+            .0
+            .ends_with("?profile_slug=erika-muster&locale=de")
+    );
+
+    for url in ["https://example.org/a/b", "/", "http://["] {
+        let error = client.profile(url).await.unwrap_err();
+        assert_eq!(error.status(), "invalid_input", "{url}");
+    }
+    assert_eq!(server.count(), 1);
+}

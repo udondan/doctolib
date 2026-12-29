@@ -8,11 +8,18 @@ pub mod config;
 mod country;
 pub mod dirs;
 mod error;
+mod http;
 mod keywords;
+mod language;
 pub mod limit;
 pub mod model;
+mod place;
+mod profile;
+mod search;
+mod store;
 
 pub use client::Client;
 pub use config::Config;
 pub use country::Country;
 pub use error::Error;
+pub use search::SearchQuery;
