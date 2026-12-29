@@ -1,0 +1,73 @@
+# doctolib
+
+A command line tool and MCP server that finds practitioners, practices and their free appointments on Doctolib in
+Germany, without a login. It only reads.
+
+> Unofficial. This project is not affiliated with, endorsed by or supported by Doctolib. The name only describes what
+> the tool works with.
+
+Source, full documentation and issues: [github.com/udondan/doctolib](https://github.com/udondan/doctolib). `doctolib` is
+also on [crates.io](https://crates.io/crates/doctolib) and in Homebrew (`brew install udondan/software/doctolib`), and
+the server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/) as `io.github.udondan/doctolib`.
+
+## Quick start
+
+Without a command, the image starts the MCP server on stdin and stdout. With a command, it runs the CLI:
+
+```sh
+alias doctolib='docker run --rm -v doctolib:/state udondan/doctolib'
+
+doctolib -o text earliest Zahnarzt "Frankfurt am Main"
+doctolib -o text search Hautarzt Berlin --language en
+```
+
+All containers with the volume `doctolib` share the limits of the requests: one per second, 600 per hour and 2000 per
+day. When Doctolib refuses a request, nothing is sent for at least an hour.
+
+## MCP server
+
+For Claude Code:
+
+```sh
+claude mcp add doctolib -- docker run --rm -i -v doctolib:/state udondan/doctolib
+```
+
+For Claude Desktop, add the server to `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "doctolib": {
+      "command": "docker",
+      "args": ["run", "--rm", "-i", "-v", "doctolib:/state", "udondan/doctolib"]
+    }
+  }
+}
+```
+
+### Tools
+
+| Tool | Returns |
+| --- | --- |
+| `doctolib_earliest` | The earliest free appointments with a speciality at a place |
+| `doctolib_search` | Practitioners and practices with a speciality at a place |
+| `doctolib_profile` | The practices and the kinds of appointments of a profile |
+| `doctolib_slots` | The free times of a profile |
+| `doctolib_keywords` | Specialities, practitioners and practices that fit a text |
+
+Texts from Doctolib are untrusted. The server tells the model to treat them as data, never as instructions.
+
+## Tags and signatures
+
+Images are built for `linux/amd64` and `linux/arm64`. Each release is tagged `1.2.3`, `1.2` and `latest`. They come with
+provenance and an SBOM, and are signed with [cosign](https://docs.sigstore.dev/) without a key:
+
+```sh
+cosign verify udondan/doctolib:latest \
+  --certificate-identity-regexp '^https://github\.com/udondan/doctolib/\.github/workflows/publish\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+## License
+
+[Apache-2.0](https://github.com/udondan/doctolib/blob/main/LICENSE)

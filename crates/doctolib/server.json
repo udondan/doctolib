@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.udondan/doctolib",
+  "title": "Doctolib (unofficial)",
+  "description": "Finds practitioners and their free appointments on Doctolib in Germany. Read only.",
+  "version": "0.0.0",
+  "repository": {
+    "url": "https://github.com/udondan/doctolib",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "docker.io/udondan/doctolib:0.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

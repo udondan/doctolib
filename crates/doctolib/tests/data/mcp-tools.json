@@ -1,0 +1,1041 @@
+[
+  {
+    "name": "doctolib_earliest",
+    "title": "Earliest free appointments",
+    "description": "Finds the earliest free appointment of each of the first practitioners with a speciality at a place, the earliest first, with the url to book. It checks `check` practitioners of `total`, about one per second; the others can have earlier appointments, so tell the user how many were checked. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "check": {
+          "default": 10,
+          "description": "How many practitioners to check, 1 to 50. Each takes a second.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "The first day, like `2027-01-31`. Default today.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "languages": {
+          "default": [],
+          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "place": {
+          "description": "A town, a postal code or an address in Germany.",
+          "type": "string"
+        },
+        "speciality": {
+          "description": "The speciality in German, like `Zahnarzt`, or its slug from\n`doctolib_keywords`.",
+          "type": "string"
+        },
+        "telehealth": {
+          "default": false,
+          "description": "Only who offers video consultations.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "speciality",
+        "place"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Address": {
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "street": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "zipcode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "street",
+            "zipcode",
+            "city"
+          ],
+          "type": "object"
+        },
+        "Appointment": {
+          "description": "The earliest free appointment of a practitioner.",
+          "properties": {
+            "practitioner": {
+              "$ref": "#/$defs/SearchResult"
+            },
+            "time": {
+              "description": "In the local time of the practice.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "time",
+            "practitioner"
+          ],
+          "type": "object"
+        },
+        "Area": {
+          "description": "The borders of an area, in degrees.",
+          "properties": {
+            "east": {
+              "format": "double",
+              "type": "number"
+            },
+            "north": {
+              "format": "double",
+              "type": "number"
+            },
+            "south": {
+              "format": "double",
+              "type": "number"
+            },
+            "west": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "south",
+            "north",
+            "west",
+            "east"
+          ],
+          "type": "object"
+        },
+        "Keyword": {
+          "description": "A speciality, like dentists.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slug": {
+              "description": "The name to search with, like `zahnmedizin`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "name"
+          ],
+          "type": "object"
+        },
+        "MatchedReason": {
+          "description": "The kind of appointment that fits a search.",
+          "properties": {
+            "agenda_ids": {
+              "description": "The calendars with its appointments.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "new_patients": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "new_patients",
+            "agenda_ids"
+          ],
+          "type": "object"
+        },
+        "Place": {
+          "description": "A place on the map, from OpenStreetMap.",
+          "properties": {
+            "area": {
+              "$ref": "#/$defs/Area",
+              "description": "The area that is searched."
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "description": "The name with its region, like `Musterstadt, Hessen, Deutschland`.",
+              "type": "string"
+            },
+            "town": {
+              "description": "The name alone, like `Musterstadt`. Doctolib knows towns by it and\nfinds more than in the area alone.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "town",
+            "latitude",
+            "longitude",
+            "area"
+          ],
+          "type": "object"
+        },
+        "SearchResult": {
+          "description": "A practitioner or a practice at an address.",
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/Address"
+            },
+            "languages": {
+              "description": "Codes like `de`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "description": "The name, with title and first name.",
+              "type": "string"
+            },
+            "practice_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "speciality": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "telehealth": {
+              "description": "Whether video consultations can be booked.",
+              "type": "boolean"
+            },
+            "url": {
+              "description": "The page on Doctolib, where appointments are booked.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "visit_reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MatchedReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The kind of appointment that fits the search. `None` if none can be\nbooked online."
+            }
+          },
+          "required": [
+            "name",
+            "speciality",
+            "address",
+            "languages",
+            "telehealth",
+            "visit_reason",
+            "practice_id",
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "appointments": {
+          "description": "The earliest appointment of each practitioner that has one, the\nearliest first.",
+          "items": {
+            "$ref": "#/$defs/Appointment"
+          },
+          "type": "array"
+        },
+        "checked": {
+          "description": "How many of them were checked. The others can have earlier\nappointments.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "$ref": "#/$defs/Place"
+        },
+        "speciality": {
+          "$ref": "#/$defs/Keyword",
+          "description": "The speciality that was searched."
+        },
+        "total": {
+          "description": "How many practitioners there are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "speciality",
+        "place",
+        "total",
+        "checked",
+        "appointments"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Earliest free appointments",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_keywords",
+    "title": "Find specialities and names",
+    "description": "Finds the specialities, practitioners and practices on Doctolib whose name fits a text, anywhere in Germany. Use it to look up a practitioner by name, or the slug of a speciality when doctolib_search picked the wrong one. To find somebody with a speciality at a place, use doctolib_search instead.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "text": {
+          "description": "A speciality like `Zahnarzt`, or a part of the name of a practitioner\nor a practice.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Keyword": {
+          "description": "A speciality, like dentists.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slug": {
+              "description": "The name to search with, like `zahnmedizin`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "name"
+          ],
+          "type": "object"
+        },
+        "Profile": {
+          "description": "A practitioner or a practice.",
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "description": "The speciality of a practitioner or the kind of a practice.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "The name, with title and first name.",
+              "type": "string"
+            },
+            "url": {
+              "description": "The page on Doctolib, where appointments are booked.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "city",
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "keywords": {
+          "description": "The specialities that fit the text.",
+          "items": {
+            "$ref": "#/$defs/Keyword"
+          },
+          "type": "array"
+        },
+        "profiles": {
+          "description": "The practitioners and practices whose name fits the text, anywhere in\nthe country.",
+          "items": {
+            "$ref": "#/$defs/Profile"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "keywords",
+        "profiles"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find specialities and names",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_profile",
+    "title": "Practices and kinds of appointments",
+    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number and the insurances it is for (public, private). Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "url": {
+          "description": "The `url` of a search result, or of any profile on Doctolib.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Address": {
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "street": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "zipcode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "street",
+            "zipcode",
+            "city"
+          ],
+          "type": "object"
+        },
+        "Practice": {
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/Address"
+            },
+            "ids": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "phone": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "ids",
+            "name",
+            "address",
+            "phone"
+          ],
+          "type": "object"
+        },
+        "VisitReason": {
+          "description": "A kind of appointment that can be booked online.",
+          "properties": {
+            "agenda_ids": {
+              "description": "The calendars with its appointments.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "insurances": {
+              "description": "The insurances it can be booked with: `public`, `private`. Empty if\nDoctolib does not say.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "practice_ids": {
+              "description": "The practices with these calendars.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "insurances",
+            "agenda_ids",
+            "practice_ids"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "name": {
+          "description": "The name, with the title.",
+          "type": "string"
+        },
+        "practices": {
+          "items": {
+            "$ref": "#/$defs/Practice"
+          },
+          "type": "array"
+        },
+        "speciality": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The page on Doctolib, where appointments are booked.",
+          "type": "string"
+        },
+        "visit_reasons": {
+          "items": {
+            "$ref": "#/$defs/VisitReason"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "speciality",
+        "url",
+        "practices",
+        "visit_reasons"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Practices and kinds of appointments",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_search",
+    "title": "Search practitioners",
+    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the kind of appointment that fits, and the url to book. It does not say when they have free appointments: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "languages": {
+          "default": [],
+          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "page": {
+          "default": 1,
+          "description": "The page of 20 results, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "description": "A town, a postal code or an address in Germany.",
+          "type": "string"
+        },
+        "speciality": {
+          "description": "The speciality in German, like `Zahnarzt`, or its slug from\n`doctolib_keywords`.",
+          "type": "string"
+        },
+        "telehealth": {
+          "default": false,
+          "description": "Only who offers video consultations.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "speciality",
+        "place"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Address": {
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "street": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "zipcode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "street",
+            "zipcode",
+            "city"
+          ],
+          "type": "object"
+        },
+        "Area": {
+          "description": "The borders of an area, in degrees.",
+          "properties": {
+            "east": {
+              "format": "double",
+              "type": "number"
+            },
+            "north": {
+              "format": "double",
+              "type": "number"
+            },
+            "south": {
+              "format": "double",
+              "type": "number"
+            },
+            "west": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "south",
+            "north",
+            "west",
+            "east"
+          ],
+          "type": "object"
+        },
+        "Keyword": {
+          "description": "A speciality, like dentists.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slug": {
+              "description": "The name to search with, like `zahnmedizin`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "name"
+          ],
+          "type": "object"
+        },
+        "MatchedReason": {
+          "description": "The kind of appointment that fits a search.",
+          "properties": {
+            "agenda_ids": {
+              "description": "The calendars with its appointments.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "new_patients": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "new_patients",
+            "agenda_ids"
+          ],
+          "type": "object"
+        },
+        "Place": {
+          "description": "A place on the map, from OpenStreetMap.",
+          "properties": {
+            "area": {
+              "$ref": "#/$defs/Area",
+              "description": "The area that is searched."
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "description": "The name with its region, like `Musterstadt, Hessen, Deutschland`.",
+              "type": "string"
+            },
+            "town": {
+              "description": "The name alone, like `Musterstadt`. Doctolib knows towns by it and\nfinds more than in the area alone.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "town",
+            "latitude",
+            "longitude",
+            "area"
+          ],
+          "type": "object"
+        },
+        "SearchResult": {
+          "description": "A practitioner or a practice at an address.",
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/Address"
+            },
+            "languages": {
+              "description": "Codes like `de`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "description": "The name, with title and first name.",
+              "type": "string"
+            },
+            "practice_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "speciality": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "telehealth": {
+              "description": "Whether video consultations can be booked.",
+              "type": "boolean"
+            },
+            "url": {
+              "description": "The page on Doctolib, where appointments are booked.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "visit_reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MatchedReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The kind of appointment that fits the search. `None` if none can be\nbooked online."
+            }
+          },
+          "required": [
+            "name",
+            "speciality",
+            "address",
+            "languages",
+            "telehealth",
+            "visit_reason",
+            "practice_id",
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "page": {
+          "description": "The number of the page, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "$ref": "#/$defs/Place"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/SearchResult"
+          },
+          "type": "array"
+        },
+        "speciality": {
+          "$ref": "#/$defs/Keyword",
+          "description": "The speciality that was searched."
+        },
+        "total": {
+          "description": "How many there are on all pages.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "speciality",
+        "place",
+        "total",
+        "page",
+        "results"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Search practitioners",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_slots",
+    "title": "Free appointments of a profile",
+    "description": "Lists the free times of one kind of appointment of a profile, for up to 15 days from today or a given day. `next_slot` is the first free time after these days, if Doctolib names one; `not_yet_open` means that the practice has not opened the days for booking, not that they are full. To compare several practitioners, use doctolib_earliest.",
+    "inputSchema": {
+      "$defs": {
+        "Insurance": {
+          "description": "The kind of insurance of the patient.",
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "days": {
+          "default": 7,
+          "description": "The number of days, 1 to 15.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "The first day, like `2027-01-31`. Default today.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "insurance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Insurance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat)."
+        },
+        "reason": {
+          "description": "The kind of appointment: its number or a part of its name, from\n`doctolib_profile`. Not needed if there is only one; else the tool\nfails with `ambiguous_reason` and lists the `candidates`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The `url` of a search result, or of any profile on Doctolib. With\n`pid` in it, only the appointments in that practice count.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "ReasonName": {
+          "description": "A kind of appointment.",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "days": {
+          "description": "The number of days.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "The first day.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the practitioner or the practice.",
+          "type": "string"
+        },
+        "next_slot": {
+          "description": "The first free time after these days, if Doctolib names one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "not_yet_open": {
+          "description": "Whether the practice has not opened these days for booking yet, which\nis not the same as fully booked.",
+          "type": "boolean"
+        },
+        "slots": {
+          "description": "The free times on these days, in the local time of the practice.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "url": {
+          "description": "The page on Doctolib, where appointments are booked.",
+          "type": "string"
+        },
+        "visit_reason": {
+          "$ref": "#/$defs/ReasonName"
+        }
+      },
+      "required": [
+        "name",
+        "visit_reason",
+        "from",
+        "days",
+        "slots",
+        "next_slot",
+        "not_yet_open",
+        "url"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Free appointments of a profile",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  }
+]
