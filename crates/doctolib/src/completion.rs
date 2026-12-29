@@ -21,6 +21,7 @@ const VAR: &str = "COMPLETE";
 pub(crate) const INSTALL: &str = r#"Install, so that the script follows updates of doctolib:
 
 bash:
+  mkdir -p ~/.local/share/bash-completion/completions
   echo 'eval "$(doctolib completion bash)"' \
     > ~/.local/share/bash-completion/completions/doctolib
 
@@ -29,10 +30,12 @@ zsh:
     > "${fpath[1]}/_doctolib"
 
 fish:
+  mkdir -p ~/.config/fish/completions
   echo 'doctolib completion fish | source' \
     > ~/.config/fish/completions/doctolib.fish
 
 elvish:
+  mkdir -p ~/.config/elvish
   echo 'eval (doctolib completion elvish | slurp)' >> ~/.config/elvish/rc.elv
 
 PowerShell:
