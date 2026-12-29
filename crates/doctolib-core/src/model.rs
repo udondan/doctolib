@@ -2,10 +2,11 @@
 
 use jiff::Timestamp;
 use jiff::civil::Date;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// What a text can be searched with.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Keywords {
     /// The specialities that fit the text.
     pub keywords: Vec<Keyword>,
@@ -15,7 +16,7 @@ pub struct Keywords {
 }
 
 /// A speciality, like dentists.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Keyword {
     /// The name to search with, like `zahnmedizin`.
     pub slug: String,
@@ -23,7 +24,7 @@ pub struct Keyword {
 }
 
 /// A practitioner or a practice.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Profile {
     /// The name, with title and first name.
     pub name: String,
@@ -35,7 +36,7 @@ pub struct Profile {
 }
 
 /// A place on the map, from OpenStreetMap.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Place {
     /// The name with its region, like `Musterstadt, Hessen, Deutschland`.
     pub name: String,
@@ -49,7 +50,7 @@ pub struct Place {
 }
 
 /// The borders of an area, in degrees.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Area {
     pub south: f64,
     pub north: f64,
@@ -58,7 +59,7 @@ pub struct Area {
 }
 
 /// One page of the practitioners and practices at a place.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Search {
     /// The speciality that was searched.
     pub speciality: Keyword,
@@ -71,7 +72,7 @@ pub struct Search {
 }
 
 /// A practitioner or a practice at an address.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct SearchResult {
     /// The name, with title and first name.
     pub name: String,
@@ -89,7 +90,7 @@ pub struct SearchResult {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Address {
     pub street: Option<String>,
     pub zipcode: Option<String>,
@@ -97,7 +98,7 @@ pub struct Address {
 }
 
 /// The kind of appointment that fits a search.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct MatchedReason {
     pub id: u64,
     pub name: String,
@@ -107,7 +108,7 @@ pub struct MatchedReason {
 }
 
 /// The practices and the kinds of appointments of a profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ProfileDetails {
     /// The name, with the title.
     pub name: String,
@@ -118,7 +119,7 @@ pub struct ProfileDetails {
     pub visit_reasons: Vec<VisitReason>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Practice {
     pub ids: Vec<u64>,
     pub name: Option<String>,
@@ -127,7 +128,7 @@ pub struct Practice {
 }
 
 /// A kind of appointment that can be booked online.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct VisitReason {
     pub id: u64,
     pub name: String,
@@ -141,12 +142,13 @@ pub struct VisitReason {
 }
 
 /// The free appointments of a profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Slots {
     /// The name of the practitioner or the practice.
     pub name: String,
     pub visit_reason: ReasonName,
     /// The first day.
+    #[schemars(with = "String")]
     pub from: Date,
     /// The number of days.
     pub days: u32,
@@ -162,14 +164,14 @@ pub struct Slots {
 }
 
 /// A kind of appointment.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ReasonName {
     pub id: u64,
     pub name: String,
 }
 
 /// The earliest free appointments with a speciality at a place.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Earliest {
     /// The speciality that was searched.
     pub speciality: Keyword,
@@ -185,7 +187,7 @@ pub struct Earliest {
 }
 
 /// The earliest free appointment of a practitioner.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Appointment {
     /// In the local time of the practice.
     pub time: String,

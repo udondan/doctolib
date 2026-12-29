@@ -3,6 +3,7 @@
 //! Unofficial, not affiliated with Doctolib.
 
 mod logging;
+mod mcp;
 mod output;
 mod text;
 
@@ -101,6 +102,8 @@ enum Command {
         /// The address of the profile, as printed by `search`.
         url: String,
     },
+    /// Serve the same functions as an MCP server, on stdin and stdout.
+    Mcp,
 }
 
 #[derive(Debug, Args)]
@@ -213,5 +216,6 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             let result = client()?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
+        Command::Mcp => mcp::serve(client()?).await,
     }
 }
