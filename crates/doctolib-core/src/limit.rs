@@ -231,7 +231,10 @@ mod tests {
         two.wait().await.unwrap();
         assert!(started.elapsed() >= Duration::from_millis(190));
 
-        // A block of one stops the other, also while that waits already.
+        // A block of one stops the other, also while that waits already. It
+        // waits long enough that a slow machine does not end the wait first.
+        let interval = Duration::from_secs(1);
+        let two = Limiter::new(Limits { interval, ..limits }, Some(file.clone()));
         let (waiting, _) = tokio::join!(two.wait(), async { one.block(None) });
         assert_eq!(waiting.unwrap_err().status(), "blocked");
         assert_eq!(limiter().wait().await.unwrap_err().status(), "blocked");
