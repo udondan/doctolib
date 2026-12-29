@@ -21,6 +21,7 @@ type Places = BTreeMap<String, Place>;
 
 #[derive(Deserialize)]
 struct Found {
+    name: String,
     display_name: String,
     lat: String,
     lon: String,
@@ -34,6 +35,7 @@ impl Found {
         let [south, north, west, east] = self.boundingbox;
         Ok(Place {
             name: self.display_name,
+            town: self.name,
             latitude,
             longitude,
             area: Area {

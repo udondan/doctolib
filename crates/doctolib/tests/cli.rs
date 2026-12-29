@@ -162,7 +162,7 @@ async fn searches_and_shows_profiles() {
 
     let state = tempfile::tempdir().unwrap();
     let area = json!({ "south": 50.0, "north": 50.2, "west": 8.0, "east": 8.2 });
-    let place = json!({ "name": "Musterstadt", "latitude": 50.1, "longitude": 8.1, "area": area });
+    let place = json!({ "name": "Musterstadt", "town": "Musterstadt", "latitude": 50.1, "longitude": 8.1, "area": area });
     let places = json!({ "musterstadt": place }).to_string();
     std::fs::create_dir(state.path().join("doctolib")).unwrap();
     std::fs::write(state.path().join("doctolib/places.json"), places).unwrap();

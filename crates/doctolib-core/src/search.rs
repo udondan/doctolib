@@ -148,7 +148,7 @@ fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Val
     json!({
         "keyword": slug,
         "location": { "place": {
-            "name": place.name,
+            "name": place.town,
             "country": country.code(),
             "type": "locality",
             "viewport": {

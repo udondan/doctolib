@@ -31,6 +31,7 @@ impl Country {
         match self {
             Self::Germany => Place {
                 name: "Deutschland".to_owned(),
+                town: "Deutschland".to_owned(),
                 latitude: 51.2,
                 longitude: 10.4,
                 area: Area {

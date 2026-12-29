@@ -23,7 +23,7 @@ fn answer(parts: &Parts, body: &str) -> Response {
 fn places(query: &str) -> Value {
     let place = |lat: &str| {
         json!([{
-            "display_name": "Musterstadt, Hessen, Deutschland", "lat": lat, "lon": "8.1",
+            "name": "Musterstadt", "display_name": "Musterstadt, Hessen, Deutschland", "lat": lat, "lon": "8.1",
             // South, north, west, east. The west is closer than the margin.
             "boundingbox": ["50.0", "50.3", "8.09", "8.4"],
         }])
@@ -170,6 +170,7 @@ async fn searches_a_speciality_at_a_place() {
         body["filters"],
         json!({ "languages": ["gb"], "telehealth": true })
     );
+    assert_eq!(body["location"]["place"]["name"], "Musterstadt");
     let viewport = &body["location"]["place"]["viewport"];
     assert_eq!(
         viewport["southwest"],

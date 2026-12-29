@@ -38,6 +38,9 @@ pub struct Profile {
 pub struct Place {
     /// The name with its region, like `Musterstadt, Hessen, Deutschland`.
     pub name: String,
+    /// The name alone, like `Musterstadt`. Doctolib knows towns by it and
+    /// finds more than in the area alone.
+    pub town: String,
     pub latitude: f64,
     pub longitude: f64,
     /// The area that is searched.

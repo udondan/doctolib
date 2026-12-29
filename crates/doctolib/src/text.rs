@@ -204,6 +204,7 @@ mod tests {
             },
             place: Place {
                 name: "Musterstadt".into(),
+                town: "Musterstadt".into(),
                 latitude: 50.1,
                 longitude: 8.1,
                 area,
