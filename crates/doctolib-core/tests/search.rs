@@ -21,9 +21,14 @@ fn answer(parts: &Parts, body: &str) -> Response {
 }
 
 fn places(query: &str) -> Value {
+    let name = if query.contains("musterweg") {
+        ""
+    } else {
+        "Musterstadt"
+    };
     let place = |lat: &str| {
         json!([{
-            "name": "Musterstadt", "display_name": "Musterstadt, Hessen, Deutschland", "lat": lat, "lon": "8.1",
+            "name": name, "display_name": "Musterstadt, Hessen, Deutschland", "lat": lat, "lon": "8.1",
             // South, north, west, east. The west is closer than the margin.
             "boundingbox": ["50.0", "50.3", "8.09", "8.4"],
         }])
@@ -233,6 +238,13 @@ async fn looks_up_a_place_once() {
     std::fs::write(dir.path().join("places.json"), "nonsense").unwrap();
     assert_eq!(server.client().place("Musterstadt").await.unwrap(), place);
     assert_eq!(server.count(), 2);
+}
+
+#[tokio::test]
+async fn names_an_address_in_full() {
+    let server = Server::start(answer).await;
+    let place = server.client().place("Musterweg 1").await.unwrap();
+    assert_eq!(place.town, "Musterstadt, Hessen, Deutschland");
 }
 
 #[tokio::test]

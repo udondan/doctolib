@@ -21,6 +21,7 @@ type Places = BTreeMap<String, Place>;
 
 #[derive(Deserialize)]
 struct Found {
+    /// Empty for an address.
     name: String,
     display_name: String,
     lat: String,
@@ -33,9 +34,15 @@ impl Found {
     fn place(self) -> Result<Place, std::num::ParseFloatError> {
         let (latitude, longitude) = (self.lat.parse::<f64>()?, self.lon.parse::<f64>()?);
         let [south, north, west, east] = self.boundingbox;
+        // Without a name, Doctolib searches the whole country.
+        let town = if self.name.is_empty() {
+            self.display_name.clone()
+        } else {
+            self.name
+        };
         Ok(Place {
             name: self.display_name,
-            town: self.name,
+            town,
             latitude,
             longitude,
             area: Area {
