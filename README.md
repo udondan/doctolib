@@ -61,6 +61,9 @@ to the times of the requests, so each is looked up once. Map data ©
 
 `-v` and `-vv` log the requests to stderr, without the search terms.
 
+`doctolib completion --help` shows how to install the completion for bash, zsh,
+fish, elvish and PowerShell.
+
 ## MCP server
 
 `doctolib mcp` serves the same functions as MCP tools on stdin and stdout:

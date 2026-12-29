@@ -2,6 +2,7 @@
 //!
 //! Unofficial, not affiliated with Doctolib.
 
+mod completion;
 mod logging;
 mod mcp;
 mod output;
@@ -10,7 +11,7 @@ mod text;
 use std::io::{self, IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
-use clap::{ArgAction, Args, Parser, Subcommand};
+use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::{Client, Config, Country, SearchQuery, SlotsQuery};
 use jiff::civil::Date;
 
@@ -104,6 +105,17 @@ enum Command {
     },
     /// Serve the same functions as an MCP server, on stdin and stdout.
     Mcp,
+    /// Print the completion script for a shell.
+    ///
+    /// The script calls `doctolib` from the `PATH` on every completion, which
+    /// never contacts Doctolib. Load the script from doctolib when the shell
+    /// starts, as shown below, so that it follows updates.
+    #[command(after_help = completion::INSTALL)]
+    Completion {
+        /// The shell, by name or by path like `$SHELL`.
+        #[arg(value_parser = completion::ShellParser, env = "SHELL", hide_env_values = true, allow_hyphen_values = true)]
+        shell: completion::Shell,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -150,6 +162,7 @@ impl From<Insurance> for doctolib_core::Insurance {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    completion::complete(Cli::command);
     let cli = Cli::parse();
     let format = cli
         .global
@@ -217,5 +230,6 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             output::show(&result, format, out, text::profile)
         }
         Command::Mcp => mcp::serve(client()?).await,
+        Command::Completion { shell } => Ok(completion::script(shell, out)?),
     }
 }

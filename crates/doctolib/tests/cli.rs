@@ -19,6 +19,7 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
     }
     command
         .args(args)
+        .env_remove("COMPLETE")
         .env("XDG_STATE_HOME", state)
         .env("DOCTOLIB_BASE_URL", url)
         .env("DOCTOLIB_GEOCODER_URL", url);
@@ -72,6 +73,27 @@ fn prints_the_version() {
 fn rejects_unusable_arguments() {
     assert_eq!(offline(&[]).status.code(), Some(2));
     assert_eq!(offline(&["--unknown"]).status.code(), Some(2));
+}
+
+#[test]
+fn completes_in_the_shell() {
+    let script = offline(&["completion", "zsh"]);
+    assert!(script.status.success());
+    assert!(
+        String::from_utf8(script.stdout)
+            .unwrap()
+            .contains("doctolib")
+    );
+
+    let state = tempfile::tempdir().unwrap();
+    let words = ["--", "doctolib", "ear"];
+    let output = command(state.path(), "http://127.0.0.1:1", &words)
+        .env("COMPLETE", "bash")
+        .env("_CLAP_COMPLETE_INDEX", "1")
+        .output()
+        .unwrap();
+    let words = String::from_utf8(output.stdout).unwrap();
+    assert!(words.contains("earliest"), "{words}");
 }
 
 #[test]
