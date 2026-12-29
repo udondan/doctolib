@@ -12,13 +12,17 @@ pub enum Error {
     /// Input that cannot be used, found before any request.
     #[error("{0}")]
     InvalidInput(String),
-    /// Doctolib refused a request, now or earlier, so nothing is sent for a
-    /// while.
-    #[error("Doctolib refuses requests from here, the next one is allowed after {until}")]
-    Blocked { until: Timestamp },
+    /// The service refused a request, now or earlier, so nothing is sent for
+    /// a while.
+    #[error("{service} refuses requests from here, the next one is allowed after {until}")]
+    Blocked {
+        service: &'static str,
+        until: Timestamp,
+    },
     /// The own limit of requests is used up, so nothing is sent.
-    #[error("the limit of {max} requests per {period} is used up until {until}")]
+    #[error("the limit of {max} requests per {period} to {service} is used up until {until}")]
     LimitReached {
+        service: &'static str,
         max: usize,
         period: &'static str,
         until: Timestamp,
@@ -26,14 +30,20 @@ pub enum Error {
     /// The times of the requests cannot be stored, so nothing is sent.
     #[error("cannot store the times of the requests: {0}")]
     State(io::Error),
-    /// Doctolib has no such thing.
+    /// There is no such thing, like a place or a profile.
     #[error("not found: {0}")]
     NotFound(String),
-    /// Doctolib cannot be reached or answered with an error status.
-    #[error("Doctolib is unavailable: {0}")]
-    Unavailable(String),
-    #[error("Doctolib did not answer in time")]
-    Timeout,
+    /// Doctolib has the thing, but offers no online booking for it any more.
+    #[error("no online booking: {0}")]
+    Gone(String),
+    /// The service cannot be reached or answered with an error status.
+    #[error("{service} is unavailable: {reason}")]
+    Unavailable {
+        service: &'static str,
+        reason: String,
+    },
+    #[error("{0} did not answer in time")]
+    Timeout(&'static str),
     /// An answer does not look as expected, maybe because Doctolib changed.
     #[error("unexpected answer of {path}: {reason}")]
     UnexpectedAnswer { path: String, reason: String },
@@ -48,8 +58,9 @@ impl Error {
             Self::LimitReached { .. } => "limit_reached",
             Self::State(_) => "state_error",
             Self::NotFound(_) => "not_found",
-            Self::Unavailable(_) => "unavailable",
-            Self::Timeout => "timeout",
+            Self::Gone(_) => "no_online_booking",
+            Self::Unavailable { .. } => "unavailable",
+            Self::Timeout(_) => "timeout",
             Self::UnexpectedAnswer { .. } => "unexpected_answer",
         }
     }
@@ -60,18 +71,21 @@ impl Error {
             error: self.to_string(),
             status: self.status().to_owned(),
             retry_after: match self {
-                Self::Blocked { until } | Self::LimitReached { until, .. } => Some(*until),
+                Self::Blocked { until, .. } | Self::LimitReached { until, .. } => Some(*until),
                 _ => None,
             },
         }
     }
 
-    pub(crate) fn from_reqwest(error: reqwest::Error) -> Self {
+    pub(crate) fn from_reqwest(service: &'static str, error: reqwest::Error) -> Self {
         if error.is_timeout() {
-            Self::Timeout
+            Self::Timeout(service)
         } else {
             // The address has the search terms, which belong in no message.
-            Self::Unavailable(chain(&error.without_url()))
+            Self::Unavailable {
+                service,
+                reason: chain(&error.without_url()),
+            }
         }
     }
 }
@@ -95,7 +109,9 @@ mod tests {
     #[test]
     fn describes_every_error_for_machines() {
         let until: Timestamp = "2026-12-01T06:00:00Z".parse().unwrap();
+        let service = "Doctolib";
         let limit = Error::LimitReached {
+            service,
             max: 600,
             period: "hour",
             until,
@@ -111,14 +127,14 @@ mod tests {
                 "empty",
             ),
             (
-                Error::Blocked { until },
+                Error::Blocked { service, until },
                 "blocked",
                 "Doctolib refuses requests from here, the next one is allowed after 2026-12-01T06:00:00Z",
             ),
             (
                 limit,
                 "limit_reached",
-                "the limit of 600 requests per hour is used up until 2026-12-01T06:00:00Z",
+                "the limit of 600 requests per hour to Doctolib is used up until 2026-12-01T06:00:00Z",
             ),
             (
                 Error::State(io::Error::other("full")),
@@ -127,11 +143,23 @@ mod tests {
             ),
             (Error::NotFound("/x".into()), "not_found", "not found: /x"),
             (
-                Error::Unavailable("500".into()),
+                Error::Gone("/x".into()),
+                "no_online_booking",
+                "no online booking: /x",
+            ),
+            (
+                Error::Unavailable {
+                    service,
+                    reason: "500".into(),
+                },
                 "unavailable",
                 "Doctolib is unavailable: 500",
             ),
-            (Error::Timeout, "timeout", "Doctolib did not answer in time"),
+            (
+                Error::Timeout(service),
+                "timeout",
+                "Doctolib did not answer in time",
+            ),
             (
                 answer,
                 "unexpected_answer",

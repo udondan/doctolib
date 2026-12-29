@@ -10,7 +10,7 @@ use std::io::{self, IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
 use clap::{ArgAction, Args, Parser, Subcommand};
-use doctolib_core::{Client, Config, Country};
+use doctolib_core::{Client, Config, Country, SearchQuery};
 
 use crate::output::Format;
 
@@ -51,6 +51,30 @@ enum Command {
         /// The text, like `Zahnarzt` or a part of a name.
         text: String,
     },
+    /// Search the practitioners and practices with a speciality at a place.
+    ///
+    /// The place is looked up on OpenStreetMap, which gets the text of the
+    /// place and nothing else.
+    Search {
+        /// The speciality, like `Zahnarzt`, or its slug from `keywords`.
+        speciality: String,
+        /// A town, a postal code or an address.
+        place: String,
+        /// Only who speaks this language, a code like `en`. Can be repeated.
+        #[arg(long = "language", value_name = "CODE")]
+        languages: Vec<String>,
+        /// Only who offers video consultations.
+        #[arg(long)]
+        telehealth: bool,
+        /// The page of the results.
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+    },
+    /// Show the practices of a profile, and what can be booked online.
+    Profile {
+        /// The address of the profile, as printed by `search`.
+        url: String,
+    },
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -86,6 +110,27 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
         Command::Keywords { text } => {
             let result = client()?.keywords(&text).await?;
             output::show(&result, format, out, text::keywords)
+        }
+        Command::Search {
+            speciality,
+            place,
+            languages,
+            telehealth,
+            page,
+        } => {
+            let query = SearchQuery {
+                speciality,
+                place,
+                languages,
+                telehealth,
+                page,
+            };
+            let result = client()?.search(&query).await?;
+            output::show(&result, format, out, text::search)
+        }
+        Command::Profile { url } => {
+            let result = client()?.profile(&url).await?;
+            output::show(&result, format, out, text::profile)
         }
     }
 }

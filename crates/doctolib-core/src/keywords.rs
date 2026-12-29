@@ -34,19 +34,28 @@ struct Suggestion {
 }
 
 /// The parts of a name that exist, with single spaces.
-fn full_name(parts: &[Option<String>]) -> String {
+pub(crate) fn full_name(parts: &[Option<String>]) -> String {
     let words = parts.iter().flatten().flat_map(|p| p.split_whitespace());
     words.collect::<Vec<_>>().join(" ")
 }
 
 impl Client {
+    /// The address of the page a link from Doctolib leads to, unless it is on
+    /// another site.
+    pub(crate) fn url(&self, link: &str) -> Option<String> {
+        self.doctolib.page(link).map(Into::into)
+    }
+
     /// The specialities, practitioners and practices that fit `text`.
     pub async fn keywords(&self, text: &str) -> Result<Keywords, Error> {
         let text = text.trim();
         if text.is_empty() {
             return Err(Error::InvalidInput("the text is empty".to_owned()));
         }
-        let answer: Answer = self.post(PATH, &json!({ "query": text })).await?;
+        let answer: Answer = self
+            .doctolib
+            .post(PATH, &[], &json!({ "query": text }))
+            .await?;
         let keywords = answer.search_entries.into_iter().map(|entry| Keyword {
             slug: entry.slug,
             name: entry.name,
@@ -55,7 +64,7 @@ impl Client {
             name: full_name(&[profile.title, profile.first_name, profile.name]),
             kind: profile.speciality.or(profile.organization_status),
             city: profile.city,
-            url: profile.link.and_then(|link| self.page(&link)),
+            url: profile.link.and_then(|link| self.url(&link)),
         });
         Ok(Keywords {
             keywords: keywords.collect(),

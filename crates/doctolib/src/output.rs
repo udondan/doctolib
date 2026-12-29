@@ -108,7 +108,7 @@ mod tests {
             (&*body.status, &*body.error),
             ("error", "cannot write: denied")
         );
-        let body = failure(&doctolib_core::Error::Timeout.into());
+        let body = failure(&doctolib_core::Error::Timeout("Doctolib").into());
         assert_eq!(body.status, "timeout");
     }
 }

@@ -1,64 +1,26 @@
 //! The client against a server on loopback, with answers written by hand.
 
-use std::sync::{Arc, Mutex};
+mod common;
+
 use std::time::Duration;
 
-use axum::Router;
-use axum::extract::{Request, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use doctolib_core::{Client, Config, Country, Error};
+use axum::response::IntoResponse;
+use common::Server;
+use doctolib_core::{Client, Error};
 use serde_json::json;
 
-/// A server that gives every request the same answer, and what it received.
-struct Server {
-    config: Config,
-    requests: Received,
-}
-
-type Received = Arc<Mutex<Vec<(axum::http::request::Parts, String)>>>;
-
-impl Server {
-    async fn start<R>(answer: impl Fn() -> R + Clone + Send + Sync + 'static) -> Self
-    where
-        R: IntoResponse + 'static,
-    {
-        let requests = Received::default();
-        let handler = move |State(requests): State<Received>, request: Request| async move {
-            let (parts, body) = request.into_parts();
-            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-            let body = String::from_utf8(body.to_vec()).unwrap();
-            requests.lock().unwrap().push((parts, body));
-            answer().into_response() as Response
-        };
-        let app = Router::new()
-            .fallback(handler)
-            .with_state(Arc::clone(&requests));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut config = Config::new(Country::Germany, &|_| None);
-        config.base_url = format!("http://{}", listener.local_addr().unwrap());
-        config.state_dir = None;
-        config.limits.interval = Duration::ZERO;
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        Self { config, requests }
-    }
-
-    fn client(&self) -> Client {
-        Client::new(&self.config).unwrap()
-    }
-
-    fn count(&self) -> usize {
-        self.requests.lock().unwrap().len()
-    }
+/// A server that gives every request the same answer.
+async fn start<R: IntoResponse>(answer: impl Fn() -> R + Clone + Send + Sync + 'static) -> Server {
+    Server::start(move |_, _| answer().into_response()).await
 }
 
 /// The status of the error that an answer leads to, and how many requests
 /// two calls send.
-async fn failure<R>(answer: impl Fn() -> R + Clone + Send + Sync + 'static) -> (&'static str, usize)
-where
-    R: IntoResponse + 'static,
-{
-    let server = Server::start(answer).await;
+async fn failure<R: IntoResponse>(
+    answer: impl Fn() -> R + Clone + Send + Sync + 'static,
+) -> (&'static str, usize) {
+    let server = start(answer).await;
     let client = server.client();
     let first = client.keywords("Zahnarzt").await.unwrap_err();
     let second = client.keywords("Zahnarzt").await.unwrap_err();
@@ -68,7 +30,7 @@ where
 
 #[tokio::test]
 async fn finds_keywords_like_a_browser_without_cookies() {
-    let server = Server::start(|| {
+    let server = start(|| {
         let body = json!({
             "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt", "id": "1", "kind": "SPECIALITY" }],
             "profiles": [
@@ -141,9 +103,9 @@ async fn sends_nothing_after_a_refusal() {
 
 #[tokio::test]
 async fn waits_as_long_as_doctolib_says() {
-    let server = Server::start(|| (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "7200")])).await;
+    let server = start(|| (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "7200")])).await;
     let error = server.client().keywords("x").await.unwrap_err();
-    let Error::Blocked { until } = error else {
+    let Error::Blocked { until, .. } = error else {
         panic!("{error}")
     };
     let left = until.duration_since(jiff::Timestamp::now()).as_secs();
@@ -153,6 +115,7 @@ async fn waits_as_long_as_doctolib_says() {
 #[tokio::test]
 async fn reports_other_errors() {
     assert_eq!(failure(|| StatusCode::NOT_FOUND).await, ("not_found", 2));
+    assert_eq!(failure(|| StatusCode::GONE).await, ("no_online_booking", 2));
     assert_eq!(
         failure(|| StatusCode::INTERNAL_SERVER_ERROR).await,
         ("unavailable", 2)
@@ -167,7 +130,7 @@ async fn reports_other_errors() {
 
 #[tokio::test]
 async fn reports_what_never_gets_an_answer() {
-    let mut server = Server::start(|| StatusCode::OK).await;
+    let mut server = start(|| StatusCode::OK).await;
     let error = server.client().keywords("  ").await.unwrap_err();
     assert_eq!(error.status(), "invalid_input");
     assert_eq!(server.count(), 0);
