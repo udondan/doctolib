@@ -2,7 +2,9 @@
 
 use std::io::Write;
 
-use doctolib_core::model::{Address, ErrorBody, Keywords, ProfileDetails, Search};
+use doctolib_core::model::{
+    Address, Earliest, ErrorBody, Keywords, ProfileDetails, Search, SearchResult, Slots,
+};
 
 /// `text` without control characters, so that a text from Doctolib cannot
 /// move the cursor or change the terminal.
@@ -54,26 +56,75 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
     let (total, page) = (result.total, result.page);
     writeln!(out, "{speciality}, {place}: {total} results, page {page}")?;
     for found in &result.results {
-        let title = join(&[Some(&found.name), found.speciality.as_deref()]);
-        writeln!(out, "\n{title}")?;
-        let place = address(&found.address);
-        if !place.is_empty() {
-            writeln!(out, "  {place}")?;
+        writeln!(out)?;
+        practitioner(found, out)?;
+    }
+    Ok(())
+}
+
+fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()> {
+    let title = join(&[Some(&found.name), found.speciality.as_deref()]);
+    writeln!(out, "{title}")?;
+    let place = address(&found.address);
+    if !place.is_empty() {
+        writeln!(out, "  {place}")?;
+    }
+    if !found.languages.is_empty() {
+        writeln!(out, "  languages: {}", clean(&found.languages.join(", ")))?;
+    }
+    match &found.visit_reason {
+        Some(reason) => {
+            let regulars = (reason.new_patients == Some(false)).then_some("no new patients");
+            let details = join(&[Some(&reason.name), regulars]);
+            writeln!(out, "  books: {details}")?;
         }
-        if !found.languages.is_empty() {
-            writeln!(out, "  languages: {}", clean(&found.languages.join(", ")))?;
-        }
-        match &found.visit_reason {
-            Some(reason) => {
-                let regulars = (reason.new_patients == Some(false)).then_some("no new patients");
-                let details = join(&[Some(&reason.name), regulars]);
-                writeln!(out, "  books: {details}")?;
-            }
-            None => writeln!(out, "  no online booking")?,
-        }
-        if let Some(url) = &found.url {
-            writeln!(out, "  {url}")?;
-        }
+        None => writeln!(out, "  no online booking")?,
+    }
+    if let Some(url) = &found.url {
+        writeln!(out, "  {url}")?;
+    }
+    Ok(())
+}
+
+/// The day and the time of an appointment, like `2027-01-21 13:30`, of a
+/// time like `2027-01-21T13:30:00.000+01:00`.
+fn minute(time: &str) -> String {
+    clean(time).replace('T', " ").chars().take(16).collect()
+}
+
+pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> {
+    let (name, reason) = (&result.name, &result.visit_reason.name);
+    writeln!(out, "{}", join(&[Some(name), Some(reason)]))?;
+    for time in &result.slots {
+        writeln!(out, "  {}", minute(time))?;
+    }
+    if result.slots.is_empty() {
+        let (from, days) = (result.from, result.days);
+        let why = if result.not_yet_open {
+            "not open for booking yet"
+        } else {
+            "nothing free"
+        };
+        writeln!(out, "  {why} from {from} for {days} days")?;
+    }
+    if let Some(next) = &result.next_slot {
+        writeln!(out, "  next: {}", minute(next))?;
+    }
+    writeln!(out, "  {}", result.url)?;
+    Ok(())
+}
+
+pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Result<()> {
+    let speciality = clean(&result.speciality.name);
+    let place = clean(&result.place.name);
+    let (checked, total) = (result.checked, result.total);
+    writeln!(out, "{speciality}, {place}: checked {checked} of {total}")?;
+    for found in &result.appointments {
+        writeln!(out, "\n{}", minute(&found.time))?;
+        practitioner(&found.practitioner, out)?;
+    }
+    if result.appointments.is_empty() {
+        writeln!(out, "no free appointments")?;
     }
     Ok(())
 }
@@ -102,7 +153,8 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
 #[cfg(test)]
 mod tests {
     use doctolib_core::model::{
-        Area, Keyword, MatchedReason, Place, Practice, Profile, SearchResult, VisitReason,
+        Appointment, Area, Keyword, MatchedReason, Place, Practice, Profile, ReasonName,
+        VisitReason,
     };
 
     use super::*;
@@ -164,15 +216,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn prints_search_results() {
-        let area = Area {
-            south: 50.0,
-            north: 50.2,
-            west: 8.0,
-            east: 8.2,
-        };
-        let full = SearchResult {
+    fn erika() -> SearchResult {
+        SearchResult {
             name: "Dr. Erika Muster".into(),
             speciality: Some("Zahnärztin".into()),
             address: street(),
@@ -186,7 +231,33 @@ mod tests {
             }),
             practice_id: Some(3),
             url: Some("https://www.doctolib.de/x".into()),
-        };
+        }
+    }
+
+    fn town() -> Place {
+        Place {
+            name: "Musterstadt".into(),
+            town: "Musterstadt".into(),
+            latitude: 50.1,
+            longitude: 8.1,
+            area: Area {
+                south: 50.0,
+                north: 50.2,
+                west: 8.0,
+                east: 8.2,
+            },
+        }
+    }
+
+    fn dentist() -> Keyword {
+        Keyword {
+            slug: "zahnmedizin".into(),
+            name: "Zahnarzt".into(),
+        }
+    }
+
+    #[test]
+    fn prints_search_results() {
         let empty = SearchResult {
             name: "Praxis Beispiel".into(),
             speciality: None,
@@ -195,23 +266,14 @@ mod tests {
             visit_reason: None,
             practice_id: None,
             url: None,
-            ..full.clone()
+            ..erika()
         };
         let result = Search {
-            speciality: Keyword {
-                slug: "zahnmedizin".into(),
-                name: "Zahnarzt".into(),
-            },
-            place: Place {
-                name: "Musterstadt".into(),
-                town: "Musterstadt".into(),
-                latitude: 50.1,
-                longitude: 8.1,
-                area,
-            },
+            speciality: dentist(),
+            place: town(),
             total: 2,
             page: 1,
-            results: vec![full, empty],
+            results: vec![erika(), empty],
         };
         assert_eq!(
             printed(|out| search(&result, out)),
@@ -222,6 +284,63 @@ mod tests {
              https://www.doctolib.de/x\n\
              \nPraxis Beispiel\n  no online booking\n"
         );
+    }
+
+    #[test]
+    fn prints_free_times() {
+        let mut result = Slots {
+            name: "Dr. Erika Muster".into(),
+            visit_reason: ReasonName {
+                id: 1,
+                name: "Kontrolle".into(),
+            },
+            from: jiff::civil::date(2027, 1, 20),
+            days: 7,
+            slots: vec!["2027-01-21T13:30:00.000+01:00".into()],
+            next_slot: None,
+            not_yet_open: false,
+            url: "https://www.doctolib.de/x".into(),
+        };
+        let print = |result: &Slots| {
+            let text = printed(|out| slots(result, out));
+            let start = "Dr. Erika Muster, Kontrolle\n  ";
+            let text = text.strip_prefix(start).unwrap();
+            let end = "\n  https://www.doctolib.de/x\n";
+            text.strip_suffix(end).unwrap().to_owned()
+        };
+        assert_eq!(print(&result), "2027-01-21 13:30");
+        result.slots.clear();
+        result.next_slot = Some("2027-02-01T08:00:00.000+01:00".into());
+        assert_eq!(
+            print(&result),
+            "nothing free from 2027-01-20 for 7 days\n  next: 2027-02-01 08:00"
+        );
+        result.next_slot = None;
+        result.not_yet_open = true;
+        assert_eq!(
+            print(&result),
+            "not open for booking yet from 2027-01-20 for 7 days"
+        );
+    }
+
+    #[test]
+    fn prints_the_earliest_appointments() {
+        let mut result = Earliest {
+            speciality: dentist(),
+            place: town(),
+            total: 20,
+            checked: 10,
+            appointments: vec![Appointment {
+                time: "2027-01-21T13:30:00.000+01:00".into(),
+                practitioner: erika(),
+            }],
+        };
+        let text = printed(|out| earliest(&result, out));
+        let start = "Zahnarzt, Musterstadt: checked 10 of 20\n\n2027-01-21 13:30\nDr. Erika Muster";
+        assert!(text.starts_with(start), "{text}");
+        result.appointments.clear();
+        let text = printed(|out| earliest(&result, out));
+        assert!(text.ends_with("20\nno free appointments\n"), "{text}");
     }
 
     #[test]

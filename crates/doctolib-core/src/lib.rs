@@ -16,6 +16,7 @@ pub mod model;
 mod place;
 mod profile;
 mod search;
+mod slots;
 mod store;
 
 pub use client::Client;
@@ -23,3 +24,4 @@ pub use config::Config;
 pub use country::Country;
 pub use error::Error;
 pub use search::SearchQuery;
+pub use slots::{Insurance, SlotsQuery};

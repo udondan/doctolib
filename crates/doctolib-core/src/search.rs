@@ -202,7 +202,7 @@ impl Client {
         Ok(found.total > 0)
     }
 
-    async fn search_keyword(
+    pub(crate) async fn search_keyword(
         &self,
         keyword: &Keyword,
         place: &Place,

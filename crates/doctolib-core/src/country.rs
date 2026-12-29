@@ -1,5 +1,7 @@
 //! The countries whose Doctolib the client can talk to.
 
+use jiff::tz::TimeZone;
+
 use crate::model::{Area, Place};
 
 /// A country with its own Doctolib site.
@@ -42,6 +44,14 @@ impl Country {
                 },
             },
         }
+    }
+
+    /// The time zone of the practices.
+    pub(crate) fn time_zone(self) -> TimeZone {
+        let name = match self {
+            Self::Germany => "Europe/Berlin",
+        };
+        TimeZone::get(name).expect("the time zones are part of the binary")
     }
 
     /// The language of the site.

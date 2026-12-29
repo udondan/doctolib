@@ -49,6 +49,7 @@ pub(crate) fn failure(error: &anyhow::Error) -> ErrorBody {
             error: format!("{error:#}"),
             status: "error".to_owned(),
             retry_after: None,
+            candidates: Vec::new(),
         },
     }
 }

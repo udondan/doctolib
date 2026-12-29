@@ -174,6 +174,13 @@ async fn searches_and_shows_profiles() {
     let args = ["-o", "text", "search", "Zahnarzt", "Musterstadt"];
     let output = run(command(state.path(), &url, &args)).await;
     assert_eq!(output.stdout, b"Zahnarzt, Musterstadt: 0 results, page 1\n");
+    let args = ["-o", "text", "earliest", "Zahnarzt", "Musterstadt"];
+    let output = run(command(state.path(), &url, &args)).await;
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        printed.starts_with("Zahnarzt, Musterstadt: checked 0 of 0\n"),
+        "{printed}"
+    );
 
     let data = json!({
         "profile": { "name_with_title": "Dr. Erika Muster" },
@@ -181,4 +188,32 @@ async fn searches_and_shows_profiles() {
     });
     let printed = text(json!({ "data": data }), &["profile", "/x/erika-muster"]).await;
     assert!(printed.starts_with("Dr. Erika Muster\n"), "{printed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_free_times() {
+    // One answer that is a profile and free times at once.
+    let answer = json!({
+        "data": {
+            "profile": { "name_with_title": "Dr. Erika Muster" }, "places": [],
+            "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
+            "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
+        },
+        "availabilities": [{ "slots": ["2027-01-20T09:00:00.000+01:00"] }],
+    });
+    for insurance in ["public", "private"] {
+        let args = [
+            "slots",
+            "/x/erika-muster",
+            "--from",
+            "2027-01-20",
+            "--insurance",
+            insurance,
+        ];
+        let printed = text(answer.clone(), &args).await;
+        assert!(
+            printed.contains("Kontrolle\n  2027-01-20 09:00\n"),
+            "{printed}"
+        );
+    }
 }
