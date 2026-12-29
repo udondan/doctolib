@@ -11,13 +11,15 @@ Unofficial CLI and MCP server for Doctolib.
 
 ## Status
 
-In development, without commands yet. Planned, all read-only:
+In development, without commands yet. Planned for the first versions, all
+read-only:
 
 - find practitioners and their earliest free appointments, without a login
 - list your own appointments, with an optional login
 - the same as MCP tools, with `doctolib mcp`
 
-`doctolib` will not book or cancel appointments.
+Booking and cancelling are not part of these versions. Until they are
+supported, results link to the booking page of the practice.
 
 ## Development
 
