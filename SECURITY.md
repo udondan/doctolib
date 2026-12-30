@@ -8,7 +8,9 @@ not in a public issue.
 
 ## Your sign-in
 
-Searches need no login and send no cookies. `doctolib login` stores one cookie,
+Searches need no login and send no cookies, in every country. The sign-in and your
+own appointments work with doctolib.de only: the cookie never goes to doctolib.fr
+or doctolib.it, also when an MCP client searches there. `doctolib login` stores one cookie,
 `KEYCLOAK_IDENTITY`, which gives access to your account at Doctolib like a
 password:
 
@@ -33,6 +35,6 @@ password:
 
 ## Health data
 
-Your appointments are health data. `doctolib` prints them and stores nothing.
+Your appointments, always those at doctolib.de, are health data. `doctolib` prints them and stores nothing.
 As an MCP server, it passes them to the model of your client when the model
 calls `doctolib_appointments`. Without a sign-in, that tool returns nothing.
