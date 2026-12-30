@@ -248,8 +248,9 @@ doctolib config set agent_booking on
 ```
 
 Then they book and cancel right away. Whether an agent asks you first is up to your
-instructions to it. With `preview`, both tools only show what they would do, with the
-price and the notices of the practice.
+instructions to it. With `preview`, both only show what they would do: `doctolib_book`
+the appointment with the price and the notices of the practice, `doctolib_cancel` the
+appointment and whether it is so late that the practice may charge a fee.
 
 ## MCP server
 

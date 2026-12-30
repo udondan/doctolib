@@ -5,11 +5,12 @@ mod support;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use rmcp::RoleClient;
 use rmcp::ServiceExt as _;
-use rmcp::model::CallToolRequestParams;
-use rmcp::service::RunningService;
+use rmcp::model::{CallToolRequest, CallToolRequestParams};
+use rmcp::service::{PeerRequestOptions, RunningService};
 use rmcp::transport::TokioChildProcess;
 use serde_json::{Value, json};
 
@@ -109,6 +110,28 @@ async fn shows_what_it_would_book() {
     );
     assert_eq!(shown["plan"]["patient_address"]["city"], "Musterstadt");
     // Nothing is booked, and the reservation is given back.
+    assert_eq!(*state.lock().unwrap(), (0, false, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stops_when_the_client_cancels_the_call() {
+    let (url, state) = practice(false, false).await;
+    let session = Session::start(&url, ON).await;
+    let arguments = order(&json!({})).as_object().unwrap().clone();
+    let params = CallToolRequestParams::new("doctolib_book").with_arguments(arguments);
+    let request = CallToolRequest::new(params).into();
+    let options = PeerRequestOptions::no_options();
+    let call = session.client.send_cancellable_request(request, options);
+    let call = call.await.unwrap();
+    while !state.lock().unwrap().1 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    call.cancel(None).await.unwrap();
+    // It gives the reservation back.
+    while state.lock().unwrap().1 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    session.client.cancel().await.unwrap();
     assert_eq!(*state.lock().unwrap(), (0, false, false));
 }
 

@@ -16,8 +16,8 @@ pub async fn practice(
     practice_that_ends(stuck, wants_address, Arc::default()).await
 }
 
-/// Like [`practice`]. Ends the session at the next look at the appointments,
-/// when `ends` is set.
+/// Like [`practice`]. While `ends` is set, the session has ended, until the
+/// client starts a new one after it was refused.
 pub async fn practice_that_ends(
     stuck: bool,
     wants_address: bool,
@@ -25,14 +25,22 @@ pub async fn practice_that_ends(
 ) -> (String, Arc<Mutex<(usize, bool, bool)>>) {
     let state = Arc::new(Mutex::new((0, false, false)));
     let shared = Arc::clone(&state);
+    let refused = AtomicBool::new(false);
+    let ended = Arc::new((ends, refused));
     let app = axum::Router::new().fallback(move |request: axum::extract::Request| async move {
+        let (ends, refused) = &*ended;
         let (confirmed, held, booked) = &mut *shared.lock().unwrap();
         let path = request.uri().path().to_owned();
         let discard = request.method() == axum::http::Method::DELETE;
         let own = json!({ "id": 7, "start_date": "2099-01-20T09:00:00.000+01:00" });
         let body = match &*path {
             "/account/appointments" => return axum::response::Html("").into_response(),
-            "/account/appointments.json" if ends.swap(false, Ordering::Relaxed) => {
+            "/auth/patient_de" if refused.swap(false, Ordering::Relaxed) => {
+                ends.store(false, Ordering::Relaxed);
+                json!({})
+            }
+            "/account/appointments.json" if ends.load(Ordering::Relaxed) => {
+                refused.store(true, Ordering::Relaxed);
                 return StatusCode::UNAUTHORIZED.into_response();
             }
             "/account/appointments.json" => {

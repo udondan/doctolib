@@ -6,7 +6,8 @@ use rmcp::handler::server::tool::schema_for_output;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::{self, JsonSchema};
-use rmcp::{tool, tool_router};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, tool, tool_router};
 use serde::{Deserialize, Serialize};
 
 use super::{Server, Used, respond};
@@ -81,6 +82,15 @@ struct Cancellation {
     appointment: OwnAppointment,
 }
 
+/// Refuses to go on after the client canceled the call.
+fn stopped(context: &RequestContext<RoleServer>) -> Result<(), Error> {
+    if context.ct.is_cancelled() {
+        let message = "the call was canceled, so nothing was changed";
+        return Err(Error::InvalidInput(message.to_owned()));
+    }
+    Ok(())
+}
+
 impl Server {
     /// Whether there is a new session, since Doctolib had ended the one that
     /// the server has. Nothing was changed then, so the caller can try again.
@@ -92,7 +102,12 @@ impl Server {
         Ok(ended)
     }
 
-    async fn book(&self, params: BookParams, used: &mut Used) -> Result<Booking, Error> {
+    async fn book(
+        &self,
+        params: BookParams,
+        used: &mut Used,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<Booking, Error> {
         agent::allowed(&crate::env, AGENT_BOOKING)?;
         let address = params.address.as_deref().map(|text| {
             let message = "the address must be like Musterweg 1, 12345 Musterstadt";
@@ -111,14 +126,18 @@ impl Server {
         let client = self.client(Country::of_url(&order.url).unwrap_or_default())?;
         // Doctolib holds one reservation for each account.
         let _alone = self.changes.lock().await;
+        stopped(context)?;
         let mut reserved = self.account.reserve(&client, &order).await;
         if self.renewed(&reserved).await? {
             reserved = self.account.reserve(&client, &order).await;
         }
         let reservation = reserved?;
         let plan = reservation.plan.clone();
-        let appointment = if params.preview {
+        // From the confirmation on, it is too late to stop.
+        let stop = stopped(context);
+        let appointment = if params.preview || stop.is_err() {
             self.account.release().await?;
+            stop?;
             None
         } else {
             Some(self.account.confirm(reservation).await?)
@@ -130,20 +149,31 @@ impl Server {
         })
     }
 
-    async fn cancel(&self, params: CancelParams) -> Result<Cancellation, Error> {
+    async fn cancel(
+        &self,
+        params: CancelParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<Cancellation, Error> {
         agent::allowed(&crate::env, AGENT_BOOKING)?;
         let _alone = self.changes.lock().await;
-        let mut done = self.cancel_once(&params).await;
+        let mut done = self.cancel_once(&params, context).await;
         if self.renewed(&done).await? {
-            done = self.cancel_once(&params).await;
+            done = self.cancel_once(&params, context).await;
         }
         done
     }
 
-    async fn cancel_once(&self, params: &CancelParams) -> Result<Cancellation, Error> {
+    async fn cancel_once(
+        &self,
+        params: &CancelParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<Cancellation, Error> {
         let mut own = self.account.appointment(&params.appointment).await?;
         if !params.preview {
-            let id = own.id.as_deref().unwrap_or_default();
+            let missing = "the id of this appointment, cancel it on the website";
+            let missing = Error::NotFound(missing.to_owned());
+            let id = own.id.as_deref().ok_or(missing)?;
+            stopped(context)?;
             let reason = params.reason.as_deref().unwrap_or(CANCEL_REASONS[0]);
             self.account.cancel(id, reason, &params.message).await?;
             own.canceled = true;
@@ -170,9 +200,13 @@ impl Server {
         ),
         output_schema = schema_for_output::<Booking>()
     )]
-    async fn doctolib_book(&self, Parameters(params): Parameters<BookParams>) -> CallToolResult {
+    async fn doctolib_book(
+        &self,
+        context: RequestContext<RoleServer>,
+        Parameters(params): Parameters<BookParams>,
+    ) -> CallToolResult {
         let mut used = Used::new();
-        let result = respond(self.book(params, &mut used).await, |done| {
+        let result = respond(self.book(params, &mut used, &context).await, |done| {
             let start = &done.plan.start;
             if done.booked {
                 format!("booked: {start}")
@@ -197,9 +231,10 @@ impl Server {
     )]
     async fn doctolib_cancel(
         &self,
+        context: RequestContext<RoleServer>,
         Parameters(params): Parameters<CancelParams>,
     ) -> CallToolResult {
-        respond(self.cancel(params).await, |done| {
+        respond(self.cancel(params, &context).await, |done| {
             let start = &done.appointment.start;
             if done.canceled {
                 format!("canceled: {start}")
