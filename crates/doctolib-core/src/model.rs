@@ -180,11 +180,13 @@ impl VisitReason {
                 same.is_none_or(|name| name == insurance.name()) && closed.agenda_ids.contains(&id)
             })
         };
-        let open = |id: &u64| match insurance {
-            _ if !new_patient => true,
-            Some(insurance) => !closed(*id, insurance),
-            None => !closed(*id, Insurance::Public) || !closed(*id, Insurance::Private),
+        let accepted = |other: &Insurance| {
+            let named = self.insurances.iter().any(|name| name == other.name());
+            insurance.map_or(named || self.insurances.is_empty(), |own| own == *other)
         };
+        let mut patients = vec![Insurance::Public, Insurance::Private];
+        patients.retain(accepted);
+        let open = |id: &u64| !new_patient || patients.iter().any(|own| !closed(*id, *own));
         self.agenda_ids.iter().copied().filter(open).collect()
     }
 }

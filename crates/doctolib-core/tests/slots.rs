@@ -393,8 +393,12 @@ async fn offers_new_patients_only_what_they_can_book() {
     // The check-up is closed to new patients with public insurance.
     assert_eq!(client.slots(&query).await.unwrap().visit_reason.id, 4);
     query.insurance = None;
+    // Nobody else can book the check-up, so it is closed to all of them.
     let (status, ids) = offered(&client, &query).await;
-    assert_eq!((&*status, ids.len()), ("ambiguous_reason", 3));
+    assert_eq!(
+        (&*status, ids),
+        ("ambiguous_reason", vec!["2".into(), "4".into()])
+    );
 
     let mut query = dentists();
     query.within = Some(8);
