@@ -679,7 +679,51 @@ async fn finds_the_earliest_when_the_user_has_time() {
     assert_eq!(find(Weekday::Sat, None).await, (None, end));
     // The next one is later than asked for.
     let few = find(Weekday::Mon, Some(8)).await;
-    assert_eq!(few, (None, "2027-01-27".to_owned()));
+    assert_eq!(few, (None, "2027-01-28".to_owned()));
+}
+
+/// Everybody is free in 23 hours, which is on the next day.
+fn tomorrow(parts: &Parts, body: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return answer(parts, body);
+    }
+    let query = parts.uri.query().unwrap();
+    let start: Date = query["start_date=".len()..][..10].parse().unwrap();
+    let time = jiff::Timestamp::now() + Duration::from_hours(23);
+    let time = time.in_tz("Europe/Berlin").unwrap();
+    let days = start.series(jiff::Span::new().days(1)).take(2).map(|day| {
+        let slots = (day == time.date()).then(|| time.strftime("%FT%T%:z").to_string());
+        json!({ "date": day.to_string(), "slots": slots.as_slice() })
+    });
+    let days: Vec<Value> = days.collect();
+    Json(json!({ "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn looks_until_the_end_of_the_last_day() {
+    let server = Server::start(tomorrow).await;
+    let query = SearchQuery {
+        within: Some(1),
+        ..dentists()
+    };
+    let hours = Hours {
+        after: Some(jiff::civil::time(0, 0, 0, 0)),
+        ..Hours::default()
+    };
+    let wanted = Wanted {
+        hours,
+        ..Wanted::default()
+    };
+    let client = server.client();
+    let first = client.earliest(&query, 9, None, &wanted).await.unwrap();
+    // Nobody is found within a day in the search, so ask for kinds by name.
+    assert_eq!(first.checked, 0);
+    let wanted = Wanted {
+        reasons: vec!["Kontrolle".to_owned()],
+        ..wanted
+    };
+    let found = client.earliest(&query, 1, None, &wanted).await.unwrap();
+    assert_eq!(found.appointments.len(), 1);
 }
 
 #[tokio::test]

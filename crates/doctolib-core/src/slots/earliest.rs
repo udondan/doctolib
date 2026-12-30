@@ -139,7 +139,9 @@ impl Client {
         // It knows nothing about hours either.
         let hours = !wanted.hours.any();
         let end = query.within.filter(|_| own || hours).map(soon);
-        let days = query.within.unwrap_or(HOURS_DAYS).min(HOURS_DAYS);
+        // The last one of the days within which to look ends at this time of the
+        // day, so it is the day after them.
+        let days = query.within.map_or(HOURS_DAYS, |days| days + 1);
         let look = Look {
             from,
             until: from.saturating_add(jiff::Span::new().days(days)),
