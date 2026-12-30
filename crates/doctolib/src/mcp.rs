@@ -118,6 +118,9 @@ struct SearchParams {
     /// practices, and whom Doctolib names no gender for. Use it only if the
     /// user asks for it.
     gender: Option<Gender>,
+    /// Only within this many km of the place, 1 to 100, as the crow flies.
+    /// Default: the one in the settings of the user. 0 for no limit.
+    radius: Option<u32>,
     /// Whether to include the profiles on the blocklist of the user. Default:
     /// false, and `blocked` in the result says how many are left out.
     #[serde(default)]
@@ -226,6 +229,9 @@ struct EarliestParams {
     /// practices, and whom Doctolib names no gender for. Use it only if the
     /// user asks for it.
     gender: Option<Gender>,
+    /// Only within this many km of the place, 1 to 100, as the crow flies.
+    /// Default: the one in the settings of the user. 0 for no limit.
+    radius: Option<u32>,
     /// Whether to include the profiles on the blocklist of the user. Default:
     /// false, and `blocked` in the result says how many are left out.
     #[serde(default)]
@@ -329,6 +335,7 @@ impl Server {
         let given = Given {
             place: params.place,
             languages: params.languages,
+            radius: params.radius,
             sectors: params.sectors,
         };
         *used = self.context.settings.search(given, country, &mut query)?;
@@ -368,6 +375,7 @@ impl Server {
         let given = Given {
             place: params.place,
             languages: params.languages,
+            radius: params.radius,
             sectors: params.sectors,
         };
         let settings = &self.context.settings;

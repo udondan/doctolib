@@ -68,7 +68,10 @@ fn found(body: &Value) -> Value {
         {
             "title": "Dr.", "firstName": "Erika", "name": "Muster", "gender": "female",
             "speciality": { "name": "Hautärztin", "slug": "hautarzt" },
-            "location": { "address": "Musterweg 1", "zipcode": "12345", "city": "Musterstadt" },
+            "location": {
+                "address": "Musterweg 1", "zipcode": "12345", "city": "Musterstadt",
+                "lat": 50.2, "lng": 8.1,
+            },
             "languages": ["de", "gb"],
             "link": "/hautarzt/musterstadt/erika-muster?pid=practice-3",
             "references": { "practiceId": 3 },
@@ -165,6 +168,32 @@ async fn filters_by_gender() {
     assert_eq!(names(Gender::Female).await, ["Dr. Erika Muster"]);
     // Nobody knows about the practices.
     assert_eq!(names(Gender::Male).await, [""; 0]);
+}
+
+#[tokio::test]
+async fn searches_within_a_radius() {
+    let server = Server::start(answer).await;
+    let search = async |radius| {
+        let query = SearchQuery {
+            radius: Some(radius),
+            ..query("Dermatologe")
+        };
+        server.client().search(&query).await
+    };
+    let page = search(12).await.unwrap();
+    // Nobody knows where the others are.
+    let distances: Vec<_> = page.results.iter().map(|found| found.distance).collect();
+    assert_eq!(distances, [Some(11.1)]);
+    assert_eq!((page.radius, page.total), (Some(12), 41));
+    let (_, body) = received(&server).pop().unwrap();
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let north = &body["location"]["place"]["viewport"]["northeast"]["lat"];
+    assert!((north.as_f64().unwrap() - 50.208).abs() < 0.001);
+
+    assert_eq!(search(11).await.unwrap().results.len(), 0);
+    for radius in [0, 101] {
+        assert_eq!(search(radius).await.unwrap_err().status(), "invalid_input");
+    }
 }
 
 #[tokio::test]

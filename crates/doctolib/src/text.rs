@@ -123,6 +123,10 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
         let (count, name) = (result.results.len(), gender.name());
         writeln!(out, "only {name}: {count} on this page")?;
     }
+    if let Some(radius) = result.radius {
+        let count = result.results.len();
+        writeln!(out, "within {radius} km: {count} on this page")?;
+    }
     hidden(result.blocked, out)?;
     for found in &result.results {
         writeln!(out)?;
@@ -145,8 +149,10 @@ fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()
     let title = join(&[Some(&found.name), found.speciality.as_deref()]);
     writeln!(out, "{title}")?;
     let place = address(&found.address);
-    if !place.is_empty() {
-        writeln!(out, "  {place}")?;
+    let distance = found.distance.map(|km| format!("({km:.1} km)"));
+    let place = format!("{place} {}", distance.unwrap_or_default());
+    if !place.trim().is_empty() {
+        writeln!(out, "  {}", place.trim())?;
     }
     if !found.languages.is_empty() {
         writeln!(out, "  languages: {}", clean(&found.languages.join(", ")))?;
@@ -207,6 +213,9 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     writeln!(out, "{speciality}, {place}: checked {checked} of {who}")?;
     if let Some(gender) = result.gender {
         writeln!(out, "Showing {} practitioners only.", gender.name())?;
+    }
+    if let Some(radius) = result.radius {
+        writeln!(out, "Within {radius} km of the place only.")?;
     }
     let who = [
         result.new_patient.then(|| "new patients".to_owned()),
@@ -368,6 +377,7 @@ mod tests {
             speciality: Some("Zahnärztin".into()),
             gender: Some(doctolib_core::Gender::Female),
             address: street(),
+            distance: Some(3.24),
             languages: vec!["de".into(), "en".into()],
             telehealth: false,
             sector: Some("contracted_1".into()),
@@ -415,6 +425,7 @@ mod tests {
             speciality: None,
             gender: None,
             address: Address::default(),
+            distance: None,
             languages: Vec::new(),
             sector: None,
             visit_reason: None,
@@ -428,13 +439,14 @@ mod tests {
             total: 2,
             page: 1,
             gender: None,
+            radius: None,
             blocked: 0,
             results: vec![erika(), empty],
         };
         assert_eq!(
             printed(|out| search(&result, out)),
             "Zahnarzt, Musterstadt: 2 results, page 1\n\
-             \nDr. Erika Muster, Zahnärztin\n  Musterweg 1, 12345 Musterstadt\n  \
+             \nDr. Erika Muster, Zahnärztin\n  Musterweg 1, 12345 Musterstadt (3.2 km)\n  \
              languages: de, en\n  \
              sector: contracted 1\n  \
              appointment type: Kontrolle, 35 EUR, no new patients\n  \
@@ -448,6 +460,9 @@ mod tests {
             text.contains("page 1\nonly female: 1 on this page\n"),
             "{text}"
         );
+        result.radius = Some(10);
+        let text = printed(|out| search(&result, out));
+        assert!(text.contains("\nwithin 10 km: 1 on this page\n"), "{text}");
     }
 
     #[test]
@@ -496,6 +511,7 @@ mod tests {
             total: 20,
             within: None,
             gender: None,
+            radius: None,
             insurance: None,
             new_patient: false,
             reasons: Vec::new(),
@@ -524,9 +540,11 @@ mod tests {
         result.new_patient = true;
         result.left_out = 2;
         result.blocked = 3;
+        result.radius = Some(10);
         let text = printed(|out| earliest(&result, out));
         let expected = "checked 10 of 20 with an appointment within 3 days\n\
                         Showing male practitioners only.\n\
+                        Within 10 km of the place only.\n\
                         Filter: for new patients with public insurance (2 without a match)\n\
                         Hidden by your blocklist: 3 (use --no-block to include)\n\
                         No free appointments.\n";

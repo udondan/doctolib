@@ -74,6 +74,9 @@ pub struct Search {
     /// `total` counts everybody, and `results` has only those of this page
     /// who fit.
     pub gender: Option<Gender>,
+    /// The radius in km that was asked for. `total` counts those outside too,
+    /// and `results` has only those of this page within it.
+    pub radius: Option<u32>,
     /// How many results of this page are left out, since the user blocked
     /// them.
     pub blocked: usize,
@@ -90,6 +93,9 @@ pub struct SearchResult {
     /// does not say.
     pub gender: Option<Gender>,
     pub address: Address,
+    /// How far it is from the place of the search in km, as the crow flies.
+    /// For a town, that is its center.
+    pub distance: Option<f64>,
     /// Codes like `de`.
     pub languages: Vec<String>,
     /// The contract with the public health insurance. In France a sector
@@ -270,6 +276,8 @@ pub struct Earliest {
     /// The gender that was asked for. Doctolib does not filter by it, so
     /// `total` counts everybody.
     pub gender: Option<Gender>,
+    /// The radius in km that was asked for. `total` counts those outside too.
+    pub radius: Option<u32>,
     /// The insurance the appointments can be booked with, if one was asked
     /// for.
     pub insurance: Option<Insurance>,

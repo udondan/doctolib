@@ -55,6 +55,34 @@ impl Found {
     }
 }
 
+/// The length of a degree of latitude in km.
+const DEGREE: f64 = 111.2;
+
+impl Place {
+    /// How far a point is from the place in km, as the crow flies, rounded to
+    /// 100 m.
+    pub(crate) fn distance(&self, latitude: f64, longitude: f64) -> f64 {
+        let (from, to) = (self.latitude.to_radians(), latitude.to_radians());
+        let east = (longitude - self.longitude).to_radians();
+        let half = |angle: f64| (angle / 2.0).sin().powi(2);
+        let angle = half(to - from) + from.cos() * to.cos() * half(east);
+        let km = 2.0 * angle.sqrt().asin() * DEGREE.to_degrees();
+        (km * 10.0).round() / 10.0
+    }
+
+    /// The area with everything within `radius` km.
+    pub(crate) fn around(&self, radius: u32) -> Area {
+        let north = f64::from(radius) / DEGREE;
+        let east = north / self.latitude.to_radians().cos();
+        Area {
+            south: self.latitude - north,
+            north: self.latitude + north,
+            west: self.longitude - east,
+            east: self.longitude + east,
+        }
+    }
+}
+
 impl Client {
     /// The place that fits `text` best: a town, a postal code or an address.
     pub async fn place(&self, text: &str) -> Result<Place, Error> {
@@ -96,5 +124,39 @@ impl Client {
             tracing::warn!(kind = %error.kind(), "cannot use the stored places");
             None
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measures_distances() {
+        let place = Place {
+            name: "Musterstadt".to_owned(),
+            town: "Musterstadt".to_owned(),
+            latitude: 50.0,
+            longitude: 8.0,
+            area: Area {
+                south: 0.0,
+                north: 0.0,
+                west: 0.0,
+                east: 0.0,
+            },
+        };
+        assert!(place.distance(50.0, 8.0).abs() < 0.01);
+        // A degree to the north, and one to the east.
+        assert!((place.distance(51.0, 8.0) - 111.2).abs() < 0.15);
+        assert!((place.distance(50.0, 9.0) - 71.5).abs() < 0.15);
+        let area = place.around(10);
+        for (latitude, longitude) in [
+            (area.north, 8.0),
+            (area.south, 8.0),
+            (50.0, area.west),
+            (50.0, area.east),
+        ] {
+            assert!((place.distance(latitude, longitude) - 10.0).abs() < 0.15);
+        }
     }
 }

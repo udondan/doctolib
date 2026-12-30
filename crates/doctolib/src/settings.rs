@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, ensure};
 use clap::ValueEnum as _;
-use doctolib_core::{Country, Error, Insurance, SECTORS, SearchQuery, dirs};
+use doctolib_core::{Country, Error, Insurance, MAX_RADIUS, SECTORS, SearchQuery, dirs};
 use serde::{Deserialize, Serialize};
 
 use crate::output::{self, Format};
@@ -25,11 +25,12 @@ use crate::output::{self, Format};
 pub(crate) const ENV_FILE: &str = "DOCTOLIB_CONFIG";
 
 /// The names of the settings.
-pub(crate) const KEYS: [&str; 8] = [
+pub(crate) const KEYS: [&str; 9] = [
     "country",
     "insurance",
     "languages",
     "place",
+    "radius",
     "sectors",
     "output",
     AGENT_LOGIN,
@@ -53,6 +54,8 @@ pub(crate) struct Settings {
     pub(crate) languages: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) place: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) radius: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sectors: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +133,7 @@ impl Settings {
             "insurance" => self.insurance.map(|insurance| insurance.name().to_owned()),
             "languages" => list(&self.languages),
             "place" => self.place.clone(),
+            "radius" => self.radius.map(|km| km.to_string()),
             "sectors" => list(&self.sectors),
             AGENT_LOGIN | AGENT_BOOKING => {
                 let name = |on| if on { "on" } else { "off" };
@@ -171,6 +175,12 @@ impl Settings {
                 );
                 self.place = Some(value.to_owned());
             }
+            "radius" => {
+                let km = value.trim_end_matches("km").trim_end().parse();
+                let km = km.ok().filter(|km| (1..=MAX_RADIUS).contains(km));
+                let expected = || wrong(&format!("a number of km, 1 to {MAX_RADIUS}"));
+                self.radius = Some(km.ok_or_else(expected)?);
+            }
             "sectors" => {
                 let sectors = list(value);
                 let known = |sector: &String| SECTORS.contains(&sector.as_str());
@@ -198,6 +208,7 @@ impl Settings {
             "insurance" => self.insurance = None,
             "languages" => self.languages.clear(),
             "place" => self.place = None,
+            "radius" => self.radius = None,
             "sectors" => self.sectors.clear(),
             AGENT_LOGIN | AGENT_BOOKING => *self.agents(key) = None,
             _ => self.output = None,
@@ -249,6 +260,13 @@ impl Settings {
             used.push("languages");
             self.languages.clone()
         });
+        // 0 turns the one of the settings off.
+        query.radius = if let Some(km) = given.radius {
+            Some(km).filter(|km| *km > 0)
+        } else {
+            used.push("radius");
+            self.radius
+        };
         query.sectors = given.sectors.unwrap_or_else(|| match country {
             Country::France => {
                 used.push("sectors");
@@ -291,6 +309,7 @@ impl Settings {
 pub(crate) struct Given {
     pub(crate) place: Option<String>,
     pub(crate) languages: Option<Vec<String>>,
+    pub(crate) radius: Option<u32>,
     pub(crate) sectors: Option<Vec<String>>,
 }
 
@@ -436,6 +455,7 @@ mod tests {
             ("languages", " EN, tr,", "en,tr"),
             ("place", " Musterstadt ", "Musterstadt"),
             ("sectors", "contracted_1", "contracted_1"),
+            ("radius", "10 km", "10"),
             ("output", "text", "text"),
             ("output", "yaml", "yaml"),
             ("output", "JSON", "json"),
@@ -497,6 +517,8 @@ mod tests {
             ("languages", "english"),
             ("languages", ","),
             ("place", " "),
+            ("radius", "0"),
+            ("radius", "far"),
             ("sectors", "1"),
             ("output", "xml"),
             ("agent_login", "yes"),
@@ -539,6 +561,7 @@ mod tests {
             place: Some("Lyon".to_owned()),
             languages: vec!["en".to_owned()],
             sectors: vec!["contracted_1".to_owned()],
+            radius: Some(10),
             ..Settings::default()
         };
         let (fr, de) = (Country::France, Country::Germany);
@@ -547,7 +570,8 @@ mod tests {
 
         let mut query = SearchQuery::default();
         let used = settings.search(Given::default(), fr, &mut query).unwrap();
-        assert_eq!(used, ["place", "languages", "sectors"]);
+        assert_eq!(used, ["place", "languages", "radius", "sectors"]);
+        assert_eq!(query.radius, Some(10));
         assert_eq!(query.place, "Lyon");
         assert_eq!(query.languages, ["en"]);
         assert_eq!(query.sectors, ["contracted_1"]);
@@ -560,12 +584,14 @@ mod tests {
         let given = Given {
             place: Some("Musterstadt".to_owned()),
             languages: Some(Vec::new()),
+            radius: Some(0),
             sectors: None,
         };
         let used = settings.search(given, de, &mut query).unwrap();
         assert_eq!(used, [""; 0]);
         assert_eq!(query.place, "Musterstadt");
         assert!(query.languages.is_empty() && query.sectors.is_empty());
+        assert_eq!(query.radius, None);
 
         let mut used = Vec::new();
         let private = Some(Insurance::Private);

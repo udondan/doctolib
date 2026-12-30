@@ -162,6 +162,7 @@ impl Client {
             total: candidates.total,
             within: candidates.within,
             gender: query.gender,
+            radius: query.radius,
             insurance: wanted.insurance,
             new_patient: wanted.new_patient,
             reasons: wanted.reasons.clone(),
@@ -234,6 +235,7 @@ impl Client {
         loop {
             let count = page.results.len() as u64;
             read += count;
+            let beyond = count > 0 && query.beyond(&page.results);
             for result in page.results {
                 // Somebody of an earlier window comes again in a later one.
                 let new = !practitioners.iter().any(|known| same(known, &result));
@@ -246,7 +248,7 @@ impl Client {
                     practitioners.push(result);
                 }
             }
-            let all = read >= page.total;
+            let all = read >= page.total || beyond;
             if all || count == 0 || practitioners.len() >= check {
                 return Ok(all);
             }
