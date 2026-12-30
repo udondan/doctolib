@@ -1,13 +1,16 @@
 //! The results as text for a terminal.
 
+mod booking;
+
 use std::io::Write;
 
 use crate::account::SignedOut;
-use crate::booking::Canceled;
 use doctolib_core::model::{
-    Address, Appointments, BookingPlan, Earliest, ErrorBody, Keywords, OwnAppointment, Price,
-    ProfileDetails, Search, SearchResult, SignedIn, Slots,
+    Address, Appointments, Earliest, ErrorBody, Keywords, OwnAppointment, Price, ProfileDetails,
+    Search, SearchResult, SignedIn, Slots,
 };
+
+pub(crate) use booking::{booked, canceled, plan};
 
 /// `text` without control characters, so that a text from Doctolib cannot
 /// move the cursor or change the terminal.
@@ -29,6 +32,24 @@ fn address(address: &Address) -> String {
 
 pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()> {
     writeln!(out, "error: {}", clean(&body.error))?;
+    if body.candidates.is_empty() {
+        return Ok(());
+    }
+    let times = body.status == "slot_taken";
+    let hint = if times {
+        "Free on that day:"
+    } else {
+        "Choose one with --reason and its number:"
+    };
+    writeln!(out, "\n{hint}")?;
+    for candidate in &body.candidates {
+        let candidate = if times {
+            minute(candidate)
+        } else {
+            clean(candidate)
+        };
+        writeln!(out, "  {candidate}")?;
+    }
     Ok(())
 }
 
@@ -201,45 +222,6 @@ pub(crate) fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Resul
             writeln!(out, "    {label}{}", clean(value))?;
         }
     }
-    Ok(())
-}
-
-/// What would be booked.
-pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "\n  {}", minute(&plan.start))?;
-    writeln!(out, "  {}", clean(&plan.name))?;
-    let new = if plan.new_patient {
-        "new there"
-    } else {
-        "was there before"
-    };
-    let insurance = plan.insurance.map(doctolib_core::Insurance::name);
-    for (label, value) in [
-        ("", address(&plan.address)),
-        ("", clean(&plan.visit_reason.name)),
-        ("for ", join(&[Some(&plan.patient), Some(new)])),
-        ("insurance ", insurance.unwrap_or_default().to_owned()),
-        ("", price(plan.price).unwrap_or_default()),
-    ] {
-        if !value.is_empty() {
-            writeln!(out, "    {label}{value}")?;
-        }
-    }
-    for notice in &plan.notices {
-        writeln!(out, "  notice: {}", clean(notice))?;
-    }
-    Ok(())
-}
-
-pub(crate) fn booked(result: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "booked:")?;
-    own(result, out)
-}
-
-pub(crate) fn canceled(result: &Canceled, out: &mut impl Write) -> anyhow::Result<()> {
-    let own = &result.canceled;
-    let (when, who) = (minute(&own.start), clean(&own.practitioner));
-    writeln!(out, "canceled {when}, {who}")?;
     Ok(())
 }
 
@@ -511,34 +493,18 @@ mod tests {
     }
 
     #[test]
-    fn prints_what_would_be_booked() {
-        let mut appointment = BookingPlan {
-            start: "2027-01-21T13:30:00.000+01:00".into(),
-            name: "Dr. Erika Muster".into(),
-            address: street(),
-            visit_reason: ReasonName {
-                id: 1,
-                name: "Kontrolle".into(),
-            },
-            patient: "Mia Muster".into(),
-            new_patient: true,
-            insurance: Some(doctolib_core::Insurance::Public),
-            price: None,
-            notices: vec!["Bitte\u{1b} nüchtern kommen".into()],
-            url: "https://www.doctolib.de/x".into(),
-        };
-        let text = printed(|out| plan(&appointment, out));
-        assert!(text.starts_with("\n  2027-01-21 13:30\n  Dr. Erika Muster\n"));
-        let end = "    Kontrolle\n    for Mia Muster, new there\n    insurance public\n  \
-                   notice: Bitte nüchtern kommen\n";
+    fn prints_choices_one_per_line() {
+        let print = |found: doctolib_core::Error| printed(|out| error(&found.body(), out));
+        let candidates = vec!["1 Kontrolle".into(), "2 Schmerzen".into()];
+        let text = print(doctolib_core::Error::AmbiguousReason { candidates });
+        let end = "choose one\n\nChoose one with --reason and its number:\n  1 Kontrolle\n  \
+                   2 Schmerzen\n";
         assert!(text.ends_with(end), "{text}");
-        appointment.new_patient = false;
-        appointment.insurance = None;
-        appointment.notices.clear();
-        let text = printed(|out| plan(&appointment, out));
-        assert!(
-            text.ends_with("for Mia Muster, was there before\n"),
-            "{text}"
+        let candidates = vec!["2027-01-21T13:30:00.000+01:00".into()];
+        let text = print(doctolib_core::Error::SlotTaken { candidates });
+        assert_eq!(
+            text,
+            "error: that time is not free\n\nFree on that day:\n  2027-01-21 13:30\n"
         );
     }
 

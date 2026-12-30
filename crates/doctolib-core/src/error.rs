@@ -21,13 +21,13 @@ pub enum Error {
     #[error("the keychain failed: {0}")]
     Keychain(#[from] keyring_core::Error),
     /// Several kinds of appointments fit.
-    #[error("several kinds of appointments fit, choose one of: {}", candidates.join("; "))]
+    #[error("several kinds of appointments fit, choose one")]
     AmbiguousReason { candidates: Vec<String> },
     /// No kind of appointment fits.
-    #[error("no such kind of appointment can be booked online, there are: {}", candidates.join("; "))]
+    #[error("no such kind of appointment can be booked online")]
     UnknownReason { candidates: Vec<String> },
     /// The time cannot be booked, or not any more.
-    #[error("that time is not free{}", if candidates.is_empty() { String::new() } else { format!(", but these are: {}", candidates.join("; ")) })]
+    #[error("that time is not free")]
     SlotTaken { candidates: Vec<String> },
     /// Only the website can finish the booking. Nothing is booked.
     #[error("nothing is booked: {reason}. Book it on the website: {url}")]
@@ -112,9 +112,9 @@ impl Error {
                 _ => None,
             },
             candidates: match self {
-                Self::AmbiguousReason { candidates } | Self::UnknownReason { candidates } => {
-                    candidates.clone()
-                }
+                Self::AmbiguousReason { candidates }
+                | Self::UnknownReason { candidates }
+                | Self::SlotTaken { candidates } => candidates.clone(),
                 _ => Vec::new(),
             },
         }

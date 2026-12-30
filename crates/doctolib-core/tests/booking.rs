@@ -379,7 +379,7 @@ async fn refuses_orders_it_cannot_book() {
     assert_eq!(error.status(), "invalid_input");
     let error = reserve(&|order| order.start = "2099-01-20 09:30".to_owned()).await;
     assert!(matches!(&error, Error::SlotTaken { candidates } if candidates.len() == 2));
-    assert!(error.to_string().contains(TIME));
+    assert_eq!(error.body().candidates[0], TIME);
     let before = doctolib.server.count();
     let french = client.for_country(Country::France).unwrap();
     let error = account.reserve(&french, &order()).await.unwrap_err();
