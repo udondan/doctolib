@@ -463,7 +463,7 @@ async fn appointments(
     let run = async || Ok(account(country)?.1.appointments(past).await?);
     let mut result = signed_in(run).await?;
     if let Some(person) = person {
-        result = result.only_for(person);
+        result = result.only_for(person)?;
     }
     output::show(&result, format, &mut io::stdout(), text::appointments)
 }

@@ -31,7 +31,12 @@ fn answer() -> Value {
             "matchedVisitMotive": { "visitMotiveId": 1, "name": "Kontrolle", "agendaIds": [2] },
         }],
         "data": {
-            "confirmed": [{ "start_date": "2027-01-21T13:30:00.000+01:00" }],
+            "confirmed": [{
+                "start_date": "2027-01-21T13:30:00.000+01:00", "patient": { "first_name": "Mia" },
+            }],
+            "done": [{
+                "start_date": "2020-01-21T13:30:00.000+01:00", "patient": { "first_name": "Max" },
+            }],
             "profile": { "name_with_title": "Dr. Erika Muster" }, "places": [],
             "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
             "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
@@ -168,13 +173,17 @@ async fn lists_own_appointments_with_a_sign_in() {
         found["confirmed"][0]["start"],
         "2027-01-21T13:30:00.000+01:00"
     );
-    let past = json!({ "past": true });
-    let (summary, found) = session.call("doctolib_appointments", past).await;
-    assert_eq!((&*summary, &found["confirmed"]), ("0 past", &json!([])));
-
-    let nobody = json!({ "person": "Nobody" });
-    let (summary, _) = session.call("doctolib_appointments", nobody).await;
-    assert_eq!(summary, "0 confirmed, 0 pending");
+    assert_eq!(found["past"], json!([]));
+    for (input, expected) in [
+        (json!({ "past": true }), "1 past"),
+        (json!({ "past": true, "person": "Max" }), "1 past"),
+        (json!({ "past": true, "person": "Mia" }), "0 past"),
+        (json!({ "person": "Mia" }), "1 confirmed, 0 pending"),
+        (json!({ "person": "Max" }), "0 confirmed, 0 pending"),
+    ] {
+        let (summary, _) = session.call("doctolib_appointments", input).await;
+        assert_eq!(summary, expected);
+    }
 
     let session = Session::start().await;
     let (summary, error) = session.call("doctolib_appointments", json!({})).await;

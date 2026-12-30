@@ -150,9 +150,10 @@ async fn signs_in_and_lists_the_appointments() {
     assert!(url.ends_with("/zahnmedizin/musterstadt/erika-muster"));
     assert_eq!((&*second.practitioner, &second.patient), ("", &None));
     for (name, count) in [("mia", 1), ("Muster  Mia", 1), ("Mi", 0), ("Max Muster", 0)] {
-        let found = found.clone().only_for(name);
+        let found = found.clone().only_for(name).unwrap();
         assert_eq!(found.confirmed.len(), count, "{name}");
     }
+    assert!(found.clone().only_for(" ").is_err());
 
     // The session is used again.
     let found = account.appointments(true).await.unwrap();

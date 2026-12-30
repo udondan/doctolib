@@ -5,7 +5,7 @@ use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Gender, Insurance};
+use crate::{Error, Gender, Insurance};
 
 /// What a text can be searched with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -311,8 +311,10 @@ pub struct Appointments {
 impl Appointments {
     /// Only those for the patient with this name, or this part of it, in whole
     /// words.
-    #[must_use]
-    pub fn only_for(mut self, name: &str) -> Self {
+    pub fn only_for(mut self, name: &str) -> Result<Self, Error> {
+        if name.trim().is_empty() {
+            return Err(Error::InvalidInput("the name is empty".to_owned()));
+        }
         let name = name.to_lowercase();
         let fits = |own: &OwnAppointment| {
             let patient = own.patient.as_deref().unwrap_or_default().to_lowercase();
@@ -322,7 +324,7 @@ impl Appointments {
         for list in [&mut self.confirmed, &mut self.pending, &mut self.past] {
             list.retain(fits);
         }
-        self
+        Ok(self)
     }
 }
 

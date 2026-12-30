@@ -457,9 +457,9 @@ impl Server {
         Parameters(params): Parameters<AppointmentsParams>,
     ) -> CallToolResult {
         let found = self.account.appointments(params.past).await;
-        let found = found.map(|found| match &params.person {
+        let found = found.and_then(|found| match &params.person {
             Some(person) => found.only_for(person),
-            None => found,
+            None => Ok(found),
         });
         respond(found, |found| {
             if params.past {
