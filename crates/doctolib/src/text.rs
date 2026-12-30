@@ -9,7 +9,7 @@ use std::io::Write;
 use crate::account::SignedOut;
 use crate::blocklist::{Blocklist, Entry};
 use doctolib_core::Insurance;
-use doctolib_core::age::AgeLimit;
+use doctolib_core::age::{AgeLimit, counted};
 use doctolib_core::model::{
     Address, ErrorBody, Keywords, Price, ProfileDetails, Search, SearchResult, SignedIn,
     VisitReason,
@@ -251,12 +251,12 @@ fn ages_with(reason: &VisitReason, insurance: &str) -> Option<String> {
     let from = limits.iter().filter_map(|limit| limit.from_months);
     let to = limits.iter().filter_map(|limit| limit.to_months);
     let from = from.max().map(|months| match months % 12 {
-        0 => format!("from {} years", months / 12),
-        _ => format!("from {months} months"),
+        0 => format!("from {}", counted(months / 12, "year")),
+        _ => format!("from {}", counted(months, "month")),
     });
     let to = to.min().map(|months| match (months + 1) % 12 {
-        0 => format!("up to {} years", (months + 1) / 12 - 1),
-        _ => format!("up to {months} months"),
+        0 => format!("up to {}", counted((months + 1) / 12 - 1, "year")),
+        _ => format!("up to {}", counted(months, "month")),
     });
     let parts: Vec<String> = [from, to].into_iter().flatten().collect();
     (!parts.is_empty()).then(|| parts.join(" "))
@@ -513,9 +513,9 @@ mod tests {
             practice_ids: vec![3],
             closed: Vec::new(),
             closed_to_new: Vec::new(),
-            ages: vec![limit(2, Some(5), None), limit(2, None, Some(8))],
+            ages: vec![limit(2, Some(1), None), limit(2, None, Some(8))],
         };
-        let expected = "from 5 months up to 8 months";
+        let expected = "from 1 month up to 8 months";
         assert_eq!(ages(&reason).as_deref(), Some(expected));
         reason.ages = vec![limit(2, None, Some(227)), limit(2, None, Some(300))];
         assert_eq!(ages(&reason).as_deref(), Some("up to 18 years"));

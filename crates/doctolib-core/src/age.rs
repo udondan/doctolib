@@ -33,11 +33,17 @@ impl Age {
     /// The age in words, like `6 years` or `18 months`.
     pub fn text(self) -> String {
         if self.from == self.to {
-            format!("{} months", self.from)
+            counted(self.from, "month")
         } else {
-            format!("{} years", self.from / 12)
+            counted(self.from / 12, "year")
         }
     }
+}
+
+/// A number with its unit, like `1 year` or `2 years`.
+pub fn counted(number: u32, unit: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {unit}{plural}")
 }
 
 /// Ages that a practice wants for a kind of appointment in some calendars.
@@ -105,7 +111,8 @@ mod tests {
             ("6", "6 years"),
             (" 40 years ", "40 years"),
             ("18m", "18 months"),
-            ("1 Month", "1 months"),
+            ("1 Month", "1 month"),
+            ("1", "1 year"),
         ] {
             assert_eq!(Age::parse(text).map(Age::text).as_deref(), Some(words));
         }
