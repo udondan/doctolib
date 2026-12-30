@@ -745,10 +745,8 @@ fn show_own(list: &Appointments, discreet: bool, format: Format) -> anyhow::Resu
     if format != Format::Ics {
         return output::show(list, format, out, text::appointments);
     }
-    let confirmed = list.confirmed.iter().chain(&list.past);
-    let confirmed = confirmed.map(|own| (own, true));
-    let pending = list.pending.iter().map(|own| (own, false));
-    let entries: Vec<_> = confirmed.chain(pending).collect();
+    let all = [&list.confirmed, &list.pending, &list.past];
+    let entries: Vec<_> = all.into_iter().flatten().collect();
     calendar::write(&entries, discreet, Timestamp::now(), out)
 }
 
@@ -809,7 +807,7 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
     };
     if format == Format::Ics {
         let out = &mut io::stdout();
-        return calendar::write(&[(&booked, true)], false, Timestamp::now(), out);
+        return calendar::write(&[&booked], false, Timestamp::now(), out);
     }
     output::show(&booked, format, &mut io::stdout(), text::booked)
 }

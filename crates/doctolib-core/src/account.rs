@@ -182,6 +182,7 @@ impl Item {
                 city: practice.city,
             }),
             canceled: self.canceled.unwrap_or(false),
+            pending: false,
             url: profile
                 .link
                 .and_then(|link| http.page(&link))
@@ -394,9 +395,13 @@ impl Account {
     /// The appointments to come, in a session that is there.
     pub(crate) async fn list(&self) -> Result<Appointments, Error> {
         let data = self.http.get::<Answer>(PATH, &[]).await?.data;
+        let mut pending = self.own(data.pending);
+        for own in &mut pending {
+            own.pending = true;
+        }
         Ok(Appointments {
             confirmed: self.own(data.confirmed),
-            pending: self.own(data.pending),
+            pending,
             past: Vec::new(),
             more: data.has_next_page.unwrap_or(false),
         })

@@ -88,6 +88,10 @@
                 "null"
               ]
             },
+            "pending": {
+              "description": "Whether the practice still has to confirm it.",
+              "type": "boolean"
+            },
             "practitioner": {
               "description": "The name of the practitioner or the practice.",
               "type": "string"
@@ -135,6 +139,7 @@
             "patient",
             "address",
             "canceled",
+            "pending",
             "url"
           ],
           "type": "object"
@@ -540,6 +545,10 @@
                 "null"
               ]
             },
+            "pending": {
+              "description": "Whether the practice still has to confirm it.",
+              "type": "boolean"
+            },
             "practitioner": {
               "description": "The name of the practitioner or the practice.",
               "type": "string"
@@ -587,6 +596,7 @@
             "patient",
             "address",
             "canceled",
+            "pending",
             "url"
           ],
           "type": "object"
@@ -770,6 +780,10 @@
                 "null"
               ]
             },
+            "pending": {
+              "description": "Whether the practice still has to confirm it.",
+              "type": "boolean"
+            },
             "practitioner": {
               "description": "The name of the practitioner or the practice.",
               "type": "string"
@@ -817,6 +831,7 @@
             "patient",
             "address",
             "canceled",
+            "pending",
             "url"
           ],
           "type": "object"

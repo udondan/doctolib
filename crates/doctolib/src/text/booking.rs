@@ -95,7 +95,8 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
 }
 
 pub(crate) fn booked(result: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "Booked:")?;
+    let open = " (the practice still has to confirm it)";
+    writeln!(out, "Booked{}:", if result.pending { open } else { "" })?;
     own(result, out)
 }
 

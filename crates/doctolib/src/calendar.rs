@@ -11,13 +11,10 @@ const USUAL: &str = "PT30M";
 /// The longest line in bytes.
 const LINE: usize = 75;
 
-/// An appointment, and whether the practice has confirmed it.
-pub(crate) type Entry<'a> = (&'a OwnAppointment, bool);
-
 /// Writes the appointments. With `discreet`, only when they are, for a calendar
 /// that others can see.
 pub(crate) fn write(
-    entries: &[Entry<'_>],
+    entries: &[&OwnAppointment],
     discreet: bool,
     now: Timestamp,
     out: &mut impl Write,
@@ -26,15 +23,14 @@ pub(crate) fn write(
     line("BEGIN", "VCALENDAR", out)?;
     line("VERSION", "2.0", out)?;
     line("PRODID", product, out)?;
-    for (own, confirmed) in entries {
-        event(own, *confirmed, discreet, now, out)?;
+    for own in entries {
+        event(own, discreet, now, out)?;
     }
     line("END", "VCALENDAR", out)
 }
 
 fn event(
     own: &OwnAppointment,
-    confirmed: bool,
     discreet: bool,
     now: Timestamp,
     out: &mut impl Write,
@@ -43,10 +39,10 @@ fn event(
     let end = own.end.as_ref().and_then(|end| end.parse().ok());
     // The same one each time, so that a calendar updates its entry.
     let id = own.id.clone().unwrap_or_else(|| utc(start));
-    let status = match (own.canceled, confirmed) {
+    let status = match (own.canceled, own.pending) {
         (true, _) => "CANCELLED",
-        (_, true) => "CONFIRMED",
-        _ => "TENTATIVE",
+        (_, true) => "TENTATIVE",
+        _ => "CONFIRMED",
     };
     line("BEGIN", "VEVENT", out)?;
     line("UID", &format!("{}@doctolib", escaped(&id)), out)?;
@@ -139,11 +135,12 @@ mod tests {
                 city: Some("Musterstadt".into()),
             }),
             canceled: false,
+            pending: false,
             url: Some("https://www.doctolib.de/x".into()),
         }
     }
 
-    fn written(entries: &[Entry<'_>], discreet: bool) -> String {
+    fn written(entries: &[&OwnAppointment], discreet: bool) -> String {
         let now = "2027-01-01T08:00:00Z".parse().unwrap();
         let mut out = Vec::new();
         write(entries, discreet, now, &mut out).unwrap();
@@ -152,7 +149,7 @@ mod tests {
 
     #[test]
     fn writes_a_calendar() {
-        let text = written(&[(&own(), true)], false);
+        let text = written(&[&own()], false);
         assert!(text.lines().all(|line| line.len() <= LINE), "{text}");
         assert_eq!(text.matches("\r\n").count(), text.lines().count());
         let text = text.replace("\r\n ", "");
@@ -177,7 +174,7 @@ mod tests {
     fn hides_all_but_the_time() {
         let mut own = own();
         (own.id, own.end, own.canceled) = (None, None, true);
-        let text = written(&[(&own, true)], true);
+        let text = written(&[&own], true);
         for hidden in ["Muster", "Zahn", "doctolib.de"] {
             assert!(!text.contains(hidden), "{text}");
         }
@@ -189,13 +186,13 @@ mod tests {
         ] {
             assert!(text.contains(&format!("{line}\r\n")), "{text}");
         }
-        own.canceled = false;
+        (own.canceled, own.pending) = (false, true);
         (own.address, own.url) = (Some(Address::default()), None);
-        let text = written(&[(&own, false)], false);
+        let text = written(&[&own], false);
         assert!(text.contains("STATUS:TENTATIVE") && !text.contains("LOCATION"));
         own.start = "soon".into();
         let mut out = Vec::new();
-        let written = write(&[(&own, true)], false, Timestamp::UNIX_EPOCH, &mut out);
+        let written = write(&[&own], false, Timestamp::UNIX_EPOCH, &mut out);
         assert!(written.is_err());
     }
 }

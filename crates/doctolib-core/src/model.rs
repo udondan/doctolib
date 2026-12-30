@@ -413,6 +413,8 @@ pub struct OwnAppointment {
     /// Where the practice is.
     pub address: Option<Address>,
     pub canceled: bool,
+    /// Whether the practice still has to confirm it.
+    pub pending: bool,
     /// The page of the practitioner on Doctolib.
     pub url: Option<String>,
 }
