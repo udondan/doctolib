@@ -83,14 +83,15 @@ impl Settings {
         };
         let settings: Self = toml::from_str(&text)
             .with_context(|| format!("{} is not a valid configuration", path.display()))?;
-        // The file can be edited by hand.
+        // The file can be edited by hand, so its values are set like others.
+        let mut checked = Self::default();
         for key in KEYS {
             if let Some(value) = settings.get(key) {
-                let check = Self::default().set(key, &value);
-                check.with_context(|| format!("{} is not valid", path.display()))?;
+                let set = checked.set(key, &value);
+                set.with_context(|| format!("{} is not valid", path.display()))?;
             }
         }
-        Ok(settings)
+        Ok(checked)
     }
 
     /// Replaces the file at once, so that a failure leaves the old one.
@@ -460,6 +461,11 @@ mod tests {
             let error = Settings::read(&file).unwrap_err();
             assert!(error.to_string().contains("valid"), "{text}: {error}");
         }
+        // What is written differently counts like with `config set`.
+        fs::write(&file, "languages = ['EN, tr']\nsectors = ['CONTRACTED_1']").unwrap();
+        let settings = Settings::read(&file).unwrap();
+        assert_eq!(settings.languages, ["en", "tr"]);
+        assert_eq!(settings.sectors, ["contracted_1"]);
         assert!(Settings::read(dir.path()).is_err());
         assert!(Settings::default().write(&file.join("x")).is_err());
     }
