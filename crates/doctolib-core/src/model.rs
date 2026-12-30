@@ -5,7 +5,7 @@ use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Gender, Insurance};
+use crate::{Error, Gender, Hours, Insurance};
 
 /// What a text can be searched with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -245,6 +245,8 @@ pub struct Slots {
     pub days: u32,
     /// The free times on these days, in the local time of the practice.
     pub slots: Vec<String>,
+    /// The hours and weekdays that were asked for. Other times are left out.
+    pub hours: Option<Hours>,
     /// The first free time after these days, if Doctolib names one.
     pub next_slot: Option<String>,
     /// Whether the practice has not opened these days for booking yet, which
@@ -286,6 +288,13 @@ pub struct Earliest {
     /// The names of the kinds of appointments that were asked for. Empty if
     /// it is the kind that Doctolib picks for the search.
     pub reasons: Vec<String>,
+    /// The hours and weekdays that were asked for. Appointments at other times
+    /// do not count.
+    pub hours: Option<Hours>,
+    /// The last day on which appointments were looked for, if hours or weekdays
+    /// were asked for. Somebody without a result can have a fitting one later.
+    #[schemars(with = "Option<String>")]
+    pub until: Option<Date>,
     /// How many of the checked are left out, since they have no such kind of
     /// appointment, or none for that insurance or for new patients.
     pub left_out: usize,

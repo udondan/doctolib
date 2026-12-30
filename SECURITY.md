@@ -64,8 +64,8 @@ and does not store or log them.
 
 ## Settings
 
-`doctolib config` keeps your settings, like your place and your kind of
-insurance, in a plain file. It never has a password or a cookie. The MCP server
+`doctolib config` keeps your settings, like your place, your kind of insurance and when
+you have time, in a plain file. It never has a password or a cookie. The MCP server
 uses them and names those it used to the model of your client, but has no tool to
 change them.
 

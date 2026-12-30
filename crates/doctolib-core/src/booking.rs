@@ -24,7 +24,7 @@ use crate::model::{
     Address, Appointments, BookingPlan, OwnAppointment, ProfileDetails, ReasonName, VisitReason,
 };
 use crate::slots::{choose, instant, insured, practice_in};
-use crate::{Client, Country, Error, Insurance, SlotsQuery};
+use crate::{Client, Country, Error, Hours, Insurance, SlotsQuery};
 
 const DRAFT: &str = "/online_booking/draft.json";
 const PATIENTS: &str = "/account/master_patients.json";
@@ -235,6 +235,7 @@ impl Account {
             insurance: order.insurance,
             new_patient: !order.known,
             from: Some(day),
+            hours: Hours::default(),
             days: 1,
         };
         let practice = practice_in(&order.url);

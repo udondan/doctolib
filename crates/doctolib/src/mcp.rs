@@ -15,7 +15,8 @@ use doctolib_core::model::{
     Appointments, Earliest, Keywords, ProfileDetails, Search, SignedIn, Slots,
 };
 use doctolib_core::{
-    Account, Client, Country, Error, Gender, Insurance, SearchQuery, SlotsQuery, Wanted,
+    Account, Client, Country, Error, Gender, Hours, Insurance, SearchQuery, SlotsQuery, Wanted,
+    Weekday,
 };
 use jiff::civil::Date;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -30,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::Context;
 use crate::agent;
 use crate::blocklist::{Blocklist, note as blocklist_note};
-use crate::settings::Given;
+use crate::settings::{Given, clock};
 
 /// What the model learns about the server when it connects.
 const INSTRUCTIONS: &str = "Finds practitioners and practices on Doctolib in Germany, France and \
@@ -195,6 +196,16 @@ struct SlotsParams {
     new_patient: bool,
     /// The first day, like `2027-01-31`. Default today.
     from: Option<String>,
+    /// Only appointments at or after this time of the day, like `17:00`.
+    /// Default: the one in the settings of the user. `00:00` for any.
+    after: Option<String>,
+    /// Only appointments before this time, like `12:00`. Default: the one in
+    /// the settings of the user.
+    before: Option<String>,
+    /// Only appointments on these days of the week. Default: those in the
+    /// settings of the user.
+    #[serde(default)]
+    weekdays: Vec<Weekday>,
     /// The number of days, 1 to 180. Each 15 days take about a second.
     #[serde(default = "week")]
     days: u32,
@@ -256,6 +267,16 @@ struct EarliestParams {
     check: usize,
     /// The first day, like `2027-01-31`. Default today.
     from: Option<String>,
+    /// Only appointments at or after this time of the day, like `17:00`.
+    /// Default: the one in the settings of the user. `00:00` for any.
+    after: Option<String>,
+    /// Only appointments before this time, like `12:00`. Default: the one in
+    /// the settings of the user.
+    before: Option<String>,
+    /// Only appointments on these days of the week. Default: those in the
+    /// settings of the user.
+    #[serde(default)]
+    weekdays: Vec<Weekday>,
 }
 
 fn first_page() -> u32 {
@@ -268,6 +289,23 @@ fn week() -> u32 {
 
 fn ten() -> usize {
     10
+}
+
+/// When the user has time, from the input of a call.
+fn hours(
+    after: Option<String>,
+    before: Option<String>,
+    weekdays: Vec<Weekday>,
+) -> Result<Hours, Error> {
+    let time = |text: Option<String>| {
+        let time = text.map(|text| clock(&text)).transpose();
+        time.map_err(|error| Error::InvalidInput(format!("the time is wrong: {error}")))
+    };
+    Ok(Hours {
+        after: time(after)?,
+        before: time(before)?,
+        weekdays,
+    })
 }
 
 /// The error as one that the model gets.
@@ -350,6 +388,7 @@ impl Server {
             url: params.url,
             reason: params.reason,
             insurance: settings.insurance(params.insurance, country, used),
+            hours: settings.hours(hours(params.after, params.before, params.weekdays)?, used),
             new_patient: params.new_patient,
             from: day(params.from.as_deref())?,
             days: params.days,
@@ -383,7 +422,9 @@ impl Server {
         query.blocked = blocked(params.include_blocked, country)?;
         let insurance = settings.insurance(params.insurance, country, used);
         let client = self.client(country)?;
+        let hours = hours(params.after, params.before, params.weekdays)?;
         let wanted = Wanted {
+            hours: settings.hours(hours, used),
             reasons: params.reasons,
             insurance,
             new_patient: params.new_patient,

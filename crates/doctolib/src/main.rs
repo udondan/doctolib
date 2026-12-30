@@ -24,10 +24,10 @@ use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::model::Address;
 use doctolib_core::{
-    Account, CANCEL_REASONS, Client, Config, Country, Error, Keychain, Login, Order, SECTORS,
-    SearchQuery, SlotsQuery, Wanted,
+    Account, CANCEL_REASONS, Client, Config, Country, Error, Hours, Keychain, Login, Order,
+    SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
 };
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 
 use crate::blocklist::Blocklist;
 use crate::output::Format;
@@ -114,6 +114,8 @@ enum Command {
         /// Number of days, 1 to 180. Takes about a second for each 15 days.
         #[arg(long, default_value_t = 7)]
         days: u32,
+        #[command(flatten)]
+        hours: HoursArgs,
     },
     /// Find the earliest free appointments by speciality and place.
     ///
@@ -137,6 +139,9 @@ enum Command {
         /// Number of practitioners to check, 1 to 50.
         #[arg(long, default_value_t = 10)]
         check: usize,
+        /// Looks for them in the next 60 days, or as many as `--within` says.
+        #[command(flatten)]
+        hours: HoursArgs,
         /// First day, e.g. 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
@@ -202,7 +207,7 @@ enum Command {
     ///
     /// Settings are the defaults for all commands and the MCP server: country,
     /// insurance (public, private), languages (e.g. en,tr), place, radius
-    /// (in km), sectors (France only) and output (text, json, yaml). `agent_login on` lets
+    /// (in km), after and before (e.g. 17:00), weekdays (e.g. mon,fri), sectors (France only) and output (text, json, yaml). `agent_login on` lets
     /// agents sign in with the saved email and password, and `agent_booking on`
     /// lets them book and cancel over MCP.
     Config {
@@ -240,6 +245,34 @@ struct LoginArgs {
     /// The process with the window, which `--agent` starts.
     #[arg(long, hide = true, conflicts_with_all = ["from", "agent", "code"])]
     window: bool,
+}
+
+/// When the user has time.
+#[derive(Debug, Args)]
+struct HoursArgs {
+    /// Only appointments at or after this time, e.g. 17:00.
+    #[arg(long, value_name = "TIME", value_parser = settings::clock)]
+    after: Option<Time>,
+    /// Only appointments before this time, e.g. 12:00.
+    #[arg(long, value_name = "TIME", value_parser = settings::clock)]
+    before: Option<Time>,
+    /// Only appointments on these days, e.g. mon,wed,fri.
+    #[arg(long = "weekday", value_name = "DAYS", value_delimiter = ',', value_parser = weekday)]
+    weekdays: Vec<Weekday>,
+}
+
+impl From<HoursArgs> for Hours {
+    fn from(args: HoursArgs) -> Self {
+        Self {
+            after: args.after,
+            before: args.before,
+            weekdays: args.weekdays,
+        }
+    }
+}
+
+fn weekday(text: &str) -> Result<Weekday, String> {
+    Weekday::parse(text).ok_or_else(|| "it has to be a day like mon or friday".to_owned())
 }
 
 #[derive(Debug, Args)]
@@ -642,14 +675,17 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             new_patient,
             from,
             days,
+            hours,
         } => {
             note_blocked(&url, format);
             let country = Country::of_url(&url).unwrap_or(country);
             let mut used = Vec::new();
             let insurance = insurance.map(Into::into);
             let insurance = context.settings.insurance(insurance, country, &mut used);
+            let hours = context.settings.hours(hours.into(), &mut used);
             context.note(&used, format);
             let query = SlotsQuery {
+                hours,
                 url,
                 reason,
                 insurance,
@@ -667,13 +703,16 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             new_patient,
             check,
             from,
+            hours,
         } => {
             let (query, mut used) = search.query(1, &context)?;
             let insurance = insurance.map(Into::into);
             let insurance = context.settings.insurance(insurance, country, &mut used);
+            let hours = context.settings.hours(hours.into(), &mut used);
             context.note(&used, format);
             let client = client(country)?;
             let wanted = Wanted {
+                hours,
                 reasons,
                 insurance,
                 new_patient,
