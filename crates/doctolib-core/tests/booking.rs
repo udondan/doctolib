@@ -438,8 +438,11 @@ async fn reports_a_draft_it_cannot_discard() {
         let account = doctolib.account();
         let client = doctolib.server.client();
         account.reserve(&client, &order()).await.unwrap();
-        let error = account.release().await.unwrap_err();
-        assert_eq!(error.status(), "not_released");
+        // It can be tried again.
+        for _ in 0..2 {
+            let error = account.release().await.unwrap_err();
+            assert_eq!(error.status(), "not_released");
+        }
     }
 }
 

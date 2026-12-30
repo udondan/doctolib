@@ -371,7 +371,6 @@ impl Account {
             let message = "the appointment is not reserved any more, book again";
             return Err(Error::InvalidInput(message.to_owned()));
         }
-        session.held = None;
         let sent = self.exchange(&mut session, Method::POST, CONFIRM, &[], Some(&body));
         let sent = match unless_unsent(sent.await) {
             Ok(sent) => sent,
@@ -381,6 +380,7 @@ impl Account {
             Some(reply) if !reply.success => "Doctolib refuses to book it",
             reply => {
                 if let Some(own) = self.look(start).await? {
+                    session.held = None;
                     return Ok(own);
                 }
                 // Unless Doctolib names another step, it can still appear.
@@ -435,15 +435,16 @@ impl Account {
     /// Discards the draft. Tries it again with a new token, since the one
     /// after a refused request can be old.
     async fn give_back(&self, session: &mut Session) -> Result<(), Error> {
-        session.held = None;
         for _ in 0..2 {
             let discard = self.exchange(session, Method::DELETE, DRAFT, &[], None);
             if discard.await.is_ok_and(|reply| reply.success) {
+                session.held = None;
                 return Ok(());
             }
             // There can be none, which is as good.
             let left = self.exchange(session, Method::GET, DRAFT, &[], None);
             if left.await.is_ok_and(|left| no_draft(&left)) {
+                session.held = None;
                 return Ok(());
             }
             session.token = None;
