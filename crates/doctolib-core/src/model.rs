@@ -354,9 +354,7 @@ pub struct BookingPlan {
 /// A successful sign-in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SignedIn {
-    /// When it ends unless Doctolib extends it, if it says so.
-    #[schemars(with = "Option<String>")]
-    pub until: Option<Timestamp>,
+    pub signed_in: bool,
 }
 
 /// An error for machines.

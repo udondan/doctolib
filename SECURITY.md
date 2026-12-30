@@ -15,8 +15,16 @@ or doctolib.it, also when an MCP client searches there. `doctolib login` stores 
 password:
 
 - On macOS, you sign in on the page of Doctolib in a window of `doctolib`. It
-  uses the web engine of the system. `doctolib` does not read what you type
-  there, takes only this cookie, and the window leaves nothing on the disk.
+  uses the web engine of the system. `doctolib` fills in the e-mail, the password
+  and the code that you gave it, only on the page to sign in at doctolib.de. It
+  does not read what you type there, takes only this cookie, and the window leaves
+  nothing on the disk.
+- `doctolib` keeps your e-mail and password only if you say so, and only in the
+  keychain. They go to the page of Doctolib and nowhere else, are never logged, and
+  the MCP server has no access to them. If Doctolib refuses them, they are removed.
+  `doctolib logout --all` removes them as well. With them on your computer, the code
+  that Doctolib sends you is what protects your account from somebody who can use
+  it: keep others out of your e-mail.
 - With `--from firefox`, `doctolib` reads the file with which Firefox restores
   its windows, and takes only this cookie from it. It never reads files of a
   browser without this option.

@@ -10,13 +10,15 @@ use crate::text;
 
 /// How to copy the cookie, for the help.
 pub(crate) const HOW: &str = "\
-On macOS, `doctolib login` opens a window to sign in, and nothing else is needed.
+On macOS, `doctolib login` opens a window with the page of Doctolib. It asks for
+your e-mail and password first, fills them in there, and asks for the code that
+Doctolib sends you. It can keep both in the keychain, so that only the code is
+left the next time. Without an e-mail, you sign in in the window yourself.
 
 If you use Firefox, sign in at https://www.doctolib.de there, keep it open, wait
 half a minute, and run `doctolib login --from firefox`.
 
-Else, and in a remote shell, use the cookie that keeps your browser signed in,
-since Doctolib does not let programs sign in with a password:
+Else, and in a remote shell, use the cookie that keeps your browser signed in:
 
 1. Sign in at https://www.doctolib.de in your browser, then open this page,
    which only shows technical text:
@@ -39,6 +41,8 @@ the keychain and sends it to Doctolib only. Clear the clipboard afterwards.";
 pub(crate) struct SignedOut {
     /// Whether there was a sign-in to remove.
     pub(crate) removed: bool,
+    /// Whether there were an e-mail and a password to remove.
+    pub(crate) password_removed: bool,
 }
 
 /// The text with the cookie. A terminal cuts long lines, and would show it.
@@ -67,18 +71,23 @@ pub(crate) async fn login(
 
 pub(crate) fn logout(
     keychain: Result<Keychain, Error>,
+    all: bool,
     format: Format,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let removed = keychain?.delete()?;
-    output::show(&SignedOut { removed }, format, out, text::signed_out)
+    let keychain = keychain?;
+    let result = SignedOut {
+        removed: keychain.delete()?,
+        password_removed: all && keychain.delete_credentials()?,
+    };
+    output::show(&result, format, out, text::signed_out)
 }
 
 #[cfg(test)]
 mod tests {
     use std::io;
 
-    use doctolib_core::Country;
+    use doctolib_core::{Country, Credentials};
     use keyring_core::mock;
 
     use super::*;
@@ -107,11 +116,15 @@ mod tests {
         let done = login(&config, open(), text, Format::Text, &mut out).await;
         done.unwrap();
         assert!(keychain.get().unwrap().is_some());
-        logout(open(), Format::Text, &mut out).unwrap();
-        logout(open(), Format::Text, &mut out).unwrap();
+        let credentials = Credentials::new("a@example.org".to_owned(), "x".to_owned());
+        keychain.set_credentials(&credentials).unwrap();
+        logout(open(), false, Format::Text, &mut out).unwrap();
+        assert!(keychain.credentials().unwrap().is_some());
+        logout(open(), true, Format::Text, &mut out).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "signed in\nremoved the sign-in from the keychain\nnobody was signed in\n"
+            "signed in\nremoved the sign-in from the keychain\nnobody was signed in\n\
+             removed the e-mail and the password from the keychain\n"
         );
     }
 }

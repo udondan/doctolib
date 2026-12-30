@@ -10,6 +10,7 @@ mod logging;
 mod mcp;
 mod output;
 mod settings;
+mod terminal;
 mod text;
 #[cfg(target_os = "macos")]
 mod window;
@@ -176,7 +177,11 @@ enum Command {
         from: Option<Browser>,
     },
     /// Remove the sign-in from the keychain. Your browser stays signed in.
-    Logout,
+    Logout {
+        /// Also remove the e-mail and the password.
+        #[arg(long)]
+        all: bool,
+    },
     /// Show and change your settings, like your country and insurance.
     ///
     /// They apply when a command does not say otherwise, also to the MCP
@@ -432,6 +437,57 @@ fn account(country: Country) -> anyhow::Result<(Client, Account)> {
     Ok((client, account))
 }
 
+async fn login(country: Country, format: Format) -> anyhow::Result<()> {
+    let out = &mut io::stdout();
+    let config = account_config(country)?;
+    let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
+    #[cfg(target_os = "macos")]
+    if let Ok(keychain) = &keychain
+        && terminal
+        && window::possible(&env)
+    {
+        let cookie = window::sign_in(&config.base_url, keychain).await?;
+        return account::login(&config, Ok(keychain.clone()), &cookie, format, out).await;
+    }
+    let text = account::input(terminal, io::stdin())?;
+    account::login(&config, keychain, &text, format, out).await
+}
+
+async fn appointments(all: bool, country: Country, format: Format) -> anyhow::Result<()> {
+    let (_, account) = account(country)?;
+    let result = signed_in(async || Ok(account.appointments(all).await?)).await;
+    output::show(&result?, format, &mut io::stdout(), text::appointments)
+}
+
+/// Runs a command that needs a sign-in. If that has ended and somebody is
+/// there, signs in and runs it once more. Nothing was changed when a sign-in is
+/// required, so the command can start again.
+#[cfg(target_os = "macos")]
+async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let error = match run().await {
+        Err(error) => error,
+        done => return done,
+    };
+    let required = matches!(error.downcast_ref(), Some(Error::LoginRequired));
+    let there = io::stdin().is_terminal() && io::stderr().is_terminal();
+    let given = env(doctolib_core::account::ENV_SESSION).is_some_and(|given| !given.is_empty());
+    let can = required && there && !given && window::possible(&env);
+    let Some(keychain) = Keychain::open(&env).ok().filter(|_| can) else {
+        return Err(error);
+    };
+    eprintln!("\nThe sign-in has ended.");
+    let config = account_config(Country::Germany)?;
+    let cookie = window::sign_in(&config.base_url, &keychain).await?;
+    Account::login(&Client::new(&config)?, &config, &keychain, &cookie).await?;
+    run().await
+}
+
+/// Elsewhere, there is no window to sign in.
+#[cfg(not(target_os = "macos"))]
+async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    run().await
+}
+
 async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Result<()> {
     let country = Country::of_url(&args.url).unwrap_or(context.country);
     let (client, account) = account(country)?;
@@ -448,7 +504,8 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
         person: args.person,
         address: args.address,
     };
-    let booked = booking::book(&account, &client, &order, args.yes).await?;
+    let run = async || booking::book(&account, &client, &order, args.yes).await;
+    let booked = signed_in(run).await?;
     let Some(booked) = booked else {
         // Something can still wait for the answer.
         std::process::exit(1);
@@ -459,7 +516,8 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
 async fn cancel(args: CancelArgs, country: Country, format: Format) -> anyhow::Result<()> {
     let (_, account) = account(country)?;
     let (which, reason, message) = (&args.appointment, &args.reason, &args.message);
-    let canceled = booking::cancel(&account, which, reason, message, args.yes).await?;
+    let run = async || booking::cancel(&account, which, reason, message, args.yes).await;
+    let canceled = signed_in(run).await?;
     let Some(canceled) = canceled else {
         std::process::exit(1);
     };
@@ -529,10 +587,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
-        Command::Appointments { all } => {
-            let result = account(country)?.1.appointments(all).await?;
-            output::show(&result, format, out, text::appointments)
-        }
+        Command::Appointments { all } => appointments(all, country, format).await,
         Command::Login {
             from: Some(Browser::Firefox),
         } => {
@@ -540,18 +595,8 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let cookie = firefox::sign_in(&env)?;
             account::login(&config, Keychain::open(&env), &cookie, format, out).await
         }
-        Command::Login { from: None } => {
-            let config = account_config(country)?;
-            let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
-            #[cfg(target_os = "macos")]
-            if terminal && keychain.is_ok() && window::possible(&env) {
-                let cookie = window::sign_in(&config.base_url)?;
-                return account::login(&config, keychain, &cookie, format, out).await;
-            }
-            let text = account::input(terminal, io::stdin())?;
-            account::login(&config, keychain, &text, format, out).await
-        }
-        Command::Logout => account::logout(Keychain::open(&env), format, out),
+        Command::Login { from: None } => login(country, format).await,
+        Command::Logout { all } => account::logout(Keychain::open(&env), all, format, out),
         Command::Book(args) => book(args, &context, format).await,
         Command::Cancel(args) => cancel(args, country, format).await,
         Command::Mcp => {

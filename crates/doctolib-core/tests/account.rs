@@ -129,7 +129,7 @@ async fn signs_in_and_lists_the_appointments() {
     let keychain = mock_keychain();
     let text = format!("a=1; KEYCLOAK_IDENTITY={}; b=2", token("good", LATER));
     let found = Account::login(&server.client(), &server.config, &keychain, &text).await;
-    assert_eq!(found.unwrap().until.unwrap().as_second(), LATER);
+    assert!(found.unwrap().signed_in);
     // The replaced cookie is stored.
     let stored = keychain.get().unwrap().unwrap();
     assert!(stored.expose_secret().contains(".newer"));

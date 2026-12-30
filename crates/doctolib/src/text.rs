@@ -199,11 +199,8 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     Ok(())
 }
 
-pub(crate) fn signed_in(result: &SignedIn, out: &mut impl Write) -> anyhow::Result<()> {
-    match result.until {
-        Some(until) => writeln!(out, "signed in, at least until {until}")?,
-        None => writeln!(out, "signed in")?,
-    }
+pub(crate) fn signed_in(_: &SignedIn, out: &mut impl Write) -> anyhow::Result<()> {
+    writeln!(out, "signed in")?;
     Ok(())
 }
 
@@ -214,6 +211,9 @@ pub(crate) fn signed_out(result: &SignedOut, out: &mut impl Write) -> anyhow::Re
         "nobody was signed in"
     };
     writeln!(out, "{text}")?;
+    if result.password_removed {
+        writeln!(out, "removed the e-mail and the password from the keychain")?;
+    }
     Ok(())
 }
 
@@ -596,12 +596,16 @@ mod tests {
 
     #[test]
     fn prints_the_sign_in() {
-        let until = |until| printed(|out| signed_in(&SignedIn { until }, out));
-        assert_eq!(until(None), "signed in\n");
-        let end = "2027-01-29T00:00:00Z".parse().unwrap();
-        let expected = "signed in, at least until 2027-01-29T00:00:00Z\n";
-        assert_eq!(until(Some(end)), expected);
-        let out = |removed| printed(|out| signed_out(&SignedOut { removed }, out));
+        let done = SignedIn { signed_in: true };
+        assert_eq!(printed(|out| signed_in(&done, out)), "signed in\n");
+        let out = |removed| {
+            let password_removed = false;
+            let result = SignedOut {
+                removed,
+                password_removed,
+            };
+            printed(|out| signed_out(&result, out))
+        };
         assert_eq!(out(true), "removed the sign-in from the keychain\n");
         assert_eq!(out(false), "nobody was signed in\n");
     }

@@ -155,24 +155,29 @@ doctolib appointments --all    # the whole past
 doctolib logout
 ```
 
-On macOS, `doctolib login` opens a small window with the page of Doctolib, where
-you sign in as usual. It uses the web engine of macOS, so no browser is needed.
-The window closes by itself, and from then on `doctolib` works without it: it
-starts its own sessions with the cookie that keeps a browser signed in. Doctolib
-ends the sign-in when it is not used for a while, which can be less than an hour.
-Commands then fail with the status `login_required`: sign in again.
+On macOS, `doctolib login` asks for your e-mail and password, opens a small window
+with the page of Doctolib, and fills them in there. Then it asks for the code that
+Doctolib sends you. It can keep the e-mail and the password in the keychain, so
+that only the code is left the next time. If you leave the e-mail empty, or if the
+page wants something else, you sign in in the window yourself. The window uses the
+web engine of macOS, so no browser is needed, and closes by itself.
+
+Doctolib ends the sign-in when it is not used for a while, which can be less than
+an hour, also in a browser. On macOS, `appointments`, `book` and `cancel` then sign
+in again by themselves and go on, if you run them in a terminal. Elsewhere, and for
+the MCP server, they fail with the status `login_required`: run `doctolib login`.
 
 On Linux and Windows, `doctolib login --from firefox` takes over the sign-in of
 Firefox, which has to be open and signed in to Doctolib for half a minute. It
 also works on macOS. With another browser, or in a remote shell, copy the cookie
 and pass it on stdin; `doctolib login --help` shows how. Safari does not write
-this cookie to the disk, and Chrome encrypts its cookies. Doctolib does not let
-programs sign in with a password.
+this cookie to the disk, and Chrome encrypts its cookies.
 
 The cookie gives access to your account like a password. `doctolib` stores it in
 the keychain of the system and sends it only to the identity service of
 Doctolib. `doctolib logout` removes it from the keychain, but does not end the
-sign-in at Doctolib, which ends by itself.
+sign-in at Doctolib, which ends by itself. `doctolib logout --all` also removes the
+e-mail and the password.
 
 Without a keychain, like in a container, pass the cookie in `DOCTOLIB_SESSION`.
 It wins over the keychain, so when it has ended, replace or unset it, and restart
