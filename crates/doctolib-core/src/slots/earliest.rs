@@ -458,12 +458,13 @@ impl Client {
             let window = self.windows(calendars, start, days).await?;
             let (empty, next) = (window.free.is_empty(), window.next);
             let found = window.free.into_iter().chain(next.clone().map(later));
-            let mut found: Vec<_> = found.filter(|free| hours.fit(&free.time)).collect();
+            // The next one can be after the last day.
+            let soon = |time: &str| day_of(time).is_none_or(|day| day < look.until);
+            let fits = |free: &Free| hours.fit(&free.time) && soon(&free.time);
+            let mut found: Vec<_> = found.filter(fits).collect();
             found.sort_by_key(|free| free.request);
             if let Some(free) = found.into_iter().next() {
-                // The next one can be after the last day.
-                let soon = |free: &Free| day_of(&free.time).is_none_or(|day| day < look.until);
-                return Ok(Some(free).filter(soon));
+                return Ok(Some(free));
             }
             // The days until the next time are empty.
             let day = next.as_deref().and_then(day_of).filter(|_| empty);

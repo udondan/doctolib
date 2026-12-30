@@ -167,13 +167,11 @@ impl Client {
     ) -> Result<(String, u64, Option<String>), Error> {
         let practices = practice.map_or_else(|| reason.practice_ids.clone(), |id| vec![id]);
         let (mut found, mut candidates) = (Vec::new(), Vec::new());
+        let mut requested = false;
         for practice in practices {
             let free = self.free(profile, reason, query, Some(practice));
             let free = free.await?;
-            if choose_time(&free.requests, start).is_some() {
-                let why = "the practice has to approve it first";
-                return Err(website(why, &profile.url));
-            }
+            requested |= choose_time(&free.requests, start).is_some();
             found.extend(choose_time(&free.slots, start).map(|time| {
                 let mut others = free.substitutes.iter();
                 let other = others.find(|other| other.slots.contains(&time));
@@ -187,6 +185,10 @@ impl Client {
                  address, like ?pid=practice-{second}"
             );
             return Err(Error::InvalidInput(message));
+        }
+        if found.is_empty() && requested {
+            let why = "the practice has to approve it first";
+            return Err(website(why, &profile.url));
         }
         candidates.sort_unstable();
         candidates.dedup();

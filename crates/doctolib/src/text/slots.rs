@@ -29,15 +29,19 @@ pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> 
     if let Some(hours) = &result.hours {
         writeln!(out, "  only {}", when(hours))?;
     }
-    for time in &result.slots {
+    let note = |time: &String, request: bool| {
         let mut others = result.substitutes.iter();
         let other = others.find(|other| other.slots.contains(time));
-        let other = other.map(|other| format!("  (substitute: {})", clean(&other.name)));
-        writeln!(out, "  {}{}", minute(time), other.unwrap_or_default())?;
-    }
-    for time in &result.requests {
-        let what = "on request, the practice has to confirm it";
-        writeln!(out, "  {}  ({what})", minute(time))?;
+        let other = other.map(|other| format!("substitute: {}", clean(&other.name)));
+        let request = request.then(|| "on request, the practice has to confirm it".to_owned());
+        let notes: Vec<String> = [other, request].into_iter().flatten().collect();
+        let notes = Some(notes.join("; ")).filter(|notes| !notes.is_empty());
+        notes.map_or_else(String::new, |notes| format!("  ({notes})"))
+    };
+    for (times, request) in [(&result.slots, false), (&result.requests, true)] {
+        for time in times {
+            writeln!(out, "  {}{}", minute(time), note(time, request))?;
+        }
     }
     if result.slots.is_empty() && result.requests.is_empty() {
         let (from, days) = (result.from, result.days);
@@ -172,7 +176,7 @@ mod tests {
             slots: vec![time(13), time(14)],
             substitutes: vec![doctolib_core::model::Substitute {
                 name: "Dr. Max Beispiel".into(),
-                slots: vec![time(14)],
+                slots: vec![time(14), time(15)],
             }],
             requests: vec![time(15)],
             hours: None,
@@ -182,7 +186,7 @@ mod tests {
         };
         let text = printed(|out| slots(&result, out));
         let expected = "  2027-01-21 13:30\n  2027-01-21 14:30  (substitute: Dr. Max Beispiel)\n  \
-                        2027-01-21 15:30  (on request, the practice has to confirm it)\n";
+                        2027-01-21 15:30  (substitute: Dr. Max Beispiel; on request, the practice has to confirm it)\n";
         assert!(text.contains(expected), "{text}");
     }
 

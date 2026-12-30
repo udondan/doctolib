@@ -764,7 +764,10 @@ fn on_request(parts: &Parts, body: &str) -> Response {
         json!([])
     };
     let others = json!({ "Dr. Max  Beispiel": { "slots": [SECOND, { "start_date": FIRST }] } });
-    Json(json!({ "availabilities": [
+    // For longer periods, there is one that can be booked, but much later.
+    let long = parts.uri.query().unwrap().contains("limit=15") && !bookable;
+    let next = long.then_some("2099-06-01T09:00:00.000+01:00");
+    Json(json!({ "next_slot": next, "availabilities": [
         { "slots": [], "substitution": null, "appointment_request_slots": [DAY_BEFORE] },
         { "slots": slots, "substitution": others },
     ] }))

@@ -58,7 +58,9 @@ with `--yes`. The tools of the MCP server refuse to do either until you allow it
 `doctolib config set agent_booking on`, which `doctolib` refuses to set without a
 terminal. After that, an agent can book and cancel without asking you: `doctolib` does
 not check whether you agreed. An agent can also be misled by texts that it reads
-elsewhere, so tell it what it may do. For a booking,
+elsewhere, so tell it what it may do. `doctolib` books only what
+can be booked right away: a time that the practice has to confirm is left to the website.
+For a booking,
 `doctolib` sends Doctolib the details of the patient that Doctolib itself filled in,
 and does not store or log them.
 

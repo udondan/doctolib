@@ -172,8 +172,11 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         "/availabilities.json"
             if case == Case::TwoPlaces && parts.uri.query().unwrap().contains("practice_ids=4") =>
         {
-            Json(json!({ "availabilities": [{ "slots": ["2099-01-20T11:00:00.000+01:00"] }] }))
-                .into_response()
+            // The other practice has this one free.
+            Json(json!({ "availabilities": [{
+                "slots": ["2099-01-20T11:00:00.000+01:00"], "appointment_request_slots": [TIME],
+            }] }))
+            .into_response()
         }
         "/availabilities.json" => free_times(),
         _ => profile(case),
