@@ -102,9 +102,10 @@ enum Command {
     },
     /// Find the earliest free appointments with a speciality at a place.
     ///
-    /// Checks the first practitioners of the search, with one request each,
-    /// for the kind of appointment that Doctolib picks for the search. The
-    /// others can have earlier appointments.
+    /// Checks practitioners with an appointment until tomorrow first, then
+    /// those within 3 and 14 days, then the others, with one request each. It
+    /// looks at the kind of appointment that Doctolib picks for the search,
+    /// and says whether somebody else can have an earlier one.
     Earliest {
         #[command(flatten)]
         search: SearchArgs,
@@ -165,6 +166,9 @@ struct SearchArgs {
     /// Only who offers video consultations.
     #[arg(long)]
     telehealth: bool,
+    /// Only who has a free appointment within this many days, 1 to 60.
+    #[arg(long, value_name = "DAYS")]
+    within: Option<u32>,
     /// Only who is in this sector of the French health insurance. Can be
     /// repeated.
     #[arg(long = "sector", value_name = "SECTOR", value_parser = SECTORS)]
@@ -179,6 +183,7 @@ impl SearchArgs {
             languages: self.languages,
             telehealth: self.telehealth,
             sectors: self.sectors,
+            within: self.within,
             page,
         }
     }

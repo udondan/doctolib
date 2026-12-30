@@ -133,7 +133,15 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     let speciality = clean(&result.speciality.name);
     let place = clean(&result.place.name);
     let (checked, total) = (result.checked, result.total);
-    writeln!(out, "{speciality}, {place}: checked {checked} of {total}")?;
+    let who = match result.within {
+        Some(days) => format!("{total} with an appointment within {days} days"),
+        None => total.to_string(),
+    };
+    writeln!(out, "{speciality}, {place}: checked {checked} of {who}")?;
+    if !result.complete {
+        let hint = "others can have earlier appointments, check more with --check";
+        writeln!(out, "{hint}")?;
+    }
     for found in &result.appointments {
         writeln!(out, "\n{}", minute(&found.time))?;
         practitioner(&found.practitioner, out)?;
@@ -409,19 +417,27 @@ mod tests {
         let mut result = Earliest {
             speciality: dentist(),
             place: town(),
-            total: 20,
             checked: 10,
+            total: 20,
+            within: None,
+            complete: false,
             appointments: vec![Appointment {
                 time: "2027-01-21T13:30:00.000+01:00".into(),
                 practitioner: erika(),
             }],
         };
         let text = printed(|out| earliest(&result, out));
-        let start = "Zahnarzt, Musterstadt: checked 10 of 20\n\n2027-01-21 13:30\nDr. Erika Muster";
+        let start = "Zahnarzt, Musterstadt: checked 10 of 20\nothers can have earlier \
+                     appointments, check more with --check\n\n2027-01-21 13:30\nDr. Erika Muster";
         assert!(text.starts_with(start), "{text}");
         result.appointments.clear();
         let text = printed(|out| earliest(&result, out));
-        assert!(text.ends_with("20\nno free appointments\n"), "{text}");
+        assert!(text.ends_with("--check\nno free appointments\n"), "{text}");
+        result.complete = true;
+        result.within = Some(3);
+        let text = printed(|out| earliest(&result, out));
+        let expected = "checked 10 of 20 with an appointment within 3 days\nno free appointments\n";
+        assert!(text.ends_with(expected), "{text}");
     }
 
     #[test]
