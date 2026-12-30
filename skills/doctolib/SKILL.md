@@ -59,7 +59,8 @@ Always pass `-o json` for results you parse.
   warning if it is late to cancel, and change nothing. Show the user all of it,
   and add `--yes` only after they agreed to exactly that. `book` also takes
   `--reason`, `--insurance`, `--known` (the patient was there before) and
-  `--for <name>`.
+  `--for <name>`. After `address_missing`, ask the user for the address of the
+  patient and add `--address "Musterweg 1, 12345 Musterstadt"`.
 - After `outcome_unknown`, do not repeat that booking or cancellation until
   `appointments` or the user says what happened. After `needs_website`, give the
   user the url. After `not_released`, tell them to discard the open booking on

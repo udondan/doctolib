@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::MutexGuard;
 
-use self::form::{Patient, blank, confirmation, notices, obstacle};
+use self::form::{Patient, blank, complete_address, confirmation, notices, obstacle};
 use crate::account::{Account, Session};
 use crate::http::Reply;
 use crate::model::{
@@ -62,6 +62,9 @@ pub struct Order {
     pub known: bool,
     /// The name of the person it is for. Default the user.
     pub person: Option<String>,
+    /// The address of the patient. It is used only if the practice wants one
+    /// and the account has none.
+    pub address: Option<Address>,
 }
 
 /// An appointment that Doctolib holds for the user for a few minutes.
@@ -284,13 +287,14 @@ impl Account {
         let patient = Patient {
             known: order.known,
             born: born.and_then(|born| born.get(..10)?.parse().ok()),
+            address: order.address.clone(),
         };
         // From here on there can be a draft of this order, also if this is
         // interrupted.
         let number = RESERVATIONS.fetch_add(1, Ordering::Relaxed);
         session.held = Some(number);
         let held = self.hold(&mut session, &body, person, &patient, &profile.url);
-        let (notices, form) = match held.await {
+        let (notices, form, patient_address) = match held.await {
             Ok(held) => held,
             Err(error) => return Err(self.give_up(&mut session, error).await),
         };
@@ -307,6 +311,7 @@ impl Account {
                     name: reason.name.clone(),
                 },
                 patient: person.name(),
+                patient_address,
                 new_patient: body["draft"]["new_patient"] == true,
                 insurance,
                 price: reason.price,
@@ -327,7 +332,7 @@ impl Account {
         person: &Person,
         patient: &Patient,
         url: &str,
-    ) -> Result<(Vec<String>, Value), Error> {
+    ) -> Result<(Vec<String>, Value, Option<Address>), Error> {
         let reply = self.exchange(session, Method::POST, SELECT, &[], Some(body));
         let reply = reply.await?;
         let error = &reply.body["errors"][0]["error_code"];
@@ -347,7 +352,7 @@ impl Account {
         let rules = rules.map_err(|why| website(why, url))?;
         let query = [("master_patient_uuid", person.uuid.clone())];
         let form = self.exchange(session, Method::GET, FORM, &query, None);
-        let form = form.await?;
+        let mut form = form.await?;
         if let Some(why) = obstacle(&form.body) {
             return Err(website(why, url));
         }
@@ -355,7 +360,8 @@ impl Account {
         if form.body["patient"]["uuid"] != *person.uuid {
             return Err(website("Doctolib chose another person", url));
         }
-        Ok((rules, form.body))
+        let address = complete_address(&mut form.body, patient.address.as_ref())?;
+        Ok((rules, form.body, address))
     }
 
     /// Books the appointment. Sends the confirmation once and never again.

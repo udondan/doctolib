@@ -4,8 +4,8 @@
 use std::io::{self, Write as _};
 
 use anyhow::Context as _;
-use doctolib_core::model::OwnAppointment;
-use doctolib_core::{Account, Client, Order};
+use doctolib_core::model::{Address, OwnAppointment};
+use doctolib_core::{Account, Client, Error, Order, Reservation};
 use serde::Serialize;
 
 use crate::text;
@@ -21,13 +21,9 @@ fn is_yes(answer: &str) -> bool {
     ["y", "yes", "j", "ja"].contains(&answer.as_str())
 }
 
-/// Asks, and reads the answer from stdin. No answer and an interrupt count as
-/// no.
-async fn ask(question: &str, yes: bool) -> anyhow::Result<bool> {
-    if yes {
-        return Ok(true);
-    }
-    eprint!("\n{question} [y/N] ");
+/// Reads a line from stdin after a question. `None` after an interrupt.
+async fn read(question: &str) -> anyhow::Result<Option<String>> {
+    eprint!("\n{question} ");
     io::stderr().flush()?;
     // Not a task of the runtime, which would wait for it at the end.
     let (send, answer) = tokio::sync::oneshot::channel();
@@ -36,8 +32,29 @@ async fn ask(question: &str, yes: bool) -> anyhow::Result<bool> {
         let _ = send.send(io::stdin().read_line(&mut answer).map(|_| answer));
     });
     tokio::select! {
-        answer = answer => Ok(is_yes(&answer??)),
-        _ = tokio::signal::ctrl_c() => Ok(false),
+        answer = answer => Ok(Some(answer??)),
+        _ = tokio::signal::ctrl_c() => Ok(None),
+    }
+}
+
+/// Asks. No answer and an interrupt count as no.
+async fn ask(question: &str, yes: bool) -> anyhow::Result<bool> {
+    let question = format!("{question} [y/N]");
+    Ok(yes || read(&question).await?.is_some_and(|answer| is_yes(&answer)))
+}
+
+/// Reserves the appointment. `None` after an interrupt, which gives it back.
+async fn reserve(
+    account: &Account,
+    client: &Client,
+    order: &Order,
+) -> anyhow::Result<Option<Reservation>> {
+    tokio::select! {
+        reservation = account.reserve(client, order) => Ok(Some(reservation?)),
+        _ = tokio::signal::ctrl_c() => {
+            account.release().await?;
+            Ok(None)
+        }
     }
 }
 
@@ -56,12 +73,23 @@ pub(crate) async fn book(
     order: &Order,
     yes: bool,
 ) -> anyhow::Result<Option<OwnAppointment>> {
-    let reservation = tokio::select! {
-        reservation = account.reserve(client, order) => reservation?,
-        _ = tokio::signal::ctrl_c() => {
-            account.release().await?;
-            return Ok(None);
+    let mut reserved = reserve(account, client, order).await;
+    let missing =
+        |error: &anyhow::Error| matches!(error.downcast_ref(), Some(Error::AddressMissing)) && !yes;
+    if reserved.as_ref().is_err_and(missing) {
+        let question = "The practice wants the address of the patient, and the account at \
+                        Doctolib has none.\nAddress, like \"Musterweg 1, 12345 Musterstadt\":";
+        let answer = read(question).await?.unwrap_or_default();
+        if let Some(address) = Address::parse(&answer) {
+            let order = Order {
+                address: Some(address),
+                ..order.clone()
+            };
+            reserved = reserve(account, client, &order).await;
         }
+    }
+    let Some(reservation) = reserved? else {
+        return Ok(None);
     };
     // What the user cannot see, they cannot want. So a failure is a no, which
     // gives the appointment back.

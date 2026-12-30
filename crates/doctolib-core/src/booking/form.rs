@@ -4,6 +4,9 @@ use jiff::Unit;
 use jiff::civil::Date;
 use serde_json::{Value, json};
 
+use crate::Error;
+use crate::model::Address;
+
 /// Whether there is nothing in an answer, or only `null`.
 pub(super) fn blank(value: &Value) -> bool {
     match value {
@@ -27,11 +30,13 @@ fn plain(html: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What the rules of a practice ask about a patient.
+/// What a practice wants to know about a patient.
 pub(super) struct Patient {
     /// Whether the patient was there before.
     pub known: bool,
     pub born: Option<Date>,
+    /// The address, for a practice that wants one.
+    pub address: Option<Address>,
 }
 
 /// Whether a rule about the age does not keep the patient from booking. It
@@ -91,7 +96,6 @@ pub(super) fn notices(
 /// that is also about details that the practice does not want.
 fn missing(patient: &Value, fields: &Value) -> Vec<&'static str> {
     let wanted = |field: &str| fields[field].as_bool() == Some(true);
-    let address = wanted("requires_postal_address_fields");
     let gender = blank(&patient["gender"]) && blank(&patient["legal_gender"]);
     let lacks = |field: &str| blank(&patient[field]);
     let details = [
@@ -103,12 +107,36 @@ fn missing(patient: &Value, fields: &Value) -> Vec<&'static str> {
             wanted("requires_maiden_name") && lacks("maiden_name"),
             "birth name",
         ),
-        (address && lacks("address"), "street"),
-        (address && lacks("zipcode"), "postal code"),
-        (address && lacks("city"), "town"),
     ];
     let lacking = details.into_iter().filter(|(lacks, _)| *lacks);
     lacking.map(|(_, name)| name).collect()
+}
+
+/// The address of the patient, if the practice wants it. Takes what the account
+/// lacks from `given`, and puts it into the form, like the website.
+pub(super) fn complete_address(
+    form: &mut Value,
+    given: Option<&Address>,
+) -> Result<Option<Address>, Error> {
+    let fields = &form["draft"]["booking_requirements"]["fields"];
+    if fields["requires_postal_address_fields"] != true {
+        return Ok(None);
+    }
+    let given = given.cloned().unwrap_or_default();
+    let patient = &mut form["patient"];
+    let mut part = |field: &str, given: Option<String>| {
+        if blank(&patient[field]) {
+            patient[field] = given.ok_or(Error::AddressMissing)?.into();
+        }
+        let own = &patient[field];
+        let own = own.as_str().map_or_else(|| own.to_string(), str::to_owned);
+        Ok::<_, Error>(Some(own))
+    };
+    Ok(Some(Address {
+        street: part("address", given.street)?,
+        zipcode: part("zipcode", given.zipcode)?,
+        city: part("city", given.city)?,
+    }))
 }
 
 /// Why the website has to finish a booking, if it has to.
@@ -224,7 +252,11 @@ mod tests {
         let other = json!({ "action": "deny_booking", "predicate": ["other"], "body": "?" });
         let today = date(2027, 1, 20);
         let read = |rules: &[&Value], known| {
-            let patient = Patient { known, born: None };
+            let patient = Patient {
+                known,
+                born: None,
+                address: None,
+            };
             notices(&json!(rules), &patient, today)
         };
         assert_eq!(
@@ -245,7 +277,11 @@ mod tests {
         let refused = |operator: &str, age: u32, unit: &str, born: Option<Date>| {
             let detail = json!({ "operator": operator, "age": age, "unit": unit });
             let rule = json!({ "action": "deny_booking", "predicate": ["patient_age", detail] });
-            let patient = Patient { known: false, born };
+            let patient = Patient {
+                known: false,
+                born,
+                address: None,
+            };
             notices(&json!([rule]), &patient, today).is_err()
         };
         let born = Some(date(2009, 1, 21));
@@ -314,14 +350,42 @@ mod tests {
         form["patient"]["is_complete"] = json!(false);
         assert_eq!(obstacle(&form), None);
         let fields = &mut form["draft"]["booking_requirements"]["fields"];
-        fields["requires_postal_address_fields"] = json!(true);
         fields["requires_maiden_name"] = json!(true);
-        form["patient"]["city"] = json!("Musterstadt");
+        form["patient"]["birthdate"] = Value::Null;
         let why = obstacle(&form).unwrap();
-        assert!(
-            why.contains("no birth name, street, postal code in"),
-            "{why}"
+        assert!(why.contains("no date of birth, birth name in"), "{why}");
+    }
+
+    #[test]
+    fn adds_the_address_only_if_the_practice_wants_it() {
+        let given = Address::parse("Musterweg 1, 12345 Musterstadt").unwrap();
+        let mut form = form();
+        assert_eq!(complete_address(&mut form, Some(&given)).unwrap(), None);
+        assert!(form["patient"]["address"].is_null());
+
+        let fields = &mut form["draft"]["booking_requirements"]["fields"];
+        fields["requires_postal_address_fields"] = json!(true);
+        // What the account has goes first.
+        form["patient"]["zipcode"] = json!(54321);
+        let error = complete_address(&mut form, None).unwrap_err();
+        assert_eq!(error.status(), "address_missing");
+        let address = complete_address(&mut form, Some(&given)).unwrap().unwrap();
+        assert_eq!(address.zipcode.as_deref(), Some("54321"));
+        let sent = &confirmation(&form, true)["master_patient"];
+        assert_eq!(
+            (&sent["address"], &sent["city"]),
+            (&json!("Musterweg 1"), &json!("Musterstadt"))
         );
+
+        for text in [
+            "",
+            "Musterweg 1",
+            "Musterweg 1, Musterstadt",
+            "Musterweg 1, 123 M",
+            ", 12345 M",
+        ] {
+            assert_eq!(Address::parse(text), None, "{text}");
+        }
     }
 
     #[test]

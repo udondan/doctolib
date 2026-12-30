@@ -191,7 +191,9 @@ doctolib cancel <number>
 `book` reserves the appointment, shows the practice, the time, the patient and the
 notices of the practice, and asks. Without a yes, it gives the appointment back.
 `--known` says that the patient was there before, and `--for Mia` books for another
-person of your account. `cancel` also shows the appointment and asks first. `--yes`
+person of your account. If the practice wants your address and your account has none,
+`book` asks for it, or takes it from `--address "Musterweg 1, 12345 Musterstadt"`.
+`cancel` also shows the appointment and asks first. `--yes`
 skips the question.
 
 `book` never guesses: if the practice has questions, wants a referral or a

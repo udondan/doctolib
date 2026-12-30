@@ -392,7 +392,7 @@ async fn reads_other_countries() {
 
 /// A server with one free appointment, which can be booked and canceled. It
 /// counts the confirmations and whether a reservation is left.
-async fn practice(stuck: bool) -> (String, Arc<Mutex<(usize, bool, bool)>>) {
+async fn practice(stuck: bool, wants_address: bool) -> (String, Arc<Mutex<(usize, bool, bool)>>) {
     let state = Arc::new(Mutex::new((0, false, false)));
     let shared = Arc::clone(&state);
     let app = axum::Router::new().fallback(move |request: axum::extract::Request| async move {
@@ -428,7 +428,10 @@ async fn practice(stuck: bool) -> (String, Arc<Mutex<(usize, bool, bool)>>) {
                 json!({ "draft_rules": [] })
             }
             path if path.ends_with("patient_form") => json!({
-                "draft": {}, "patient": {
+                "draft": { "booking_requirements": {
+                    "fields": { "requires_postal_address_fields": wants_address },
+                } },
+                "patient": {
                     "uuid": "u", "first_name": "x", "last_name": "x", "birthdate": "1990-01-01",
                     "legal_gender": "female",
                 },
@@ -496,7 +499,7 @@ const BOOK: [&str; 5] = ["-o", "text", "book", "/x/praxis-muster", "2099-01-20 0
 #[tokio::test(flavor = "multi_thread")]
 async fn books_only_after_a_yes() {
     let no = async {
-        let (url, state) = practice(false).await;
+        let (url, state) = practice(false, false).await;
         let output = answered(&url, &BOOK, Some("n\n")).await;
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8(output.stderr).unwrap();
@@ -505,13 +508,13 @@ async fn books_only_after_a_yes() {
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
     let interrupted = async {
-        let (url, state) = practice(false).await;
+        let (url, state) = practice(false, false).await;
         let output = answered(&url, &BOOK, None).await;
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
     let yes = async {
-        let (url, state) = practice(false).await;
+        let (url, state) = practice(false, false).await;
         let output = answered(&url, &BOOK, Some("y\n")).await;
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(
@@ -535,7 +538,7 @@ async fn books_only_after_a_yes() {
     };
     // It ends also if the reservation cannot be given back.
     let stuck = async {
-        let (url, state) = practice(true).await;
+        let (url, state) = practice(true, false).await;
         let output = answered(&url, &BOOK, None).await;
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8(output.stderr).unwrap();
@@ -544,7 +547,7 @@ async fn books_only_after_a_yes() {
     };
     // Also before the question, while the appointment is held already.
     let early = async {
-        let (url, state) = practice(false).await;
+        let (url, state) = practice(false, false).await;
         let home = tempfile::tempdir().unwrap();
         let mut book = command(home.path(), &url, &BOOK);
         book.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
@@ -574,4 +577,37 @@ async fn warns_before_a_late_cancellation() {
     let output = answered(&url, &["cancel", "7"], Some("n\n")).await;
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("less than 48 hours"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_for_an_address_that_the_practice_wants() {
+    let book = async |input: &str, more: &[&str]| {
+        let (url, state) = practice(false, true).await;
+        let home = tempfile::tempdir().unwrap();
+        let args = [&BOOK[..], more].concat();
+        let mut command = command(home.path(), &url, &args);
+        command.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
+        command.stdin(Stdio::piped()).stdout(Stdio::null());
+        let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        let output = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap());
+        let errors = String::from_utf8(output.await.unwrap().stderr).unwrap();
+        let state = *state.lock().unwrap();
+        (errors, state)
+    };
+    let address = "Musterweg 1, 12345 Musterstadt";
+    let answer = format!("{address}\ny\n");
+    let flag = ["--address", address];
+    let (asked, given, none) =
+        tokio::join!(book(&answer, &[]), book("y\n", &flag), book("\n", &[]),);
+    for (errors, state) in [asked, given] {
+        assert!(errors.contains(&format!("address {address}")), "{errors}");
+        assert_eq!(state, (1, false, true));
+    }
+    assert!(none.0.contains("error: nothing is booked"), "{}", none.0);
+    assert_eq!(none.1, (0, false, false));
+    let wrong = offline(&[&BOOK[..], &["--address", "Musterstadt"]].concat());
+    assert_eq!(wrong.status.code(), Some(2));
 }

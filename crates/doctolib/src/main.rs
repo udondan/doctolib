@@ -19,6 +19,7 @@ use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
+use doctolib_core::model::Address;
 use doctolib_core::{
     Account, CANCEL_REASONS, Client, Config, Country, Error, Keychain, Login, Order, SECTORS,
     SearchQuery, SlotsQuery, Wanted,
@@ -248,6 +249,12 @@ impl SearchArgs {
     }
 }
 
+/// Reads the address of a patient.
+fn address(text: &str) -> Result<Address, String> {
+    let address = Address::parse(text);
+    address.ok_or_else(|| "it has to be like \"Musterweg 1, 12345 Musterstadt\"".to_owned())
+}
+
 /// What to book.
 #[derive(Debug, Args)]
 struct BookArgs {
@@ -269,6 +276,11 @@ struct BookArgs {
     /// you.
     #[arg(long = "for", value_name = "NAME")]
     person: Option<String>,
+    /// The address of the patient, like "Musterweg 1, 12345 Musterstadt". Sent
+    /// only if the practice wants one and your account has none. Else `book`
+    /// asks for it.
+    #[arg(long, value_parser = address)]
+    address: Option<Address>,
     /// Book without asking.
     #[arg(long)]
     yes: bool,
@@ -427,6 +439,7 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
         insurance,
         known: args.known,
         person: args.person,
+        address: args.address,
     };
     let booked = booking::book(&account, &client, &order, args.yes).await?;
     let Some(booked) = booked else {
