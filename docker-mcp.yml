@@ -4,4 +4,4 @@ name: doctolib
 type: server
 image: udondan/doctolib:latest
 title: Doctolib (unofficial)
-description: Finds practitioners, practices and their free appointments on Doctolib in Germany, without a login. Read only.
+description: Finds practitioners, practices and their free appointments on Doctolib in Germany, France and Italy, without a login. Read only.

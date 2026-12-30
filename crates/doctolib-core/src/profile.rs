@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use crate::keywords::full_name;
-use crate::model::{Address, Practice, ProfileDetails, VisitReason};
+use crate::model::{Address, Practice, Price, ProfileDetails, VisitReason};
 use crate::{Client, Error};
 
 const PATH: &str = "/online_booking/api/slot_selection_funnel/v1/info.json";
@@ -19,6 +19,8 @@ struct Data {
     places: Vec<Place>,
     visit_motives: Vec<Motive>,
     agendas: Vec<Agenda>,
+    #[serde(default)]
+    fees: Vec<Fee>,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +55,35 @@ struct Motive {
 struct Configuration {
     insurance: Option<String>,
     disabled: Option<bool>,
+    fee_id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Fee {
+    id: u64,
+    min_price: Option<String>,
+    max_price: Option<String>,
+    is_fixed: Option<bool>,
+}
+
+impl Fee {
+    fn price(&self) -> Option<Price> {
+        let from: f64 = self.min_price.as_ref()?.parse().ok()?;
+        let to = self.max_price.as_ref().and_then(|price| price.parse().ok());
+        let fixed = self.is_fixed.unwrap_or(false).then_some(from);
+        Some(Price {
+            from,
+            to: to.or(fixed),
+        })
+    }
+}
+
+/// The range of several prices, which can differ between calendars.
+fn range(prices: impl Iterator<Item = Price>) -> Option<Price> {
+    prices.reduce(|a, b| Price {
+        from: a.from.min(b.from),
+        to: a.to.zip(b.to).map(|(a, b)| a.max(b)),
+    })
 }
 
 #[derive(Deserialize)]
@@ -80,7 +111,7 @@ impl Place {
 impl Motive {
     /// `None` if no calendar has such appointments, or if they are disabled
     /// for every insurance.
-    fn reason(self, agendas: &[Agenda]) -> Option<VisitReason> {
+    fn reason(self, agendas: &[Agenda], fees: &[Fee]) -> Option<VisitReason> {
         let agendas = agendas
             .iter()
             .filter(|agenda| agenda.visit_motive_ids.contains(&self.id));
@@ -93,6 +124,9 @@ impl Motive {
         let specified = !configurations.is_empty();
         configurations.retain(|configuration| configuration.disabled != Some(true));
         let bookable = !agenda_ids.is_empty() && (configurations.is_empty() != specified);
+        let ids: Vec<u64> = configurations.iter().filter_map(|c| c.fee_id).collect();
+        let fees = fees.iter().filter(|fee| ids.contains(&fee.id));
+        let price = range(fees.filter_map(Fee::price));
         let mut insurances: Vec<String> = configurations
             .into_iter()
             .filter_map(|configuration| configuration.insurance)
@@ -103,6 +137,7 @@ impl Motive {
             id: self.id,
             name: full_name(&[self.name]),
             insurances,
+            price,
             agenda_ids,
             practice_ids,
         })
@@ -123,7 +158,7 @@ impl Client {
         };
         let query = [
             ("profile_slug", slug),
-            ("locale", self.country.locale().to_owned()),
+            ("locale", self.country.code().to_owned()),
         ];
         let Answer { data } = self.doctolib.get(PATH, &query).await?;
         let reasons = data.visit_motives.into_iter();
@@ -133,7 +168,7 @@ impl Client {
             url: page.into(),
             practices: data.places.into_iter().map(Place::practice).collect(),
             visit_reasons: reasons
-                .filter_map(|motive| motive.reason(&data.agendas))
+                .filter_map(|motive| motive.reason(&data.agendas, &data.fees))
                 .collect(),
         })
     }

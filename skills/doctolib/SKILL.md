@@ -1,6 +1,6 @@
 ---
 name: doctolib
-description: Find doctors, dentists, therapists and practices on Doctolib in Germany and their free appointments with the doctolib CLI - by speciality and place, languages or video consultation, the earliest free appointment, what a practice offers online and for which insurance - and list the user's own Doctolib appointments. Use when asked for a doctor or an appointment in Germany, like "find me a dentist in Frankfurt" or "wann ist der nächste freie Termin beim Hautarzt".
+description: Find doctors, dentists, therapists and practices on Doctolib in Germany, France and Italy and their free appointments with the doctolib CLI - by speciality and place, languages or video consultation, the earliest free appointment, what a practice offers online and for which insurance - and list the user's own Doctolib appointments. Use when asked for a doctor or an appointment in Germany, like "find me a dentist in Frankfurt" or "wann ist der nächste freie Termin beim Hautarzt".
 ---
 
 # doctolib
@@ -22,12 +22,15 @@ Always pass `-o json` for results you parse.
 | What is a speciality called, where is Dr. X?     | `doctolib keywords <text>`                    |
 | Which appointments does the user have?           | `doctolib appointments`                       |
 
-- Specialities are German, like `Hautarzt`. `speciality` in the result names
+- `--country fr` or `--country it` for France or Italy; urls name their country
+  themselves. Own appointments work in Germany only.
+- Specialities are in the language of the country, like `Hautarzt`, `dentiste` or
+  `dentista`. `speciality` in the result names
   what was searched; check that it is what the user meant.
 - `--language en` and `--telehealth` filter `search` and `earliest`.
 - `earliest` checks only the first 10 practitioners, `--check` up to 50, and
   ignores the insurance. Tell the user how many of how many were checked.
-- `slots` takes `--insurance public` (gesetzlich) or `private`, `--from` and
+- `slots` takes `--insurance public` (gesetzlich) or `private` in Germany, `--from` and
   `--days` (1 to 15). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are
   several kinds of appointments, and lists them as `candidates`.

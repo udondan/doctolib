@@ -160,7 +160,10 @@ async fn lists_own_appointments_with_a_sign_in() {
 async fn searches() {
     let session = Session::start().await;
     let (summary, found) = session
-        .call("doctolib_keywords", json!({ "text": "Zahnarzt" }))
+        .call(
+            "doctolib_keywords",
+            json!({ "text": "Zahnarzt", "country": "it" }),
+        )
         .await;
     assert_eq!(summary, "1 specialities, 0 profiles");
     assert_eq!(found["keywords"][0]["slug"], "zahnmedizin");

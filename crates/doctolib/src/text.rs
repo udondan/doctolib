@@ -4,8 +4,8 @@ use std::io::Write;
 
 use crate::account::SignedOut;
 use doctolib_core::model::{
-    Address, Appointments, Earliest, ErrorBody, Keywords, OwnAppointment, ProfileDetails, Search,
-    SearchResult, SignedIn, Slots,
+    Address, Appointments, Earliest, ErrorBody, Keywords, OwnAppointment, Price, ProfileDetails,
+    Search, SearchResult, SignedIn, Slots,
 };
 
 /// `text` without control characters, so that a text from Doctolib cannot
@@ -64,6 +64,16 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
     Ok(())
 }
 
+/// A price like `35 EUR`, `35 to 50 EUR` or `from 35 EUR`.
+fn price(price: Option<Price>) -> Option<String> {
+    let Price { from, to } = price?;
+    Some(match to {
+        Some(to) if to > from => format!("{from} to {to} EUR"),
+        Some(_) => format!("{from} EUR"),
+        None => format!("from {from} EUR"),
+    })
+}
+
 fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()> {
     let title = join(&[Some(&found.name), found.speciality.as_deref()]);
     writeln!(out, "{title}")?;
@@ -74,10 +84,13 @@ fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()
     if !found.languages.is_empty() {
         writeln!(out, "  languages: {}", clean(&found.languages.join(", ")))?;
     }
+    if let Some(sector) = &found.sector {
+        writeln!(out, "  sector: {}", clean(sector).replace('_', " "))?;
+    }
     match &found.visit_reason {
         Some(reason) => {
             let regulars = (reason.new_patients == Some(false)).then_some("no new patients");
-            let details = join(&[Some(&reason.name), regulars]);
+            let details = join(&[Some(&reason.name), price(reason.price).as_deref(), regulars]);
             writeln!(out, "  books: {details}")?;
         }
         None => writeln!(out, "  no online booking")?,
@@ -202,9 +215,11 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
     }
     writeln!(out, "\nbookable online:")?;
     for reason in &result.visit_reasons {
-        let insurances = clean(&reason.insurances.join(", "));
+        let insurances = Some(reason.insurances.join(", ")).filter(|list| !list.is_empty());
+        let insurances = insurances.map(|list| format!("[{list}]"));
+        let details = join(&[insurances.as_deref(), price(reason.price).as_deref()]);
         let (id, name) = (reason.id, clean(&reason.name));
-        writeln!(out, "  {id}  {name} [{insurances}]")?;
+        writeln!(out, "  {id}  {}", format!("{name} {details}").trim_end())?;
     }
     Ok(())
 }
@@ -282,10 +297,15 @@ mod tests {
             address: street(),
             languages: vec!["de".into(), "en".into()],
             telehealth: false,
+            sector: Some("contracted_1".into()),
             visit_reason: Some(MatchedReason {
                 id: 1,
                 name: "Kontrolle".into(),
                 new_patients: Some(false),
+                price: Some(Price {
+                    from: 35.0,
+                    to: Some(35.0),
+                }),
                 agenda_ids: vec![2],
             }),
             practice_id: Some(3),
@@ -322,6 +342,7 @@ mod tests {
             speciality: None,
             address: Address::default(),
             languages: Vec::new(),
+            sector: None,
             visit_reason: None,
             practice_id: None,
             url: None,
@@ -339,7 +360,8 @@ mod tests {
             "Zahnarzt, Musterstadt: 2 results, page 1\n\
              \nDr. Erika Muster, Zahnärztin\n  Musterweg 1, 12345 Musterstadt\n  \
              languages: de, en\n  \
-             books: Kontrolle, no new patients\n  \
+             sector: contracted 1\n  \
+             books: Kontrolle, 35 EUR, no new patients\n  \
              https://www.doctolib.de/x\n\
              \nPraxis Beispiel\n  no online booking\n"
         );
@@ -403,6 +425,13 @@ mod tests {
     }
 
     #[test]
+    fn prints_prices() {
+        let shown = |from, to| price(Some(Price { from, to }));
+        assert_eq!(shown(35.0, None).as_deref(), Some("from 35 EUR"));
+        assert_eq!(price(None), None);
+    }
+
+    #[test]
     fn prints_profiles() {
         let result = ProfileDetails {
             name: "Dr. Erika Muster".into(),
@@ -414,19 +443,33 @@ mod tests {
                 address: street(),
                 phone: None,
             }],
-            visit_reasons: vec![VisitReason {
-                id: 1,
-                name: "Kontrolle".into(),
-                insurances: vec!["private".into(), "public".into()],
-                agenda_ids: vec![2],
-                practice_ids: vec![3],
-            }],
+            visit_reasons: vec![
+                VisitReason {
+                    id: 1,
+                    name: "Kontrolle".into(),
+                    insurances: vec!["private".into(), "public".into()],
+                    price: Some(Price {
+                        from: 35.0,
+                        to: Some(50.5),
+                    }),
+                    agenda_ids: vec![2],
+                    practice_ids: vec![3],
+                },
+                VisitReason {
+                    id: 4,
+                    name: "Beratung".into(),
+                    insurances: Vec::new(),
+                    price: None,
+                    agenda_ids: vec![2],
+                    practice_ids: vec![3],
+                },
+            ],
         };
         assert_eq!(
             printed(|out| profile(&result, out)),
             "Dr. Erika Muster, Zahnärztin\n  https://www.doctolib.de/x\n  \
              Praxis Muster, Musterweg 1, 12345 Musterstadt\n\
-             \nbookable online:\n  1  Kontrolle [private, public]\n"
+             \nbookable online:\n  1  Kontrolle [private, public], 35 to 50.5 EUR\n  4  Beratung\n"
         );
     }
 

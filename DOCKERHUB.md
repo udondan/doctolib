@@ -1,7 +1,7 @@
 # doctolib
 
 A command line tool and MCP server that finds practitioners, practices and their free appointments on Doctolib in
-Germany, without a login. It only reads. With a login, it also lists your own appointments.
+Germany, France and Italy, without a login. It only reads. With a login, it also lists your own appointments in Germany.
 
 > Unofficial. This project is not affiliated with, endorsed by or supported by Doctolib. The name only describes what
 > the tool works with.

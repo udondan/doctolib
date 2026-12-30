@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::model::{Area, Place};
-use crate::{Client, Error, store};
+use crate::{Client, Country, Error, store};
 
 const PATH: &str = "/search";
 
@@ -62,12 +62,17 @@ impl Client {
         if key.is_empty() {
             return Err(Error::InvalidInput("the place is empty".to_owned()));
         }
-        let key = key.to_lowercase();
+        let text = key.to_lowercase();
+        // The places of Germany came first and have no code.
+        let key = match self.country {
+            Country::Germany => text.clone(),
+            country => format!("{}:{text}", country.code()),
+        };
         if let Some(place) = self.stored_places(|places| places.get(&key).cloned()) {
             return Ok(place);
         }
         let query = [
-            ("q", key.clone()),
+            ("q", text.clone()),
             ("countrycodes", self.country.code().to_owned()),
             ("format", "jsonv2".to_owned()),
             ("limit", "1".to_owned()),

@@ -44,17 +44,32 @@ impl Http {
         limits: Limits,
         file: &str,
     ) -> Result<Self, Error> {
-        let service = limits.service;
+        let file = config.state_dir.as_ref().map(|dir| dir.join(file));
+        let limiter = Arc::new(Limiter::new(limits, file));
+        Self::build(config, base_url, user_agent, limits.service, limiter)
+    }
+
+    /// The same service in another country, with the same limits.
+    pub fn with(&self, config: &Config, base_url: &str, user_agent: &str) -> Result<Self, Error> {
+        let limiter = Arc::clone(&self.limiter);
+        Self::build(config, base_url, user_agent, self.service, limiter)
+    }
+
+    fn build(
+        config: &Config,
+        base_url: &str,
+        user_agent: &str,
+        service: &'static str,
+        limiter: Arc<Limiter>,
+    ) -> Result<Self, Error> {
         let base =
             Url::parse(base_url).map_err(|e| Error::InvalidInput(format!("{base_url}: {e}")))?;
-        let client =
-            client(config, user_agent, None).map_err(|e| Error::from_reqwest(service, e))?;
-        let file = config.state_dir.as_ref().map(|dir| dir.join(file));
+        let client = client(config, user_agent, None);
         Ok(Self {
             service,
-            client,
+            client: client.map_err(|e| Error::from_reqwest(service, e))?,
             base,
-            limiter: Arc::new(Limiter::new(limits, file)),
+            limiter,
         })
     }
 

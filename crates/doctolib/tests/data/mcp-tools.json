@@ -2,7 +2,7 @@
   {
     "name": "doctolib_appointments",
     "title": "Appointments of the user",
-    "description": "Lists the user's own appointments on Doctolib: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
+    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -127,6 +127,28 @@
     "title": "Earliest free appointments",
     "description": "Finds the earliest free appointment of each of the first practitioners with a speciality at a place, the earliest first, with the url to book. It checks `check` practitioners of `total`, about one per second; the others can have earlier appointments, so tell the user how many were checked. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "check": {
@@ -135,6 +157,17 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\n`de`, unless the user configured another one."
         },
         "from": {
           "description": "The first day, like `2027-01-31`. Default today.",
@@ -152,11 +185,19 @@
           "type": "array"
         },
         "place": {
-          "description": "A town, a postal code or an address in Germany.",
+          "description": "A town, a postal code or an address in the country.",
           "type": "string"
         },
+        "sectors": {
+          "default": [],
+          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "speciality": {
-          "description": "The speciality in German, like `Zahnarzt`, or its slug from\n`doctolib_keywords`.",
+          "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
           "type": "string"
         },
         "telehealth": {
@@ -288,12 +329,24 @@
                 "boolean",
                 "null"
               ]
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Price"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What it costs, mostly in Italy."
             }
           },
           "required": [
             "id",
             "name",
             "new_patients",
+            "price",
             "agenda_ids"
           ],
           "type": "object"
@@ -331,6 +384,28 @@
           ],
           "type": "object"
         },
+        "Price": {
+          "description": "A price in euros.",
+          "properties": {
+            "from": {
+              "format": "double",
+              "type": "number"
+            },
+            "to": {
+              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "SearchResult": {
           "description": "A practitioner or a practice at an address.",
           "properties": {
@@ -353,6 +428,13 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "sector": {
+              "description": "The contract with the public health insurance. In France a sector\nlike `contracted_1`, in Germany\n`akzeptiert_gesetzlich_versicherte_patient` if patients with it are\naccepted. `None` if Doctolib does not say.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -390,6 +472,7 @@
             "speciality",
             "address",
             "languages",
+            "sector",
             "telehealth",
             "visit_reason",
             "practice_id",
@@ -447,10 +530,43 @@
   {
     "name": "doctolib_keywords",
     "title": "Find specialities and names",
-    "description": "Finds the specialities, practitioners and practices on Doctolib whose name fits a text, anywhere in Germany. Use it to look up a practitioner by name, or the slug of a speciality when doctolib_search picked the wrong one. To find somebody with a speciality at a place, use doctolib_search instead.",
+    "description": "Finds the specialities, practitioners and practices on Doctolib whose name fits a text, anywhere in the country. Use it to look up a practitioner by name, or the slug of a speciality when doctolib_search picked the wrong one. To find somebody with a speciality at a place, use doctolib_search instead.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\n`de`, unless the user configured another one."
+        },
         "text": {
           "description": "A speciality like `Zahnarzt`, or a part of the name of a practitioner\nor a practice.",
           "type": "string"
@@ -551,7 +667,7 @@
   {
     "name": "doctolib_profile",
     "title": "Practices and kinds of appointments",
-    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number and the insurances it is for (public, private). Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -629,6 +745,28 @@
           ],
           "type": "object"
         },
+        "Price": {
+          "description": "A price in euros.",
+          "properties": {
+            "from": {
+              "format": "double",
+              "type": "number"
+            },
+            "to": {
+              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "VisitReason": {
           "description": "A kind of appointment that can be booked online.",
           "properties": {
@@ -664,12 +802,24 @@
                 "type": "integer"
               },
               "type": "array"
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Price"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What it costs, mostly in Italy."
             }
           },
           "required": [
             "id",
             "name",
             "insurances",
+            "price",
             "agenda_ids",
             "practice_ids"
           ],
@@ -725,10 +875,43 @@
   {
     "name": "doctolib_search",
     "title": "Search practitioners",
-    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the kind of appointment that fits, and the url to book. It does not say when they have free appointments: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
+    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. It does not say when they have free appointments: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\n`de`, unless the user configured another one."
+        },
         "languages": {
           "default": [],
           "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.",
@@ -745,11 +928,19 @@
           "type": "integer"
         },
         "place": {
-          "description": "A town, a postal code or an address in Germany.",
+          "description": "A town, a postal code or an address in the country.",
           "type": "string"
         },
+        "sectors": {
+          "default": [],
+          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "speciality": {
-          "description": "The speciality in German, like `Zahnarzt`, or its slug from\n`doctolib_keywords`.",
+          "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
           "type": "string"
         },
         "telehealth": {
@@ -864,12 +1055,24 @@
                 "boolean",
                 "null"
               ]
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Price"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What it costs, mostly in Italy."
             }
           },
           "required": [
             "id",
             "name",
             "new_patients",
+            "price",
             "agenda_ids"
           ],
           "type": "object"
@@ -907,6 +1110,28 @@
           ],
           "type": "object"
         },
+        "Price": {
+          "description": "A price in euros.",
+          "properties": {
+            "from": {
+              "format": "double",
+              "type": "number"
+            },
+            "to": {
+              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "SearchResult": {
           "description": "A practitioner or a practice at an address.",
           "properties": {
@@ -929,6 +1154,13 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "sector": {
+              "description": "The contract with the public health insurance. In France a sector\nlike `contracted_1`, in Germany\n`akzeptiert_gesetzlich_versicherte_patient` if patients with it are\naccepted. `None` if Doctolib does not say.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -966,6 +1198,7 @@
             "speciality",
             "address",
             "languages",
+            "sector",
             "telehealth",
             "visit_reason",
             "practice_id",
@@ -1059,7 +1292,7 @@
               "type": "null"
             }
           ],
-          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat)."
+          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany."
         },
         "reason": {
           "description": "The kind of appointment: its number or a part of its name, from\n`doctolib_profile`. Not needed if there is only one; else the tool\nfails with `ambiguous_reason` and lists the `candidates`.",
