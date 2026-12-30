@@ -1,5 +1,7 @@
 //! What Doctolib and the practice want to know for a booking.
 
+use jiff::Unit;
+use jiff::civil::Date;
 use serde_json::{Value, json};
 
 /// Whether there is nothing in an answer, or only `null`.
@@ -25,17 +27,59 @@ fn plain(html: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What the rules of a practice ask about a patient.
+pub(super) struct Patient {
+    /// Whether the patient was there before.
+    pub known: bool,
+    pub born: Option<Date>,
+}
+
+/// Whether a rule about the age does not keep the patient from booking. It
+/// names the age that is refused, like `gt` 17 `year`. `false` if in doubt.
+fn age_allowed(rule: &Value, born: Option<Date>, today: Date) -> bool {
+    let unit = match rule["unit"].as_str().map(|unit| unit.trim_end_matches('s')) {
+        Some("year") => Unit::Year,
+        Some("month") => Unit::Month,
+        _ => return false,
+    };
+    let age = born.and_then(|born| born.until((unit, today)).ok());
+    let (Some(age), Some(limit)) = (age, rule["age"].as_i64()) else {
+        return false;
+    };
+    let age = match unit {
+        Unit::Year => i64::from(age.get_years()),
+        _ => i64::from(age.get_months()),
+    };
+    match rule["operator"].as_str() {
+        Some("gt") => age < limit,
+        Some("lt") => age > limit,
+        _ => false,
+    }
+}
+
 /// The notices of the practice for an appointment. Fails if one of them does
 /// not allow it, or asks something.
-pub(super) fn notices(rules: &Value, known: bool) -> Result<Vec<String>, String> {
+pub(super) fn notices(
+    rules: &Value,
+    patient: &Patient,
+    today: Date,
+) -> Result<Vec<String>, String> {
     let mut notices = Vec::new();
     for rule in rules.as_array().into_iter().flatten() {
         let body = plain(rule["body"].as_str().unwrap_or_default());
-        let new_only = rule["predicate"][0] == "new_patient";
-        match rule["action"].as_str() {
-            Some("booking") => notices.push(body),
-            Some("deny_booking") if new_only && !known => {}
-            _ if new_only => return Err(format!("it is for new patients only: {body}")),
+        let (action, about) = (rule["action"].as_str(), rule["predicate"][0].as_str());
+        let detail = &rule["predicate"][1];
+        match (action, about) {
+            (Some("booking"), _) => notices.push(body),
+            (Some("deny_booking"), Some("new_patient")) if !patient.known => {}
+            (Some("deny_booking"), Some("patient_age"))
+                if age_allowed(detail, patient.born, today) => {}
+            (_, Some("new_patient")) => {
+                return Err(format!("it is for new patients only: {body}"));
+            }
+            (_, Some("patient_age")) => {
+                return Err(format!("the age of the patient may not fit: {body}"));
+            }
             _ => return Err(format!("the practice has a condition: {body}")),
         }
     }
@@ -127,21 +171,27 @@ pub(super) fn confirmation(form: &Value, new_patient: bool) -> Value {
         (id, answer["value"].clone())
     });
     let known = patient["new_patient"].as_bool();
-    json!({
+    let mut body = json!({
         "account": { "patient_question_answers_attributes": [] },
         "patient": {},
         "master_patient": person,
         "draft": {
             "qualification_answers": answers.collect::<serde_json::Map<_, _>>(),
             "new_patient": known.unwrap_or(new_patient),
-            "custom_fields_values": wants["custom_fields_values"],
             "profile_id": form["profile"]["id"],
         },
-    })
+    });
+    // Doctolib names no values if there are none.
+    if let Some(values) = wants.get("custom_fields_values").filter(|v| !v.is_null()) {
+        body["draft"]["custom_fields_values"] = values.clone();
+    }
+    body
 }
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+
     use super::*;
 
     #[test]
@@ -149,9 +199,12 @@ mod tests {
         let info =
             json!({ "action": "booking", "body": "<p>Bitte <b>nüchtern</b>&nbsp;kommen</p>" });
         let new = json!({ "action": "deny_booking", "predicate": ["new_patient"], "body": "Neu" });
-        let age =
-            json!({ "action": "deny_booking", "predicate": ["patient_age", {}], "body": "18" });
-        let read = |rules: &[&Value], known| notices(&json!(rules), known);
+        let other = json!({ "action": "deny_booking", "predicate": ["other"], "body": "?" });
+        let today = date(2027, 1, 20);
+        let read = |rules: &[&Value], known| {
+            let patient = Patient { known, born: None };
+            notices(&json!(rules), &patient, today)
+        };
         assert_eq!(
             read(&[&info, &new], false).unwrap(),
             ["Bitte nüchtern kommen"]
@@ -160,8 +213,27 @@ mod tests {
             read(&[&new], true).unwrap_err(),
             "it is for new patients only: Neu"
         );
-        assert!(read(&[&age], false).unwrap_err().ends_with("condition: 18"));
-        assert_eq!(notices(&Value::Null, false).unwrap(), [""; 0]);
+        assert!(
+            read(&[&other], false)
+                .unwrap_err()
+                .ends_with("condition: ?")
+        );
+        assert_eq!(read(&[], false).unwrap(), [""; 0]);
+
+        let refused = |operator: &str, age: u32, unit: &str, born: Option<Date>| {
+            let detail = json!({ "operator": operator, "age": age, "unit": unit });
+            let rule = json!({ "action": "deny_booking", "predicate": ["patient_age", detail] });
+            let patient = Patient { known: false, born };
+            notices(&json!([rule]), &patient, today).is_err()
+        };
+        let born = Some(date(2009, 1, 21));
+        // The patient is 17, and 18 tomorrow.
+        assert!(!refused("lt", 16, "year", born) && refused("lt", 18, "years", born));
+        assert!(!refused("gt", 18, "year", born) && refused("gt", 16, "year", born));
+        assert!(!refused("gt", 216, "month", born) && refused("gt", 214, "months", born));
+        // In doubt, the website decides.
+        assert!(refused("gt", 17, "year", born) && refused("gt", 99, "year", None));
+        assert!(refused("gt", 99, "week", born) && refused("eq", 99, "year", born));
     }
 
     /// A form that can be confirmed.
@@ -233,6 +305,10 @@ mod tests {
                 "custom_fields_values": { "5": "x" }, "profile_id": 9,
             })
         );
+        let mut empty = form();
+        empty["draft"]["booking_requirements"]["custom_fields_values"] = Value::Null;
+        let draft = &confirmation(&empty, true)["draft"];
+        assert_eq!(draft.get("custom_fields_values"), None);
         // Doctolib knows better whether the patient is new.
         let mut form = form();
         form["patient"]["new_patient"] = json!(false);

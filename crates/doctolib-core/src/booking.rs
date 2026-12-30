@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::MutexGuard;
 
-use self::form::{blank, confirmation, notices, obstacle};
+use self::form::{Patient, blank, confirmation, notices, obstacle};
 use crate::account::{Account, Session};
 use crate::http::Reply;
 use crate::model::{Address, BookingPlan, OwnAppointment, ProfileDetails, ReasonName, VisitReason};
@@ -78,9 +78,19 @@ struct Person {
     kind: Option<String>,
     first_name: Option<String>,
     last_name: Option<String>,
+    birthdate: Option<String>,
+    insurance_sector: Option<String>,
 }
 
 impl Person {
+    /// The insurance of the order, else the one in the account.
+    fn insurance(&self, order: &Order) -> Option<Insurance> {
+        let own = self.insurance_sector.as_deref();
+        order
+            .insurance
+            .or_else(|| own.and_then(Insurance::from_name))
+    }
+
     fn name(&self) -> String {
         crate::keywords::full_name(&[self.first_name.clone(), self.last_name.clone()])
     }
@@ -243,18 +253,24 @@ impl Account {
             return Err(website("another booking is open", &profile.url));
         }
 
+        let insurance = person.insurance(order);
         let body = json!({
             "source_action": "profile",
             "start_date": time,
             "profile_id": profile.id,
-            "insurance_sector": order.insurance.map(Insurance::name),
+            "insurance_sector": insurance.map(Insurance::name),
             "visit_motive_ids": [reason.id],
             "new_patient": !order.known,
             "agenda_ids": reason.agenda_ids,
             "practice_ids": [practice],
             "master_patient_uuid": person.uuid,
         });
-        let held = self.hold(&mut session, &body, &person.uuid, order.known, &profile.url);
+        let born = person.birthdate.as_deref();
+        let patient = Patient {
+            known: order.known,
+            born: born.and_then(|born| born.get(..10)?.parse().ok()),
+        };
+        let held = self.hold(&mut session, &body, person, &patient, &profile.url);
         let (notices, form) = match held.await {
             Ok(held) => held,
             Err(error) => {
@@ -280,7 +296,7 @@ impl Account {
                 },
                 patient: person.name(),
                 new_patient: body["draft"]["new_patient"] == true,
-                insurance: order.insurance,
+                insurance,
                 price: reason.price,
                 notices,
                 url: profile.url.clone(),
@@ -296,8 +312,8 @@ impl Account {
         &self,
         session: &mut Session,
         body: &Value,
-        person: &str,
-        known: bool,
+        person: &Person,
+        patient: &Patient,
         url: &str,
     ) -> Result<(Vec<String>, Value), Error> {
         let reply = self.exchange(session, Method::POST, SELECT, &[], Some(body));
@@ -311,16 +327,20 @@ impl Account {
         if !reply.success || !error.is_null() {
             return Err(website("Doctolib refuses to reserve it", url));
         }
-        let rules = notices(&reply.body["draft_rules"], known);
+        let today = Country::Germany
+            .time_zone()
+            .to_datetime(Timestamp::now())
+            .date();
+        let rules = notices(&reply.body["draft_rules"], patient, today);
         let rules = rules.map_err(|why| website(why, url))?;
-        let query = [("master_patient_uuid", person.to_owned())];
+        let query = [("master_patient_uuid", person.uuid.clone())];
         let form = self.exchange(session, Method::GET, FORM, &query, None);
         let form = form.await?;
         if let Some(why) = obstacle(&form.body) {
             return Err(website(why, url));
         }
         // Never book for somebody else than the plan says.
-        if form.body["patient"]["uuid"] != person {
+        if form.body["patient"]["uuid"] != *person.uuid {
             return Err(website("Doctolib chose another person", url));
         }
         Ok((rules, form.body))
@@ -472,6 +492,8 @@ mod tests {
             kind: Some(kind.to_owned()),
             first_name: Some(first.to_owned()),
             last_name: Some("Muster".to_owned()),
+            birthdate: None,
+            insurance_sector: None,
         };
         let people = [person("main", "Erika"), person("relative", "Mia")];
         let choose = |name| choose_person(&people, name).map(|person| &*person.uuid);

@@ -119,7 +119,8 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         }
         "/account/master_patients.json" => Json(json!([
             { "uuid": "u-1", "kind": "main", "first_name": "Erika", "last_name": "Muster" },
-            { "uuid": "u-2", "kind": "relative", "first_name": "Mia", "last_name": "Muster" },
+            { "uuid": "u-2", "kind": "relative", "first_name": "Mia", "last_name": "Muster",
+                "birthdate": "2020-05-01", "insurance_sector": "private" },
         ]))
         .into_response(),
         "/online_booking/draft.json" if *method == Method::DELETE => {
@@ -312,10 +313,13 @@ async fn gives_a_reservation_back() {
     let mut order = order();
     order.person = Some("Mia".to_owned());
     order.known = true;
+    order.insurance = None;
     // Without the practice in the address, all of them count.
     order.url = "/x/erika-muster".to_owned();
     let client = doctolib.server.client();
     let plan = account.reserve(&client, &order).await.unwrap().plan;
+    // Without an insurance, the one in the account counts.
+    assert_eq!(plan.insurance, Some(Insurance::Private));
     assert_eq!((&*plan.patient, plan.new_patient), ("Mia Muster", false));
     account.release().await.unwrap();
     // Again does no harm.
