@@ -348,7 +348,10 @@ async fn lists_own_appointments() {
         "start_date": "2020-01-21T13:30:00.000+01:00",
         "patient": { "first_name": "Max" },
     }] } });
-    let app = axum::Router::new().fallback(move || async move {
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri| async move {
+        let mut answer = answer;
+        // More of those to come, but not of the past.
+        answer["data"]["has_next_page"] = json!(uri.query().is_none());
         let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
         (session, axum::Json(answer))
     });
@@ -371,7 +374,11 @@ async fn lists_own_appointments() {
         let text = |bytes| String::from_utf8(bytes).unwrap();
         (text(output.stdout), text(output.stderr))
     };
-    let (events, _) = calendar(&["-o", "ics", "appointments"]).await;
+    let (events, note) = calendar(&["-o", "ics", "appointments"]).await;
+    assert_eq!(note, "There are more appointments on the website.\n");
+    let (past, note) = calendar(&["-o", "ics", "appointments", "--past"]).await;
+    assert!(past.contains("DTSTART:20200121T123000Z\r\n"), "{past}");
+    assert_eq!(note, "");
     for line in [
         "SUMMARY:Dr. Erika Muster (Mia Muster)",
         "LOCATION:Musterweg 1\\, 12345 Musterstadt",

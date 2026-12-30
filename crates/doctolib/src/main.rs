@@ -745,6 +745,9 @@ fn show_own(list: &Appointments, discreet: bool, format: Format) -> anyhow::Resu
     if format != Format::Ics {
         return output::show(list, format, out, text::appointments);
     }
+    if list.more {
+        eprintln!("There are more appointments on the website.");
+    }
     let all = [&list.confirmed, &list.pending, &list.past];
     let entries: Vec<_> = all.into_iter().flatten().collect();
     calendar::write(&entries, discreet, Timestamp::now(), out)
