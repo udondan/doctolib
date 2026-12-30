@@ -2,7 +2,7 @@
   {
     "name": "doctolib_appointments",
     "title": "Appointments of the user",
-    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), or with `past` only the past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Without a sign-in it fails with login_required: call doctolib_login, or the user runs `doctolib login` in a terminal.",
+    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), or with `past` only the past ones, each with time, practitioner, speciality and the person it is for. These are health data, so use it only if the task needs them. To find new free appointments, use doctolib_earliest or doctolib_slots. Without a sign-in it fails with login_required: call doctolib_login, or the user runs `doctolib login` in a terminal.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -141,6 +141,496 @@
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_book",
+    "title": "Book an appointment",
+    "description": "Books a free appointment on Doctolib in Germany for the user or a person in their account. This is a real appointment at a practice. Get the time from doctolib_slots or doctolib_earliest first. With `preview`, it books nothing and returns what would be booked, with the price and the notices of the practice. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_booking on`, with login_required without a sign-in, and with needs_website if the practice has questions or wants a referral or a payment: then only the user can book, at the url in the error. After outcome_unknown, look at doctolib_appointments before you call it again, or it can book twice.",
+    "inputSchema": {
+      "$defs": {
+        "Insurance": {
+          "description": "The kind of insurance of the patient.",
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "address": {
+          "description": "The address of the patient, like `Musterweg 1, 12345 Musterstadt`. Only\nneeded after the tool failed with `address_missing`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "insurance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Insurance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The insurance of the patient: `public` (gesetzlich) or `private`\n(privat). Default: the one in the settings of the user, else in their\naccount."
+        },
+        "known": {
+          "default": false,
+          "description": "Whether the patient has been to this practice before. Default: false.",
+          "type": "boolean"
+        },
+        "person": {
+          "description": "Whom it is for: a person in the account, like `Mia`. Default: the user.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preview": {
+          "default": false,
+          "description": "Reserves the time only for a moment, shows what would be booked, and\nbooks nothing. Default: false.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "The kind of appointment: its number or a part of its name. Not needed\nif there is only one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "description": "The time, from `doctolib_slots` or `doctolib_earliest`, or like\n`2027-01-31 09:00`.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The `url` of the profile. With `pid` in it, only that practice counts.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "time"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Address": {
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "street": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "zipcode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "street",
+            "zipcode",
+            "city"
+          ],
+          "type": "object"
+        },
+        "BookingPlan": {
+          "description": "An appointment that Doctolib holds for the user, before it is booked.",
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/Address"
+            },
+            "insurance": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Insurance"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "description": "The name of the practitioner or the practice.",
+              "type": "string"
+            },
+            "new_patient": {
+              "type": "boolean"
+            },
+            "notices": {
+              "description": "What the practice wants the patient to know.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "patient": {
+              "description": "Whom the appointment is for.",
+              "type": "string"
+            },
+            "patient_address": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Address"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The address of the patient, if the practice wants it."
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Price"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "start": {
+              "description": "In the local time of the practice.",
+              "type": "string"
+            },
+            "url": {
+              "description": "The page on Doctolib.",
+              "type": "string"
+            },
+            "visit_reason": {
+              "$ref": "#/$defs/ReasonName"
+            }
+          },
+          "required": [
+            "start",
+            "name",
+            "address",
+            "visit_reason",
+            "patient",
+            "patient_address",
+            "new_patient",
+            "insurance",
+            "price",
+            "notices",
+            "url"
+          ],
+          "type": "object"
+        },
+        "Insurance": {
+          "description": "The kind of insurance of the patient.",
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
+        },
+        "OwnAppointment": {
+          "description": "An appointment of the account.",
+          "properties": {
+            "canceled": {
+              "type": "boolean"
+            },
+            "end": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Its number, to cancel it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patient": {
+              "description": "Whom the appointment is for.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "practitioner": {
+              "description": "The name of the practitioner or the practice.",
+              "type": "string"
+            },
+            "speciality": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start": {
+              "description": "In the local time of the practice.",
+              "type": "string"
+            },
+            "substitute": {
+              "description": "Who stands in for the practitioner.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "The page of the practitioner on Doctolib.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "visit_reason": {
+              "description": "The kind of appointment, if Doctolib says.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "start",
+            "end",
+            "practitioner",
+            "speciality",
+            "substitute",
+            "visit_reason",
+            "patient",
+            "canceled",
+            "url"
+          ],
+          "type": "object"
+        },
+        "Price": {
+          "description": "A price in euros.",
+          "properties": {
+            "from": {
+              "format": "double",
+              "type": "number"
+            },
+            "to": {
+              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "ReasonName": {
+          "description": "A kind of appointment.",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "appointment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OwnAppointment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The new appointment, with the id to cancel it."
+        },
+        "booked": {
+          "description": "Whether it is booked. False for a preview.",
+          "type": "boolean"
+        },
+        "plan": {
+          "$ref": "#/$defs/BookingPlan",
+          "description": "What was asked for, with the price and the notices of the practice."
+        }
+      },
+      "required": [
+        "booked",
+        "appointment",
+        "plan"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Book an appointment",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_cancel",
+    "title": "Cancel an appointment",
+    "description": "Cancels an upcoming appointment of the user on Doctolib in Germany, for good: the time can be gone right after. Get the id from doctolib_appointments. With `preview`, it cancels nothing and returns the appointment, and whether it is so late that the practice may charge a fee. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_booking on`, and with login_required without a sign-in. After outcome_unknown, look at doctolib_appointments.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "appointment": {
+          "description": "The `id` of the appointment from `doctolib_appointments`, or its time,\nlike `2027-01-31 09:00`.",
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "description": "A message to the practice, up to 160 characters.",
+          "type": "string"
+        },
+        "preview": {
+          "default": false,
+          "description": "Shows the appointment and cancels nothing. Default: false.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why, for the practice: `other`, `cannot_attend`, `not_available`,\n`not_needed` or `found_another`. Default: `other`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "appointment"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "OwnAppointment": {
+          "description": "An appointment of the account.",
+          "properties": {
+            "canceled": {
+              "type": "boolean"
+            },
+            "end": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Its number, to cancel it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patient": {
+              "description": "Whom the appointment is for.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "practitioner": {
+              "description": "The name of the practitioner or the practice.",
+              "type": "string"
+            },
+            "speciality": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start": {
+              "description": "In the local time of the practice.",
+              "type": "string"
+            },
+            "substitute": {
+              "description": "Who stands in for the practitioner.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "The page of the practitioner on Doctolib.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "visit_reason": {
+              "description": "The kind of appointment, if Doctolib says.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "start",
+            "end",
+            "practitioner",
+            "speciality",
+            "substitute",
+            "visit_reason",
+            "patient",
+            "canceled",
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "appointment": {
+          "$ref": "#/$defs/OwnAppointment"
+        },
+        "canceled": {
+          "description": "Whether it is canceled. False for a preview.",
+          "type": "boolean"
+        },
+        "late": {
+          "description": "Whether it is in less than 48 hours, when the practice may charge a fee.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "canceled",
+        "late",
+        "appointment"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Cancel an appointment",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
       "openWorldHint": true
     }
   },

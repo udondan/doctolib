@@ -25,7 +25,7 @@ use crate::output::{self, Format};
 pub(crate) const ENV_FILE: &str = "DOCTOLIB_CONFIG";
 
 /// The names of the settings.
-pub(crate) const KEYS: [&str; 7] = [
+pub(crate) const KEYS: [&str; 8] = [
     "country",
     "insurance",
     "languages",
@@ -33,10 +33,13 @@ pub(crate) const KEYS: [&str; 7] = [
     "sectors",
     "output",
     AGENT_LOGIN,
+    AGENT_BOOKING,
 ];
 
 /// Whether agents can sign in. Only the user can set it.
-const AGENT_LOGIN: &str = "agent_login";
+pub(crate) const AGENT_LOGIN: &str = "agent_login";
+/// Whether agents can book and cancel over MCP. Only the user can set it.
+pub(crate) const AGENT_BOOKING: &str = "agent_booking";
 
 /// The contents of the file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +58,9 @@ pub(crate) struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) output: Option<Format>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) agent_login: Option<bool>,
+    agent_login: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_booking: Option<bool>,
 }
 
 fn invalid(message: String) -> anyhow::Error {
@@ -123,9 +128,10 @@ impl Settings {
             "languages" => list(&self.languages),
             "place" => self.place.clone(),
             "sectors" => list(&self.sectors),
-            AGENT_LOGIN => {
+            AGENT_LOGIN | AGENT_BOOKING => {
                 let name = |on| if on { "on" } else { "off" };
-                self.agent_login.map(|on| name(on).to_owned())
+                let allowed = [self.agent_login, self.agent_booking];
+                allowed[usize::from(key == AGENT_BOOKING)].map(|on| name(on).to_owned())
             }
             _ => self.output.map(|format| format.name().to_owned()),
         }
@@ -171,9 +177,9 @@ impl Settings {
                 );
                 self.sectors = sectors;
             }
-            AGENT_LOGIN => {
+            AGENT_LOGIN | AGENT_BOOKING => {
                 ensure!(matches!(value, "on" | "off"), wrong("on or off"));
-                self.agent_login = Some(value == "on");
+                *self.agents(key) = Some(value == "on");
             }
             _ => {
                 let format = Format::from_str(value, true).ok();
@@ -190,9 +196,23 @@ impl Settings {
             "languages" => self.languages.clear(),
             "place" => self.place = None,
             "sectors" => self.sectors.clear(),
-            AGENT_LOGIN => self.agent_login = None,
+            AGENT_LOGIN | AGENT_BOOKING => *self.agents(key) = None,
             _ => self.output = None,
         }
+    }
+
+    /// One of the settings for agents.
+    fn agents(&mut self, key: &str) -> &mut Option<bool> {
+        if key == AGENT_BOOKING {
+            &mut self.agent_booking
+        } else {
+            &mut self.agent_login
+        }
+    }
+
+    /// Whether a setting for agents is on.
+    pub(crate) fn allows(&self, key: &str) -> bool {
+        self.get(key).is_some_and(|value| value == "on")
     }
 
     /// The country in effect, `chosen` by an option or the environment.
@@ -298,9 +318,11 @@ pub(crate) enum ConfigCommand {
 
 /// Refuses what only the user can do, who has a `terminal`.
 pub(crate) fn check(command: &ConfigCommand, terminal: bool) -> anyhow::Result<()> {
-    let own = matches!(command, ConfigCommand::Set { key, .. } if key == AGENT_LOGIN);
-    let message = "only the user can set agent_login, in a terminal";
-    ensure!(terminal || !own, invalid(message.to_owned()));
+    if let ConfigCommand::Set { key, .. } = command {
+        let own = [AGENT_LOGIN, AGENT_BOOKING].contains(&&**key);
+        let message = || format!("only the user can set {key}, in a terminal");
+        ensure!(terminal || !own, invalid(message()));
+    }
     Ok(())
 }
 
@@ -368,7 +390,7 @@ pub(crate) fn run(
                 for Shown { key, value, source } in list {
                     let value = value.as_deref().unwrap_or("-");
                     let source = source.map_or(String::new(), |source| format!("  ({source})"));
-                    writeln!(out, "{key:<12} {value}{source}")?;
+                    writeln!(out, "{key:<14} {value}{source}")?;
                 }
                 writeln!(out, "\nfile: {}", path.display())?;
                 Ok(())
@@ -416,6 +438,7 @@ mod tests {
             ("output", "JSON", "json"),
             ("agent_login", "off", "off"),
             ("agent_login", "on", "on"),
+            ("agent_booking", "on", "on"),
         ] {
             let done = config(dir.path(), set(key, value)).unwrap();
             assert_eq!(done, format!("{key} is now {stored}\n"));
@@ -431,9 +454,9 @@ mod tests {
             "from your settings: place Musterstadt; languages en,tr"
         );
         let shown = config(dir.path(), ConfigCommand::Show).unwrap();
-        assert!(shown.starts_with("country      fr  (file)\n"), "{shown}");
+        assert!(shown.starts_with("country        fr  (file)\n"), "{shown}");
         assert!(
-            shown.contains("output       yaml  (environment)\n"),
+            shown.contains("output         yaml  (environment)\n"),
             "{shown}"
         );
         let path = config(dir.path(), ConfigCommand::Path).unwrap();
@@ -446,7 +469,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "");
         let shown = config(dir.path(), ConfigCommand::Show).unwrap();
         assert!(
-            shown.starts_with("country      de  (default)\ninsurance    -\n"),
+            shown.starts_with("country        de  (default)\ninsurance      -\n"),
             "{shown}"
         );
         let key = "place".to_owned();

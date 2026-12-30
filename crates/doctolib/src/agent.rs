@@ -10,7 +10,7 @@ use std::path::Path;
 use doctolib_core::model::SignedIn;
 use doctolib_core::{Error, dirs};
 
-use crate::settings::Settings;
+use crate::settings::{AGENT_BOOKING, AGENT_LOGIN, Settings};
 
 /// The replies of the window. Everything else is why it failed.
 pub(crate) const SIGNED_IN: &str = "signed_in";
@@ -20,16 +20,22 @@ pub(crate) const CODE_REFUSED: &str = "code_refused";
 /// The socket in the directory of the state.
 pub(crate) const SOCKET: &str = "login.sock";
 
-/// Whether the user lets agents sign in.
-pub(crate) fn allowed(env: &impl Fn(&str) -> Option<String>) -> Result<(), Error> {
+/// Whether the user lets agents do what `setting` stands for.
+pub(crate) fn allowed(env: &impl Fn(&str) -> Option<String>, setting: &str) -> Result<(), Error> {
     let settings = Settings::load(env);
     let settings = settings.map_err(|error| Error::InvalidInput(format!("{error:#}")))?;
-    if settings.agent_login == Some(true) {
+    if settings.allows(setting) {
         return Ok(());
     }
-    let message = "agents are not allowed to sign in: the user can allow it in a terminal with \
-                   `doctolib config set agent_login on`";
-    Err(Error::NotEnabled(message.to_owned()))
+    let what = if setting == AGENT_BOOKING {
+        "book or cancel"
+    } else {
+        "sign in"
+    };
+    Err(Error::NotEnabled(format!(
+        "agents are not allowed to {what}: the user can allow it in a terminal with \
+         `doctolib config set {setting} on`"
+    )))
 }
 
 /// Signs in with the saved email and password, or goes on with a code.
@@ -37,7 +43,7 @@ pub(crate) async fn sign_in(
     env: &impl Fn(&str) -> Option<String>,
     code: Option<String>,
 ) -> Result<SignedIn, Error> {
-    allowed(env)?;
+    allowed(env, AGENT_LOGIN)?;
     if env(doctolib_core::account::ENV_SESSION).is_some_and(|given| !given.is_empty()) {
         let message = "DOCTOLIB_SESSION is set, so a new sign-in would have no effect: the user \
                        has to replace or unset it";

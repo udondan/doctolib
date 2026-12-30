@@ -1,0 +1,150 @@
+//! End-to-end tests of the MCP tools that change appointments.
+#![cfg(not(windows))]
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rmcp::RoleClient;
+use rmcp::ServiceExt as _;
+use rmcp::model::{CallToolRequest, CallToolRequestParams};
+use rmcp::service::{PeerRequestOptions, RunningService};
+use rmcp::transport::TokioChildProcess;
+use serde_json::{Value, json};
+
+use support::{practice, practice_that_ends};
+
+struct Session {
+    client: RunningService<RoleClient, ()>,
+    _home: tempfile::TempDir,
+}
+
+impl Session {
+    /// The server of a user with these settings.
+    async fn start(url: &str, settings: &str) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("doctolib");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), settings).unwrap();
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_doctolib"));
+        for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("DOCTOLIB_")) {
+            command.env_remove(name);
+        }
+        command
+            .arg("mcp")
+            .env("XDG_STATE_HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("DOCTOLIB_BASE_URL", url)
+            .env("DOCTOLIB_NO_KEYCHAIN", "1")
+            .env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
+        let transport = TokioChildProcess::new(command).unwrap();
+        Self {
+            client: ().serve(transport).await.unwrap(),
+            _home: home,
+        }
+    }
+
+    /// The result of a tool, or its error.
+    async fn call(&self, tool: &'static str, arguments: Value) -> Value {
+        let arguments = arguments.as_object().unwrap().clone();
+        let params = CallToolRequestParams::new(tool).with_arguments(arguments);
+        let result = self.client.call_tool(params).await.unwrap();
+        let text = &result.content[0].as_text().unwrap().text;
+        result
+            .structured_content
+            .unwrap_or_else(|| serde_json::from_str(text).unwrap())
+    }
+}
+
+const ON: &str = "agent_booking = true\n";
+
+fn order(more: &Value) -> Value {
+    let mut order = json!({ "url": "/x/praxis-muster", "time": "2099-01-20 09:00" });
+    let more = more.as_object().unwrap().clone();
+    order.as_object_mut().unwrap().extend(more);
+    order
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn books_and_cancels() {
+    // Doctolib ends the session before each of them.
+    let ends = Arc::new(AtomicBool::new(true));
+    let (url, state) = practice_that_ends(false, false, Arc::clone(&ends)).await;
+    let session = Session::start(&url, ON).await;
+    let booked = session.call("doctolib_book", order(&json!({}))).await;
+    assert_eq!(booked["booked"], true, "{booked}");
+    assert_eq!(booked["appointment"]["id"], "7");
+    assert_eq!(booked["plan"]["name"], "Praxis Muster");
+    assert_eq!(*state.lock().unwrap(), (1, false, true));
+
+    let which = json!({ "appointment": "7", "preview": true });
+    let shown = session.call("doctolib_cancel", which).await;
+    assert_eq!(
+        (&shown["canceled"], &shown["late"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(*state.lock().unwrap(), (1, false, true));
+    ends.store(true, Ordering::Relaxed);
+    let which = json!({ "appointment": "7", "reason": "not_needed" });
+    let done = session.call("doctolib_cancel", which).await;
+    assert_eq!(done["canceled"], true, "{done}");
+    assert_eq!(*state.lock().unwrap(), (1, false, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shows_what_it_would_book() {
+    let (url, state) = practice(false, true).await;
+    let session = Session::start(&url, ON).await;
+    let missing = session.call("doctolib_book", order(&json!({}))).await;
+    assert_eq!(missing["status"], "address_missing");
+    let wrong = order(&json!({ "address": "Musterstadt" }));
+    let wrong = session.call("doctolib_book", wrong).await;
+    assert_eq!(wrong["status"], "invalid_input");
+    let preview = json!({ "address": "Musterweg 1, 12345 Musterstadt", "preview": true });
+    let shown = session.call("doctolib_book", order(&preview)).await;
+    assert_eq!(
+        (&shown["booked"], &shown["appointment"]),
+        (&json!(false), &json!(null))
+    );
+    assert_eq!(shown["plan"]["patient_address"]["city"], "Musterstadt");
+    // Nothing is booked, and the reservation is given back.
+    assert_eq!(*state.lock().unwrap(), (0, false, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stops_when_the_client_cancels_the_call() {
+    let (url, state) = practice(false, false).await;
+    let session = Session::start(&url, ON).await;
+    let arguments = order(&json!({})).as_object().unwrap().clone();
+    let params = CallToolRequestParams::new("doctolib_book").with_arguments(arguments);
+    let request = CallToolRequest::new(params).into();
+    let options = PeerRequestOptions::no_options();
+    let call = session.client.send_cancellable_request(request, options);
+    let call = call.await.unwrap();
+    while !state.lock().unwrap().1 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    call.cancel(None).await.unwrap();
+    // It gives the reservation back.
+    while state.lock().unwrap().1 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    session.client.cancel().await.unwrap();
+    assert_eq!(*state.lock().unwrap(), (0, false, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_nothing_unless_the_user_allows_it() {
+    let (url, state) = practice(false, false).await;
+    let session = Session::start(&url, "agent_login = true\n").await;
+    let refused = session.call("doctolib_book", order(&json!({}))).await;
+    assert_eq!(refused["status"], "not_enabled");
+    let text = refused["error"].as_str().unwrap();
+    assert!(text.contains("agent_booking on"), "{text}");
+    let which = json!({ "appointment": "7" });
+    let refused = session.call("doctolib_cancel", which).await;
+    assert_eq!(refused["status"], "not_enabled");
+    assert_eq!(*state.lock().unwrap(), (0, false, false));
+}

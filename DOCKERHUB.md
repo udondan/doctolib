@@ -1,7 +1,7 @@
 # doctolib
 
 A command line tool and MCP server that finds practitioners, practices and their free appointments on Doctolib in
-Germany, France and Italy, without a login. With a login, it also lists, books and cancels your own appointments in Germany. The MCP server only reads.
+Germany, France and Italy, without a login. With a login, it also lists, books and cancels your own appointments in Germany.
 
 > Unofficial. This project is not affiliated with, endorsed by or supported by Doctolib. The name only describes what
 > the tool works with.
@@ -55,6 +55,8 @@ For Claude Desktop, add the server to `claude_desktop_config.json`:
 | `doctolib_slots` | The free times of a profile |
 | `doctolib_keywords` | Specialities, practitioners and practices that fit a text |
 | `doctolib_appointments` | Your own appointments, with a login |
+| `doctolib_book` | Books an appointment, if you allow it |
+| `doctolib_cancel` | Cancels an appointment, if you allow it |
 | `doctolib_login` | Signs in again, on macOS only and not in a container |
 
 A container has no keychain. For your own appointments, pass the cookie `KEYCLOAK_IDENTITY` of your browser in
