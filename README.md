@@ -1,7 +1,14 @@
 # doctolib
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/udondan/doctolib/main/assets/banner-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/udondan/doctolib/main/assets/banner-light.webp">
+  <img alt="doctolib: unofficial CLI and MCP server" src="https://raw.githubusercontent.com/udondan/doctolib/main/assets/banner-dark.webp">
+</picture>
+
 [![Release](https://img.shields.io/github/v/release/udondan/doctolib?filter=doctolib-v*&label=release)](https://github.com/udondan/doctolib/releases/latest)
 [![Docker](https://img.shields.io/docker/v/udondan/doctolib?sort=semver&label=docker)](https://hub.docker.com/r/udondan/doctolib)
+[![udondan/doctolib MCP server](https://glama.ai/mcp/servers/udondan/doctolib/badges/score.svg)](https://glama.ai/mcp/servers/udondan/doctolib)
 [![Test](https://github.com/udondan/doctolib/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/udondan/doctolib/actions/workflows/test.yml)
 [![codecov](https://codecov.io/gh/udondan/doctolib/graph/badge.svg)](https://codecov.io/gh/udondan/doctolib)
 [![Maintainability](https://qlty.sh/gh/udondan/projects/doctolib/maintainability.svg)](https://qlty.sh/gh/udondan/projects/doctolib)
