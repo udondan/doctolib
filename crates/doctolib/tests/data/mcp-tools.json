@@ -792,10 +792,37 @@
             "private"
           ],
           "type": "string"
+        },
+        "Weekday": {
+          "description": "A day of the week.",
+          "enum": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "after": {
+          "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "check": {
           "default": 10,
           "description": "How many practitioners to check, 1 to 50. Each takes a second.",
@@ -906,6 +933,14 @@
           "description": "Only who offers video consultations.",
           "type": "boolean"
         },
+        "weekdays": {
+          "default": [],
+          "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+          "items": {
+            "$ref": "#/$defs/Weekday"
+          },
+          "type": "array"
+        },
         "within": {
           "description": "Only who has a free appointment within this many days, 1 to 60.",
           "format": "uint32",
@@ -1003,6 +1038,38 @@
             "male"
           ],
           "type": "string"
+        },
+        "Hours": {
+          "description": "Which appointments fit, by their start in the local time of the practice.",
+          "properties": {
+            "after": {
+              "description": "Not earlier than this, like `17:00`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "description": "Earlier than this.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "weekdays": {
+              "description": "On one of these days. Empty for any day.",
+              "items": {
+                "$ref": "#/$defs/Weekday"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "after",
+            "before",
+            "weekdays"
+          ],
+          "type": "object"
         },
         "Insurance": {
           "description": "The kind of insurance of the patient.",
@@ -1225,6 +1292,19 @@
             "url"
           ],
           "type": "object"
+        },
+        "Weekday": {
+          "description": "A day of the week.",
+          "enum": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1262,6 +1342,17 @@
             }
           ],
           "description": "The gender that was asked for. Doctolib does not filter by it, so\n`total` counts everybody."
+        },
+        "hours": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hours"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hours and weekdays that were asked for. Appointments at other times\ndo not count."
         },
         "insurance": {
           "anyOf": [
@@ -1313,6 +1404,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "until": {
+          "description": "The last day on which appointments were looked for, if hours or weekdays\nwere asked for. Somebody without a result can have a fitting one later.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "within": {
           "format": "uint32",
           "minimum": 0,
@@ -1333,6 +1431,8 @@
         "insurance",
         "new_patient",
         "reasons",
+        "hours",
+        "until",
         "left_out",
         "blocked",
         "complete",
@@ -2285,10 +2385,37 @@
             "private"
           ],
           "type": "string"
+        },
+        "Weekday": {
+          "description": "A day of the week.",
+          "enum": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "after": {
+          "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "days": {
           "default": 7,
           "description": "The number of days, 1 to 180. Each 15 days take about a second.",
@@ -2329,6 +2456,14 @@
         "url": {
           "description": "The `url` of a search result, or of any profile on Doctolib. With\n`pid` in it, only the appointments in that practice count.",
           "type": "string"
+        },
+        "weekdays": {
+          "default": [],
+          "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+          "items": {
+            "$ref": "#/$defs/Weekday"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -2338,6 +2473,38 @@
     },
     "outputSchema": {
       "$defs": {
+        "Hours": {
+          "description": "Which appointments fit, by their start in the local time of the practice.",
+          "properties": {
+            "after": {
+              "description": "Not earlier than this, like `17:00`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "description": "Earlier than this.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "weekdays": {
+              "description": "On one of these days. Empty for any day.",
+              "items": {
+                "$ref": "#/$defs/Weekday"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "after",
+            "before",
+            "weekdays"
+          ],
+          "type": "object"
+        },
         "ReasonName": {
           "description": "A kind of appointment.",
           "properties": {
@@ -2355,6 +2522,19 @@
             "name"
           ],
           "type": "object"
+        },
+        "Weekday": {
+          "description": "A day of the week.",
+          "enum": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2368,6 +2548,17 @@
         "from": {
           "description": "The first day.",
           "type": "string"
+        },
+        "hours": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hours"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hours and weekdays that were asked for. Other times are left out."
         },
         "name": {
           "description": "The name of the practitioner or the practice.",
@@ -2405,6 +2596,7 @@
         "from",
         "days",
         "slots",
+        "hours",
         "next_slot",
         "not_yet_open",
         "url"

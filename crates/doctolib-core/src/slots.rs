@@ -9,7 +9,7 @@ use serde::Deserialize;
 pub use earliest::Wanted;
 
 use crate::model::{ProfileDetails, ReasonName, Slots, VisitReason};
-use crate::{Client, Country, Error};
+use crate::{Client, Country, Error, Hours};
 
 const PATH: &str = "/availabilities.json";
 
@@ -60,6 +60,8 @@ pub struct SlotsQuery {
     pub new_patient: bool,
     /// The first day. Default today.
     pub from: Option<Date>,
+    /// Only appointments when the user has time.
+    pub hours: Hours,
     /// The number of days, 1 to [`MAX_DAYS`]. Each 15 need a request.
     pub days: u32,
 }
@@ -166,6 +168,11 @@ pub(crate) fn instant(time: &str) -> Result<Timestamp, Error> {
     })
 }
 
+/// The day of an appointment at the practice.
+fn day_of(time: &str) -> Option<Date> {
+    time.get(..10)?.parse().ok()
+}
+
 /// The number of the practice in the address of a search result.
 pub(crate) fn practice_in(url: &str) -> Option<u64> {
     let (_, id) = url.split_once("pid=practice-")?;
@@ -220,6 +227,7 @@ impl Client {
             return Err(Error::InvalidInput(message));
         }
         self.check_insurance(query.insurance)?;
+        query.hours.check()?;
         let profile = self.profile(&query.url).await?;
         let practice = practice_in(&query.url);
         let reason = choose(&profile, query, practice)?;
@@ -244,7 +252,10 @@ impl Client {
             insurance: query.insurance,
         };
         let from = query.from.unwrap_or_else(|| self.today());
-        let (slots, next_slot, not_yet_open) = self.windows(&calendars, from, query.days).await?;
+        let found = self.windows(&calendars, from, query.days).await?;
+        let (mut slots, next_slot, not_yet_open) = found;
+        let fits = |time: &String| query.hours.fit(time);
+        slots.retain(fits);
         Ok(Slots {
             visit_reason: ReasonName {
                 id: reason.id,
@@ -254,7 +265,8 @@ impl Client {
             from,
             days: query.days,
             slots,
-            next_slot,
+            next_slot: next_slot.filter(fits),
+            hours: Some(query.hours.clone()).filter(|hours| !hours.any()),
             not_yet_open,
             url: profile.url.clone(),
         })
@@ -288,7 +300,7 @@ impl Client {
             start = start.saturating_add(jiff::Span::new().days(left));
             if slots.len() == before {
                 // The days until the next time are empty.
-                let day = next.as_ref().and_then(|next| next.get(..10)?.parse().ok());
+                let day = next.as_deref().and_then(day_of);
                 start = start.max(day.unwrap_or(start));
             }
             if start >= end || closed {

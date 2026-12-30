@@ -38,7 +38,7 @@ Always pass `-o json` for results you parse.
   finds kinds with that word in their name and can be repeated.
 - `--new` limits `slots` and `earliest` to what a new patient of the practice can
   book. Many consultations are closed to them, so ask the user if you do not know.
-- The user can have settings for country, insurance, languages, place, radius and
+- The user can have settings for country, insurance, languages, place, radius, hours, weekdays and
   sectors: `doctolib -o json config` shows them. They apply when an option is
   missing; tell the user when they limit a search. `--no-config` ignores them.
   Change them with `doctolib config set` only if the user asks.
@@ -54,6 +54,8 @@ Always pass `-o json` for results you parse.
   those with only special appointments for the insurance of the user.
 - `--radius 10` limits `search` and `earliest` to 10 km around the place, and `distance`
   in each result says how far it is in km. Without it, results can be far outside a town.
+- `--after 17:00`, `--before 12:00` and `--weekday mon,fri` keep only times that fit, for
+  `slots` and `earliest`. `earliest` then looks for 60 days, until the day in `until`.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
 - `slots` takes `--from` and `--days` (1 to 180, about a second for each 15 days). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are

@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, ensure};
 use clap::ValueEnum as _;
-use doctolib_core::{Country, Error, Insurance, MAX_RADIUS, SECTORS, SearchQuery, dirs};
+use doctolib_core::{
+    Country, Error, Hours, Insurance, MAX_RADIUS, SECTORS, SearchQuery, Weekday, dirs,
+};
+use jiff::civil::Time;
 use serde::{Deserialize, Serialize};
 
 use crate::output::{self, Format};
@@ -25,12 +28,15 @@ use crate::output::{self, Format};
 pub(crate) const ENV_FILE: &str = "DOCTOLIB_CONFIG";
 
 /// The names of the settings.
-pub(crate) const KEYS: [&str; 9] = [
+pub(crate) const KEYS: [&str; 12] = [
     "country",
     "insurance",
     "languages",
     "place",
     "radius",
+    "after",
+    "before",
+    "weekdays",
     "sectors",
     "output",
     AGENT_LOGIN,
@@ -56,6 +62,13 @@ pub(crate) struct Settings {
     pub(crate) place: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) radius: Option<u32>,
+    /// Like `17:00`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    weekdays: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sectors: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,6 +87,14 @@ fn invalid(message: String) -> anyhow::Error {
 fn list(value: &str) -> Vec<String> {
     let parts = value.split(',').map(|part| part.trim().to_lowercase());
     parts.filter(|part| !part.is_empty()).collect()
+}
+
+/// Reads a time of the day, like `17:00` or `17`.
+pub(crate) fn clock(text: &str) -> Result<Time, String> {
+    let text = text.trim();
+    let hour = (text.len() <= 2).then(|| format!("{text}:00"));
+    let time = Time::strptime("%H:%M", hour.as_deref().unwrap_or(text));
+    time.map_err(|_| "it has to be like 17:00".to_owned())
 }
 
 /// Replaces a file at once, so that a failure leaves the old one.
@@ -134,6 +155,9 @@ impl Settings {
             "languages" => list(&self.languages),
             "place" => self.place.clone(),
             "radius" => self.radius.map(|km| km.to_string()),
+            "after" => self.after.clone(),
+            "before" => self.before.clone(),
+            "weekdays" => list(&self.weekdays),
             "sectors" => list(&self.sectors),
             AGENT_LOGIN | AGENT_BOOKING => {
                 let name = |on| if on { "on" } else { "off" };
@@ -181,6 +205,22 @@ impl Settings {
                 let expected = || wrong(&format!("a number of km, 1 to {MAX_RADIUS}"));
                 self.radius = Some(km.ok_or_else(expected)?);
             }
+            "after" | "before" => {
+                let time = clock(value).map_err(|_| wrong("a time like 17:00"))?;
+                let time = Some(time.strftime("%H:%M").to_string());
+                if key == "after" {
+                    self.after = time;
+                } else {
+                    self.before = time;
+                }
+            }
+            "weekdays" => {
+                let days = list(value);
+                let days = days.iter().map(|day| Weekday::parse(day));
+                let days: Option<Vec<_>> = days.map(|day| Some(day?.name().to_owned())).collect();
+                let days = days.filter(|days| !days.is_empty());
+                self.weekdays = days.ok_or_else(|| wrong("days like mon,wed,fri"))?;
+            }
             "sectors" => {
                 let sectors = list(value);
                 let known = |sector: &String| SECTORS.contains(&sector.as_str());
@@ -209,6 +249,9 @@ impl Settings {
             "languages" => self.languages.clear(),
             "place" => self.place = None,
             "radius" => self.radius = None,
+            "after" => self.after = None,
+            "before" => self.before = None,
+            "weekdays" => self.weekdays.clear(),
             "sectors" => self.sectors.clear(),
             AGENT_LOGIN | AGENT_BOOKING => *self.agents(key) = None,
             _ => self.output = None,
@@ -290,6 +333,35 @@ impl Settings {
         }
         used.push("insurance");
         self.insurance
+    }
+
+    /// When the user has time, `chosen` by the command or else by the settings.
+    /// A command with one of the times replaces both.
+    pub(crate) fn hours(&self, chosen: Hours, used: &mut Vec<&'static str>) -> Hours {
+        let Hours {
+            after,
+            before,
+            weekdays,
+        } = chosen;
+        let time = |text: &Option<String>| clock(text.as_deref()?).ok();
+        let (after, before) = if after.is_none() && before.is_none() {
+            used.extend(["after", "before"]);
+            (time(&self.after), time(&self.before))
+        } else {
+            (after, before)
+        };
+        let weekdays = if weekdays.is_empty() {
+            used.push("weekdays");
+            let days = self.weekdays.iter();
+            days.filter_map(|day| Weekday::parse(day)).collect()
+        } else {
+            weekdays
+        };
+        Hours {
+            after,
+            before,
+            weekdays,
+        }
     }
 
     /// Names the settings that a command used, so that nobody misses results
@@ -456,6 +528,9 @@ mod tests {
             ("place", " Musterstadt ", "Musterstadt"),
             ("sectors", "contracted_1", "contracted_1"),
             ("radius", "10 km", "10"),
+            ("after", "9", "09:00"),
+            ("before", "18:30", "18:30"),
+            ("weekdays", "Mo, fr", "mon,fri"),
             ("output", "text", "text"),
             ("output", "yaml", "yaml"),
             ("output", "JSON", "json"),
@@ -518,6 +593,10 @@ mod tests {
             ("languages", ","),
             ("place", " "),
             ("radius", "0"),
+            ("after", "25:00"),
+            ("before", "noon"),
+            ("weekdays", "mon,x"),
+            ("weekdays", ","),
             ("radius", "far"),
             ("sectors", "1"),
             ("output", "xml"),
@@ -551,6 +630,31 @@ mod tests {
         assert_eq!(settings.sectors, ["contracted_1"]);
         assert!(Settings::read(dir.path()).is_err());
         assert!(Settings::default().write(&file.join("x")).is_err());
+    }
+
+    #[test]
+    fn knows_when_the_user_has_time() {
+        let mut settings = Settings::default();
+        for (key, value) in [("after", "17:00"), ("weekdays", "fr")] {
+            settings.set(key, value).unwrap();
+        }
+        let mut used = Vec::new();
+        let hours = settings.hours(Hours::default(), &mut used);
+        assert_eq!(
+            settings.note(&used).unwrap(),
+            "from your settings: after 17:00; weekdays fri"
+        );
+        assert_eq!(hours.after, Some(clock("17").unwrap()));
+        assert_eq!(hours.weekdays, [Weekday::Fri]);
+        // One time replaces both, so that they cannot contradict each other.
+        let chosen = Hours {
+            before: Some(clock("12:00").unwrap()),
+            weekdays: vec![Weekday::Mon],
+            ..Hours::default()
+        };
+        used.clear();
+        assert_eq!(settings.hours(chosen.clone(), &mut used), chosen);
+        assert_eq!(used, [""; 0]);
     }
 
     #[test]

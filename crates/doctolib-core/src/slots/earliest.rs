@@ -6,12 +6,12 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::Date;
 
-use super::{Calendars, Insurance, MIN_DAYS, Slot, instant, insured};
+use super::{Calendars, Insurance, MIN_DAYS, Slot, WINDOW, day_of, instant, insured};
 use crate::model::{
     Appointment, Earliest, Keyword, MatchedReason, Place, Search, SearchResult, VisitReason,
 };
 use crate::search::check_within;
-use crate::{Client, Error, SearchQuery};
+use crate::{Client, Error, Hours, SearchQuery};
 
 /// The most practitioners [`Client::earliest`] checks.
 const MAX_CHECK: usize = 50;
@@ -19,6 +19,10 @@ const MAX_CHECK: usize = 50;
 /// The days within which [`Client::earliest`] looks for appointments, one
 /// after the other, and then everybody.
 const SOON: [Option<u32>; 4] = [Some(1), Some(3), Some(14), None];
+
+/// On how many days [`Client::earliest`] looks for appointments that fit the
+/// hours. Each 15 need a request for each practitioner.
+const HOURS_DAYS: u32 = 60;
 
 /// Whom [`Client::earliest`] checks.
 struct Candidates {
@@ -48,6 +52,16 @@ pub struct Wanted {
     pub insurance: Option<Insurance>,
     /// Only what new patients of the practice can book.
     pub new_patient: bool,
+    /// Only appointments when the user has time. It looks for them on
+    /// [`HOURS_DAYS`] days, or as many as the search says.
+    pub hours: Hours,
+}
+
+/// The days on which to look for a first appointment. The last one matters only
+/// for hours.
+struct Look {
+    from: Date,
+    until: Date,
 }
 
 /// The first free time of a practitioner.
@@ -115,17 +129,25 @@ impl Client {
             let message = format!("the number of practitioners must be 1 to {MAX_CHECK}");
             return Err(Error::InvalidInput(message));
         }
+        wanted.hours.check()?;
         let today = self.today();
         let from = from.unwrap_or(today);
         // Doctolib knows who has an appointment soon only for the kind that it
         // picks itself.
         let own = !wanted.reasons.is_empty();
         check_within(query.within)?;
-        let end = query.within.filter(|_| own).map(soon);
+        // It knows nothing about hours either.
+        let hours = !wanted.hours.any();
+        let end = query.within.filter(|_| own || hours).map(soon);
+        let days = query.within.unwrap_or(HOURS_DAYS).min(HOURS_DAYS);
+        let look = Look {
+            from,
+            until: from.saturating_add(jiff::Span::new().days(days)),
+        };
         let windows = match query.within {
             _ if own => &[None],
             Some(_) => &[query.within][..],
-            None if from > today => &[None],
+            None if from > today || hours => &[None],
             None => &SOON,
         };
         let candidates = self.candidates(query, check, windows).await?;
@@ -135,9 +157,9 @@ impl Client {
         let mut left_out = 0;
         for mut practitioner in candidates.practitioners {
             let first = if own {
-                self.first_of(&mut practitioner, from, wanted).await?
+                self.first_of(&mut practitioner, &look, wanted).await?
             } else {
-                self.first_picked(&practitioner, from, wanted).await?
+                self.first_picked(&practitioner, &look, wanted).await?
             };
             match first {
                 First::Time(time) => {
@@ -153,7 +175,7 @@ impl Client {
         // window can be the earliest.
         let confirmed = candidates.first.is_none_or(|days| {
             let first = found.first();
-            first.is_some_and(|(instant, _)| *instant <= soon(days))
+            first.is_some_and(|(instant, _)| *instant <= soon(days)) || hours
         });
         Ok(Earliest {
             speciality: candidates.speciality,
@@ -166,6 +188,8 @@ impl Client {
             insurance: wanted.insurance,
             new_patient: wanted.new_patient,
             reasons: wanted.reasons.clone(),
+            hours: hours.then(|| wanted.hours.clone()),
+            until: hours.then(|| look.until.saturating_sub(jiff::Span::new().days(1))),
             left_out,
             blocked: candidates.blocked,
             complete: candidates.complete && confirmed,
@@ -290,7 +314,7 @@ impl Client {
     async fn first_picked(
         &self,
         practitioner: &SearchResult,
-        from: Date,
+        look: &Look,
         wanted: &Wanted,
     ) -> Result<First, Error> {
         let Some(reason) = &practitioner.visit_reason else {
@@ -307,7 +331,7 @@ impl Client {
             practices: practitioner.practice_id.as_slice(),
             insurance,
         };
-        let Some(time) = self.first(&calendars, from).await? else {
+        let Some(time) = self.first(&calendars, look, &wanted.hours).await? else {
             return Ok(First::Nothing);
         };
         if insurance.is_none() && !new_patient {
@@ -320,7 +344,7 @@ impl Client {
             // The time can be in a calendar that is closed to them.
             Some(open) => {
                 calendars.agendas = open;
-                self.first(&calendars, from).await?
+                self.first(&calendars, look, &wanted.hours).await?
             }
         };
         Ok(time.map_or(First::LeftOut, First::Time))
@@ -331,7 +355,7 @@ impl Client {
     async fn first_of(
         &self,
         practitioner: &mut SearchResult,
-        from: Date,
+        look: &Look,
         wanted: &Wanted,
     ) -> Result<First, Error> {
         let Some(url) = &practitioner.url else {
@@ -370,7 +394,7 @@ impl Client {
                 practices: &practices,
                 insurance: wanted.insurance,
             };
-            if let Some(time) = self.first(&calendars, from).await? {
+            if let Some(time) = self.first(&calendars, look, &wanted.hours).await? {
                 let reason = MatchedReason {
                     id: reason.id,
                     name: reason.name,
@@ -389,9 +413,38 @@ impl Client {
     }
 
     /// The first free time in some calendars.
-    async fn first(&self, calendars: &Calendars<'_>, from: Date) -> Result<Option<String>, Error> {
-        let answer = self.availabilities(calendars, from, MIN_DAYS).await?;
-        let slots = answer.availabilities.into_iter().flat_map(|day| day.slots);
-        Ok(slots.map(Slot::time).next().or(answer.next_slot))
+    async fn first(
+        &self,
+        calendars: &Calendars<'_>,
+        look: &Look,
+        hours: &Hours,
+    ) -> Result<Option<String>, Error> {
+        if hours.any() {
+            let answer = self.availabilities(calendars, look.from, MIN_DAYS).await?;
+            let slots = answer.availabilities.into_iter().flat_map(|day| day.slots);
+            return Ok(slots.map(Slot::time).next().or(answer.next_slot));
+        }
+        let mut start = look.from;
+        while start < look.until {
+            let left = start.until(look.until).map_or(0, |left| left.get_days());
+            let days = WINDOW.min(u32::try_from(left).unwrap_or(0));
+            let end = start.saturating_add(jiff::Span::new().days(days));
+            let (slots, next, closed) = self.windows(calendars, start, days).await?;
+            let empty = slots.is_empty();
+            let found = slots.into_iter().chain(next.clone());
+            if let Some(time) = found.into_iter().find(|time| hours.fit(time)) {
+                // The next one can be after the last day.
+                return Ok(
+                    Some(time).filter(|time| day_of(time).is_none_or(|day| day < look.until))
+                );
+            }
+            // The days until the next time are empty.
+            let day = next.as_deref().and_then(day_of).filter(|_| empty);
+            start = day.map_or(end, |day| day.max(end));
+            if closed {
+                break;
+            }
+        }
+        Ok(None)
     }
 }

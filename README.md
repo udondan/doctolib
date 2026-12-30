@@ -94,6 +94,11 @@ Many consultations are closed to new patients: `--new` leaves those out, also fo
 `slots`, and `profile` shows them.
 `--within 7` keeps only practitioners with an appointment in the next
 7 days, also for `search`.
+`--after 17:00`, `--before 12:00` and `--weekday mon,fri` keep only appointments when you
+have time, for `slots` and `earliest`. `earliest` then shows the first one that fits for
+each practitioner and looks at the next 60 days, which takes a few requests more. Doctolib
+cannot search by time, so it checks practitioners in the order of the search.
+
 `slots` lists 7 days, or up to 180 with `--days`, which takes about a second for each
 15 days. Times are in the local time of the practice.
 
@@ -136,6 +141,8 @@ doctolib earliest Zahnarzt               # uses them
 | `languages` | codes like `en,tr`           | `search` and `earliest`                  |
 | `place`     | a town, postal code, address | `search` and `earliest` without a place  |
 | `radius`    | km, 1 to 100                 | `search` and `earliest`                  |
+| `after`, `before` | a time like `17:00`    | `slots` and `earliest`                   |
+| `weekdays`  | days like `mon,fri`          | `slots` and `earliest`                   |
 | `sectors`   | like `contracted_1`          | `search` and `earliest`, in France       |
 | `output`    | `text`, `json`, `yaml`       | the output of all commands               |
 | `agent_login` | `on`, `off`                | [sign-in by agents](#let-agents-sign-in), on macOS |

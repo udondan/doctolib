@@ -292,6 +292,22 @@ async fn lists_free_times() {
             "{printed}"
         );
     }
+    // It is a Wednesday.
+    let args = ["slots", "/x/erika-muster", "--from", "2027-01-20"];
+    let hours = ["--weekday", "wed,do", "--after", "9"];
+    let printed = text(answer.clone(), &[&args[..], &hours].concat()).await;
+    let expected = "Kontrolle\n  only from 09:00 on wed, thu\n  2027-01-20 09:00\n";
+    assert!(printed.contains(expected), "{printed}");
+    let printed = text(
+        answer,
+        &[&args[..], &hours[2..], &["--weekday", "fri"]].concat(),
+    )
+    .await;
+    assert!(printed.contains("no free appointments"), "{printed}");
+    for wrong in [["--after", "noon"], ["--weekday", "x"]] {
+        let output = offline(&[&args[..], &wrong].concat());
+        assert_eq!(output.status.code(), Some(2), "{wrong:?}");
+    }
 }
 
 #[test]

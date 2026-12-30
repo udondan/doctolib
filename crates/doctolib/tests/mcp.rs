@@ -233,6 +233,17 @@ async fn lists_free_times() {
         (&found["from"], &found["days"]),
         (&json!("2027-01-20"), &json!(7))
     );
+    // The time is at 9 on a Tuesday.
+    let query = json!({
+        "url": "/x/erika-muster", "from": "2099-01-20", "after": "08:00", "weekdays": ["tue"],
+    });
+    let (summary, found) = session.call("doctolib_slots", query).await;
+    assert_eq!(summary, "Dr. Erika Muster, Kontrolle: 1 free times");
+    let hours = json!({ "after": "08:00", "before": null, "weekdays": ["tue"] });
+    assert_eq!(found["hours"], hours);
+    let query = json!({ "url": "/x/erika-muster", "before": "noon" });
+    let (_, error) = session.call("doctolib_slots", query).await;
+    assert_eq!(error["status"], "invalid_input");
 }
 
 #[tokio::test(flavor = "multi_thread")]

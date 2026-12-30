@@ -6,11 +6,12 @@ use std::io::Write;
 
 use crate::account::SignedOut;
 use crate::blocklist::{Blocklist, Entry};
-use doctolib_core::Insurance;
 use doctolib_core::model::{
     Address, Earliest, ErrorBody, Keywords, Price, ProfileDetails, Search, SearchResult, SignedIn,
     Slots, VisitReason,
 };
+use doctolib_core::{Hours, Insurance};
+use jiff::civil::Time;
 
 pub(crate) use booking::{appointments, booked, canceled, own, plan};
 
@@ -180,9 +181,27 @@ fn minute(time: &str) -> String {
     clean(time).replace('T', " ").chars().take(16).collect()
 }
 
+/// The hours in words, like `after 17:00 on mon, fri`.
+fn when(hours: &Hours) -> String {
+    let time = |word: &str, time: Option<Time>| {
+        time.map(|time| format!("{word} {}", time.strftime("%H:%M")))
+    };
+    let days: Vec<&str> = hours.weekdays.iter().map(|day| day.name()).collect();
+    let days = (!days.is_empty()).then(|| format!("on {}", days.join(", ")));
+    let parts = [
+        time("from", hours.after),
+        time("before", hours.before),
+        days,
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
 pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> {
     let (name, reason) = (&result.name, &result.visit_reason.name);
     writeln!(out, "{}", join(&[Some(name), Some(reason)]))?;
+    if let Some(hours) = &result.hours {
+        writeln!(out, "  only {}", when(hours))?;
+    }
     for time in &result.slots {
         writeln!(out, "  {}", minute(time))?;
     }
@@ -235,6 +254,9 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
         writeln!(out, "Filter: {only} ({} without a match)", result.left_out)?;
     }
     hidden(result.blocked, out)?;
+    if let (Some(hours), Some(until)) = (&result.hours, result.until) {
+        writeln!(out, "Only appointments {}, until {until}.", when(hours))?;
+    }
     if !result.complete {
         let hint = "Others may have earlier appointments. Use --check to check more.";
         writeln!(out, "{hint}")?;
@@ -476,6 +498,7 @@ mod tests {
             from: jiff::civil::date(2027, 1, 20),
             days: 7,
             slots: vec!["2027-01-21T13:30:00.000+01:00".into()],
+            hours: None,
             next_slot: None,
             not_yet_open: false,
             url: "https://www.doctolib.de/x".into(),
@@ -503,6 +526,29 @@ mod tests {
     }
 
     #[test]
+    fn says_when_the_user_has_time() {
+        let result = Slots {
+            name: "Praxis Muster".into(),
+            visit_reason: ReasonName {
+                id: 1,
+                name: "Kontrolle".into(),
+            },
+            from: jiff::civil::date(2027, 1, 20),
+            days: 7,
+            slots: Vec::new(),
+            hours: Some(Hours {
+                after: Some(jiff::civil::time(17, 0, 0, 0)),
+                ..Hours::default()
+            }),
+            next_slot: None,
+            not_yet_open: false,
+            url: "https://www.doctolib.de/x".into(),
+        };
+        let text = printed(|out| slots(&result, out));
+        assert!(text.contains("Kontrolle\n  only from 17:00\n"), "{text}");
+    }
+
+    #[test]
     fn prints_the_earliest_appointments() {
         let mut result = Earliest {
             speciality: dentist(),
@@ -515,6 +561,8 @@ mod tests {
             insurance: None,
             new_patient: false,
             reasons: Vec::new(),
+            hours: None,
+            until: None,
             left_out: 0,
             blocked: 0,
             complete: false,
@@ -540,6 +588,12 @@ mod tests {
         result.new_patient = true;
         result.left_out = 2;
         result.blocked = 3;
+        result.hours = Some(Hours {
+            after: Some(jiff::civil::time(9, 0, 0, 0)),
+            before: Some(jiff::civil::time(12, 0, 0, 0)),
+            weekdays: vec![doctolib_core::Weekday::Mon, doctolib_core::Weekday::Fri],
+        });
+        result.until = Some(jiff::civil::date(2027, 3, 20));
         result.radius = Some(10);
         let text = printed(|out| earliest(&result, out));
         let expected = "checked 10 of 20 with an appointment within 3 days\n\
@@ -547,6 +601,7 @@ mod tests {
                         Within 10 km of the place only.\n\
                         Filter: for new patients with public insurance (2 without a match)\n\
                         Hidden by your blocklist: 3 (use --no-block to include)\n\
+                        Only appointments from 09:00 before 12:00 on mon, fri, until 2027-03-20.\n\
                         No free appointments.\n";
         assert!(text.ends_with(expected), "{text}");
         result.insurance = None;
