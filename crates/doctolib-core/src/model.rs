@@ -245,6 +245,11 @@ pub struct Slots {
     pub days: u32,
     /// The free times on these days, in the local time of the practice.
     pub slots: Vec<String>,
+    /// Who stands in for the practitioner at some of these times.
+    pub substitutes: Vec<Substitute>,
+    /// Times that can only be requested: the practice confirms or declines
+    /// them later. Only the website can request them.
+    pub requests: Vec<String>,
     /// The hours and weekdays that were asked for. Other times are left out.
     pub hours: Option<Hours>,
     /// The first free time after these days, if Doctolib names one.
@@ -254,6 +259,14 @@ pub struct Slots {
     pub not_yet_open: bool,
     /// The page on Doctolib, where appointments are booked.
     pub url: String,
+}
+
+/// Somebody who stands in for the practitioner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Substitute {
+    pub name: String,
+    /// The times when they do.
+    pub slots: Vec<String>,
 }
 
 /// A kind of appointment.
@@ -317,6 +330,12 @@ pub struct Earliest {
 pub struct Appointment {
     /// In the local time of the practice.
     pub time: String,
+    /// Who stands in for the practitioner then. `None` if nobody does, or if
+    /// Doctolib does not say, like for later days.
+    pub substitute: Option<String>,
+    /// Whether it can only be requested on the website, and the practice
+    /// confirms or declines it later.
+    pub request: bool,
     pub practitioner: SearchResult,
 }
 
@@ -392,6 +411,8 @@ pub struct BookingPlan {
     pub new_patient: bool,
     pub insurance: Option<Insurance>,
     pub price: Option<Price>,
+    /// Who stands in for the practitioner.
+    pub substitute: Option<String>,
     /// What the practice wants the patient to know.
     pub notices: Vec<String>,
     /// The page on Doctolib.

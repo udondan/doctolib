@@ -424,6 +424,13 @@
               "description": "In the local time of the practice.",
               "type": "string"
             },
+            "substitute": {
+              "description": "Who stands in for the practitioner.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "url": {
               "description": "The page on Doctolib.",
               "type": "string"
@@ -442,6 +449,7 @@
             "new_patient",
             "insurance",
             "price",
+            "substitute",
             "notices",
             "url"
           ],
@@ -899,6 +907,10 @@
               "description": "The practitioner or the practice.",
               "type": "string"
             },
+            "request": {
+              "description": "Whether it can only be requested on the website, and the practice\nconfirms or declines it later.",
+              "type": "boolean"
+            },
             "time": {
               "description": "In the local time of the practice.",
               "type": "string"
@@ -922,6 +934,7 @@
             "time",
             "name",
             "visit_reason",
+            "request",
             "address",
             "distance",
             "url"
@@ -1192,6 +1205,17 @@
             "practitioner": {
               "$ref": "#/$defs/SearchResult"
             },
+            "request": {
+              "description": "Whether it can only be requested on the website, and the practice\nconfirms or declines it later.",
+              "type": "boolean"
+            },
+            "substitute": {
+              "description": "Who stands in for the practitioner then. `None` if nobody does, or if\nDoctolib does not say, like for later days.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "time": {
               "description": "In the local time of the practice.",
               "type": "string"
@@ -1199,6 +1223,8 @@
           },
           "required": [
             "time",
+            "substitute",
+            "request",
             "practitioner"
           ],
           "type": "object"
@@ -2723,6 +2749,26 @@
           ],
           "type": "object"
         },
+        "Substitute": {
+          "description": "Somebody who stands in for the practitioner.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slots": {
+              "description": "The times when they do.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "slots"
+          ],
+          "type": "object"
+        },
         "Weekday": {
           "description": "A day of the week.",
           "enum": [
@@ -2775,10 +2821,24 @@
           "description": "Whether the practice has not opened these days for booking yet, which\nis not the same as fully booked.",
           "type": "boolean"
         },
+        "requests": {
+          "description": "Times that can only be requested: the practice confirms or declines\nthem later. Only the website can request them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "slots": {
           "description": "The free times on these days, in the local time of the practice.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "substitutes": {
+          "description": "Who stands in for the practitioner at some of these times.",
+          "items": {
+            "$ref": "#/$defs/Substitute"
           },
           "type": "array"
         },
@@ -2796,6 +2856,8 @@
         "from",
         "days",
         "slots",
+        "substitutes",
+        "requests",
         "hours",
         "next_slot",
         "not_yet_open",

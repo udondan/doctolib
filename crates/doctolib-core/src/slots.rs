@@ -5,10 +5,12 @@ mod earliest;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
+use serde_json::Value;
 
 pub use earliest::Wanted;
 
-use crate::model::{ProfileDetails, ReasonName, Slots, VisitReason};
+use crate::keywords::full_name;
+use crate::model::{ProfileDetails, ReasonName, Slots, Substitute, VisitReason};
 use crate::{Client, Country, Error, Hours};
 
 const PATH: &str = "/availabilities.json";
@@ -77,6 +79,55 @@ struct Answer {
 #[derive(Deserialize)]
 struct Day {
     slots: Vec<Slot>,
+    /// Who stands in for the practitioner, with their times.
+    substitution: Option<Value>,
+    /// Times that the practice has to confirm.
+    appointment_request_slots: Option<Vec<Slot>>,
+}
+
+/// A free time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Free {
+    time: String,
+    /// Who stands in for the practitioner then.
+    substitute: Option<String>,
+    /// Whether the practice has to confirm it.
+    request: bool,
+}
+
+impl Day {
+    /// The times of the day, with those that can only be requested.
+    fn free(self) -> Vec<Free> {
+        let substitution = self.substitution.unwrap_or_default();
+        let has = |times: &Value, time: &str| {
+            let mut times = times["slots"].as_array().into_iter().flatten();
+            times.any(|slot| slot == time || slot["start_date"] == time)
+        };
+        let substitute = |time: &str| {
+            let mut others = substitution.as_object().into_iter().flatten();
+            let found = others.find(|(_, times)| has(times, time));
+            found.map(|(name, _)| full_name(&[Some(name.clone())]))
+        };
+        let mut free = Vec::new();
+        let requests = self.appointment_request_slots.unwrap_or_default();
+        for (slots, request) in [(self.slots, false), (requests, true)] {
+            free.extend(slots.into_iter().map(Slot::time).map(|time| Free {
+                substitute: substitute(&time),
+                time,
+                request,
+            }));
+        }
+        free
+    }
+}
+
+/// The free times of some days.
+struct Window {
+    free: Vec<Free>,
+    /// The first time after them that can be booked, if Doctolib names it.
+    next: Option<String>,
+    /// Whether nothing is free since the practice has not opened the days yet.
+    not_yet_open: bool,
 }
 
 /// A free appointment: its time, or an object with it.
@@ -253,10 +304,25 @@ impl Client {
             insurance: query.insurance,
         };
         let from = query.from.unwrap_or_else(|| self.today());
-        let found = self.windows(&calendars, from, query.days).await?;
-        let (mut slots, next_slot, not_yet_open) = found;
+        let mut window = self.windows(&calendars, from, query.days).await?;
         let fits = |time: &String| query.hours.fit(time);
-        slots.retain(fits);
+        window.free.retain(|free| fits(&free.time));
+        let mut substitutes: Vec<Substitute> = Vec::new();
+        for free in &window.free {
+            let Some(name) = &free.substitute else {
+                continue;
+            };
+            match substitutes.iter_mut().find(|other| other.name == *name) {
+                Some(other) => other.slots.push(free.time.clone()),
+                None => substitutes.push(Substitute {
+                    name: name.clone(),
+                    slots: vec![free.time.clone()],
+                }),
+            }
+        }
+        let (requests, slots): (Vec<_>, Vec<_>) =
+            window.free.into_iter().partition(|free| free.request);
+        let times = |free: Vec<Free>| free.into_iter().map(|free| free.time).collect();
         Ok(Slots {
             visit_reason: ReasonName {
                 id: reason.id,
@@ -265,48 +331,53 @@ impl Client {
             name: profile.name.clone(),
             from,
             days: query.days,
-            slots,
-            next_slot: next_slot.filter(fits),
+            slots: times(slots),
+            substitutes,
+            requests: times(requests),
+            next_slot: window.next.filter(fits),
             hours: Some(query.hours.clone()).filter(|hours| !hours.any()),
-            not_yet_open,
+            not_yet_open: window.not_yet_open,
             url: profile.url.clone(),
         })
     }
 
-    /// The free times on these days, the first one after them if Doctolib
-    /// names it, and whether nothing is free since the practice has not opened
-    /// the days yet. Asks for as many days at once as Doctolib shows.
+    /// The free times on these days. Asks for as many days at once as Doctolib
+    /// shows.
     async fn windows(
         &self,
         calendars: &Calendars<'_>,
         from: Date,
         days: u32,
-    ) -> Result<(Vec<String>, Option<String>, bool), Error> {
+    ) -> Result<Window, Error> {
         let end = from.saturating_add(jiff::Span::new().days(days));
-        let mut slots = Vec::new();
+        let mut free = Vec::new();
         let mut start = from;
         loop {
             let left = start.until(end).map_or(0, |left| left.get_days());
             let left = u32::try_from(left).unwrap_or(0).min(WINDOW);
             let answer = self.availabilities(calendars, start, left).await?;
             let mut found = answer.availabilities.into_iter();
-            let before = slots.len();
+            let before = free.len();
             let shown = found.by_ref().take(left as usize);
-            slots.extend(shown.flat_map(|day| day.slots).map(Slot::time));
+            free.extend(shown.flat_map(Day::free));
             // For a single day, Doctolib answers with the next one as well.
             let later = found.flat_map(|day| day.slots).map(Slot::time).next();
             let next = later.or(answer.next_slot);
             let closed = answer.reason.as_deref() == Some("not_opened_availability");
 
             start = start.saturating_add(jiff::Span::new().days(left));
-            if slots.len() == before {
+            if free.len() == before {
                 // The days until the next time are empty.
                 let day = next.as_deref().and_then(day_of);
                 start = start.max(day.unwrap_or(start));
             }
             if start >= end || closed {
-                let not_yet_open = closed && slots.is_empty();
-                return Ok((slots, next, not_yet_open));
+                let not_yet_open = closed && free.is_empty();
+                return Ok(Window {
+                    free,
+                    next,
+                    not_yet_open,
+                });
             }
         }
     }

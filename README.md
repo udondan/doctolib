@@ -99,6 +99,10 @@ have time, for `slots` and `earliest`. `earliest` then shows the first one that 
 each practitioner and looks at the next 60 days, which takes a few requests more. Doctolib
 cannot search by time, so it checks practitioners in the order of the search.
 
+`slots` and `earliest` name a substitute if somebody stands in for the practitioner at that
+time. Some practices offer times only on request: these are marked, and the practice
+confirms or declines them later. Request them on the website, `book` cannot.
+
 `slots` lists 7 days, or up to 180 with `--days`, which takes about a second for each
 15 days. Times are in the local time of the practice.
 

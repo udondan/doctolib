@@ -748,6 +748,73 @@ async fn lists_only_when_the_user_has_time() {
     assert_eq!(error.status(), "invalid_input");
 }
 
+const FIRST: &str = "2099-01-21T09:00:00.000+01:00";
+const SECOND: &str = "2099-01-22T09:00:00.000+01:00";
+
+/// Somebody has a free time with a substitute and one on request. Those with
+/// the second kind of appointment have only one on request.
+fn on_request(parts: &Parts, body: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return answer(parts, body);
+    }
+    let bookable = parts.uri.query().unwrap().contains("visit_motive_ids=1&");
+    let slots = if bookable {
+        json!([FIRST, SECOND])
+    } else {
+        json!([])
+    };
+    let others = json!({ "Dr. Max  Beispiel": { "slots": [SECOND, { "start_date": FIRST }] } });
+    Json(json!({ "availabilities": [
+        { "slots": [], "substitution": null, "appointment_request_slots": [DAY_BEFORE] },
+        { "slots": slots, "substitution": others },
+    ] }))
+    .into_response()
+}
+
+const DAY_BEFORE: &str = "2099-01-20T09:00:00.000+01:00";
+
+#[tokio::test]
+async fn names_substitutes_and_requests() {
+    let server = Server::start(on_request).await;
+    let client = server.client();
+    let mut query = slots("/x/erika-muster", Some("Kontrolle"));
+    query.from = Some(FAR);
+    query.days = 2;
+    let found = client.slots(&query).await.unwrap();
+    assert_eq!(found.slots, [FIRST, SECOND]);
+    assert_eq!(found.requests, [DAY_BEFORE]);
+    let [other] = &found.substitutes[..] else {
+        panic!("one substitute")
+    };
+    assert_eq!(
+        (&*other.name, &other.slots),
+        ("Dr. Max Beispiel", &found.slots)
+    );
+
+    // What can be booked goes first, although the other is earlier.
+    for hours in [
+        Hours::default(),
+        Hours {
+            after: Some(jiff::civil::time(8, 0, 0, 0)),
+            ..Hours::default()
+        },
+    ] {
+        let wanted = Wanted {
+            hours,
+            ..Wanted::default()
+        };
+        let found = client.earliest(&dentists(), 2, Some(FAR), &wanted).await;
+        let found = found.unwrap().appointments;
+        let shown = found
+            .iter()
+            .map(|one| (&*one.time, one.request, one.substitute.is_some()));
+        assert_eq!(
+            shown.collect::<Vec<_>>(),
+            [(DAY_BEFORE, true, false), (FIRST, false, true)]
+        );
+    }
+}
+
 #[tokio::test]
 async fn refuses_numbers_out_of_range() {
     let server = Server::start(answer).await;

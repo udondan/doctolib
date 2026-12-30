@@ -64,6 +64,10 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
             "address: ",
             plan.patient_address.as_ref().map_or_default(address),
         ),
+        (
+            "substitute: ",
+            plan.substitute.as_deref().map_or_default(clean),
+        ),
         ("insurance: ", insurance.unwrap_or_default().to_owned()),
         ("", price(plan.price).unwrap_or_default()),
     ] {
@@ -116,17 +120,19 @@ mod tests {
             new_patient: true,
             insurance: Some(doctolib_core::Insurance::Public),
             price: None,
+            substitute: Some("Dr. Max Beispiel".into()),
             notices: vec!["Bitte\u{1b} nüchtern kommen".into()],
             url: "https://www.doctolib.de/x".into(),
         };
         let text = printed(|out| plan(&appointment, out));
         assert!(text.starts_with("\n  2027-01-21 13:30\n  Dr. Erika Muster\n"));
-        let end = "    Kontrolle\n    for Mia Muster, new patient\n    address: Musterweg 1, 12345 Musterstadt\n    insurance: public\n  \
+        let end = "    Kontrolle\n    for Mia Muster, new patient\n    address: Musterweg 1, 12345 Musterstadt\n    substitute: Dr. Max Beispiel\n    insurance: public\n  \
                    note: Bitte nüchtern kommen\n";
         assert!(text.ends_with(end), "{text}");
         appointment.new_patient = false;
         appointment.patient_address = None;
         appointment.insurance = None;
+        appointment.substitute = None;
         appointment.notices.clear();
         let text = printed(|out| plan(&appointment, out));
         assert!(

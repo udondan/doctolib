@@ -61,6 +61,9 @@ Always pass `-o json` for results you parse.
   profile. `doctolib watch check` searches once and returns only what is `new`. Nothing
   runs in the background, so call it from time to time, and not more often than every 30
   minutes: a search needs up to 25 of the 2000 requests per day.
+- `substitutes` (or `substitute`) says who treats the patient instead of the practitioner:
+  tell the user. Times in `requests`, or with `request`, can only be requested on the
+  website, and the practice confirms or declines them later.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
 - `slots` takes `--from` and `--days` (1 to 180, about a second for each 15 days). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are

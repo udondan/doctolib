@@ -104,6 +104,9 @@ pub(crate) struct News {
     pub(crate) name: String,
     /// The kind of appointment.
     pub(crate) visit_reason: Option<String>,
+    /// Whether it can only be requested on the website, and the practice
+    /// confirms or declines it later.
+    pub(crate) request: bool,
     pub(crate) address: Option<Address>,
     /// In km from the place of the search.
     pub(crate) distance: Option<f64>,
@@ -319,7 +322,7 @@ impl Watch {
         firsts.retain(|_, first| first.distance.is_some_and(|km| km > reach));
         let mut new = Vec::new();
         for found in found.appointments {
-            let (time, who) = (found.time, found.practitioner);
+            let (time, who) = (found.time.clone(), found.practitioner);
             if !fits(&time) {
                 continue;
             }
@@ -330,6 +333,7 @@ impl Watch {
                     time: time.clone(),
                     name: who.name,
                     visit_reason: who.visit_reason.map(|reason| reason.name),
+                    request: found.request,
                     address: Some(who.address),
                     distance: who.distance,
                     url: who.url,
@@ -346,7 +350,8 @@ impl Watch {
     fn added(&mut self, found: Slots) -> Vec<News> {
         let reached = self.seen_until.map(|day| day.to_string());
         let known = |time: &str| reached.as_ref().is_some_and(|end| day(time) >= &**end);
-        let times: BTreeSet<String> = found.slots.into_iter().collect();
+        let requests: BTreeSet<String> = found.requests.into_iter().collect();
+        let times: BTreeSet<String> = found.slots.into_iter().chain(requests.clone()).collect();
         let new = times
             .iter()
             .filter(|time| !self.times.contains(*time) && !known(time));
@@ -354,6 +359,7 @@ impl Watch {
             time: time.clone(),
             name: found.name.clone(),
             visit_reason: Some(found.visit_reason.name.clone()),
+            request: requests.contains(time),
             address: None,
             distance: None,
             url: Some(found.url.clone()),
@@ -419,6 +425,8 @@ mod tests {
                 from: date(2027, 1, from),
                 days: 10,
                 slots: free.iter().map(|day| time(*day)).collect(),
+                substitutes: Vec::new(),
+                requests: Vec::new(),
                 hours: None,
                 next_slot: None,
                 not_yet_open: false,
@@ -441,6 +449,8 @@ mod tests {
         let mut find = |reach: Option<f64>, free: &[(&str, f64, u32)]| {
             let appointments = free.iter().map(|(name, distance, day)| Appointment {
                 time: time(*day),
+                substitute: None,
+                request: false,
                 practitioner: somebody(name, *distance),
             });
             let new = watch.earlier(Earliest {
