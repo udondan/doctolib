@@ -95,7 +95,9 @@ fn says_why_it_cannot_sign_in() {
     let none = run(doctolib(home.path(), &["login", "--code", "111111"]));
     assert_eq!(none["status"], "sign_in_failed");
     // On macOS, the process with the window finds no keychain.
-    let failed = run(doctolib(home.path(), &agent));
+    let mut french = doctolib(home.path(), &["--country", "de", "login", "--agent"]);
+    french.env("DOCTOLIB_COUNTRY", "fr");
+    let failed = run(french);
     assert_eq!(failed["status"], "sign_in_failed");
     let text = failed["error"].as_str().unwrap();
     assert!(

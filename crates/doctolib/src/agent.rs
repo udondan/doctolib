@@ -115,7 +115,8 @@ fn start(socket: &Path) -> Result<String, Error> {
     let program = std::env::current_exe();
     let child = program.and_then(|program| {
         Command::new(program)
-            .args(["login", "--window"])
+            // The account is in Germany, whatever the country of the searches.
+            .args(["--country", "de", "login", "--window"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
