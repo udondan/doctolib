@@ -274,8 +274,8 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
 #[cfg(test)]
 mod tests {
     use doctolib_core::model::{
-        Appointment, Area, ClosedToNew, Keyword, MatchedReason, Place, Practice, Profile,
-        ReasonName, VisitReason,
+        Appointment, Area, Closed, Keyword, MatchedReason, Place, Practice, Profile, ReasonName,
+        VisitReason,
     };
 
     use super::*;
@@ -536,7 +536,8 @@ mod tests {
                     }),
                     agenda_ids: vec![2],
                     practice_ids: vec![3],
-                    closed_to_new: vec![ClosedToNew {
+                    closed: Vec::new(),
+                    closed_to_new: vec![Closed {
                         insurance: Some("public".into()),
                         agenda_ids: vec![2],
                     }],
@@ -548,6 +549,7 @@ mod tests {
                     price: None,
                     agenda_ids: vec![2],
                     practice_ids: vec![3],
+                    closed: Vec::new(),
                     closed_to_new: Vec::new(),
                 },
             ],

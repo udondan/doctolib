@@ -361,7 +361,7 @@ impl Server {
 
     #[tool(
         title = "Practices and kinds of appointments",
-        description = "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+        description = "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
         annotations(
             title = "Practices and kinds of appointments",
             read_only_hint = true,

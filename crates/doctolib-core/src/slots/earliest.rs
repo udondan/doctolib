@@ -72,6 +72,18 @@ fn has_words(name: &str, text: &str) -> bool {
     !text.is_empty() && name.windows(text.len()).any(|part| part == text)
 }
 
+/// Whether a practice takes a kind of appointment for an insurance. If the
+/// profile names no insurances, the search can tell that it is private.
+fn covers(result: &SearchResult, reason: &VisitReason, insurance: Option<Insurance>) -> bool {
+    let sector = result.sector.as_deref().unwrap_or_default();
+    let private = reason.insurances.is_empty() && sector.to_lowercase().starts_with("nur_privat");
+    match insurance {
+        Some(Insurance::Public) if private => false,
+        Some(insurance) => insured(reason, insurance),
+        None => true,
+    }
+}
+
 /// Whether two results are the same practitioner in the same practice.
 /// Without an address, the kind of appointment and its calendars tell.
 fn same(a: &SearchResult, b: &SearchResult) -> bool {
@@ -250,9 +262,8 @@ impl Client {
             profile => profile?,
         };
         let mut reasons = profile.visit_reasons.iter();
-        let reason = reasons.find(|reason| {
-            reason.id == matched.id && insurance.is_none_or(|insurance| insured(reason, insurance))
-        });
+        let reason =
+            reasons.find(|reason| reason.id == matched.id && covers(result, reason, insurance));
         Ok(reason.and_then(|reason| {
             let open = reason.calendars(insurance, new_patient);
             let closed = |id: &u64| reason.agenda_ids.contains(id) && !open.contains(id);
@@ -318,52 +329,50 @@ impl Client {
             profile => profile?,
         };
         let practice = practitioner.practice_id;
+        let open = |reason: &VisitReason| reason.calendars(wanted.insurance, wanted.new_patient);
         let fits = |reason: &VisitReason| {
             let named = wanted
                 .reasons
                 .iter()
                 .any(|text| has_words(&reason.name, text));
-            let insurance = wanted.insurance;
             named
-                && insurance.is_none_or(|insurance| insured(reason, insurance))
+                && covers(practitioner, reason, wanted.insurance)
                 && practice.is_none_or(|id| reason.practice_ids.contains(&id))
+                && !open(reason).is_empty()
         };
-        let (mut first, mut any) = (None, false);
-        for reason in profile.visit_reasons.into_iter().filter(fits) {
-            let agendas = reason.calendars(wanted.insurance, wanted.new_patient);
-            if agendas.is_empty() {
-                continue;
-            }
-            any = true;
+        let mut reasons = profile.visit_reasons;
+        reasons.retain(fits);
+        let nothing = if reasons.is_empty() {
+            First::LeftOut
+        } else {
+            First::Nothing
+        };
+        let mut found = Vec::new();
+        for reason in reasons {
+            let agendas = open(&reason);
+            let practices = practice.map_or(reason.practice_ids, |id| vec![id]);
             let calendars = Calendars {
                 reason: reason.id,
                 agendas: &agendas,
-                practices: match &practice {
-                    Some(practice) => std::slice::from_ref(practice),
-                    None => &reason.practice_ids,
-                },
+                practices: &practices,
                 insurance: wanted.insurance,
             };
-            let Some(time) = self.first(&calendars, from).await? else {
-                continue;
-            };
-            let when = instant(&time)?;
-            if first.as_ref().is_none_or(|(earlier, _)| when < *earlier) {
-                first = Some((when, time));
-                practitioner.visit_reason = Some(MatchedReason {
+            if let Some(time) = self.first(&calendars, from).await? {
+                let reason = MatchedReason {
                     id: reason.id,
                     name: reason.name,
                     new_patients: None,
                     price: reason.price,
                     agenda_ids: agendas,
-                });
+                };
+                found.push((instant(&time)?, time, reason));
             }
         }
-        Ok(match first {
-            Some((_, time)) => First::Time(time),
-            None if any => First::Nothing,
-            None => First::LeftOut,
-        })
+        let first = found.into_iter().min_by_key(|(instant, ..)| *instant);
+        Ok(first.map_or(nothing, |(_, time, reason)| {
+            practitioner.visit_reason = Some(reason);
+            First::Time(time)
+        }))
     }
 
     /// The first free time in some calendars.

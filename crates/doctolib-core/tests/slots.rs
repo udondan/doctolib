@@ -77,6 +77,7 @@ fn provider(id: u64) -> Value {
     json!({
         "name": format!("Praxis {id}"), "gender": if id == 1 { "male" } else { "female" },
         "references": { "practiceId": 3 },
+        "regulationSector": (id == 5).then_some("nur_privat_versichert_oder_selbstzahler"),
         "link": format!("/x/praxis-{id}"),
         "matchedVisitMotive": { "visitMotiveId": id, "name": "Kontrolle", "agendaIds": [id] },
     })
@@ -100,11 +101,13 @@ fn two_calendars(id: u64) -> Value {
     } })
 }
 
-/// Two pages with practitioners, then an empty one, although there are more.
+/// Three pages with practitioners, then an empty one, although there are more.
 fn page(query: &str) -> Value {
     let providers = match query {
         "page=0" => json!([provider(1), provider(2), { "name": "Ohne Termine" }]),
         "page=1" => json!([provider(4), provider(5)]),
+        // Its profile is gone.
+        "page=2" => json!([provider(6)]),
         _ => json!([]),
     };
     json!({ "total": 9, "healthcareProviders": providers })
@@ -413,10 +416,11 @@ async fn finds_kinds_of_appointments_by_name() {
     let client = server.client();
     let mut query = dentists();
     query.within = Some(8);
-    let find = async |query: &SearchQuery, reasons: &[&str], new_patient| {
+    let public = Some(Insurance::Public);
+    let find = async |query: &SearchQuery, reasons: &[&str], insurance, new_patient| {
         let wanted = Wanted {
             reasons: reasons.iter().map(|&name| name.to_owned()).collect(),
-            insurance: None,
+            insurance,
             new_patient,
         };
         client.earliest(query, 9, Some(DAY), &wanted).await.unwrap()
@@ -424,24 +428,27 @@ async fn finds_kinds_of_appointments_by_name() {
     // Three have the same profile, whatever Doctolib picked. The earlier one
     // of two kinds counts.
     query.within = None;
-    let found = find(&query, &["reinigung", "KONTROLLE"], false).await;
+    let found = find(&query, &["reinigung", "KONTROLLE"], None, false).await;
     let kinds = found.appointments.iter();
     let kinds: Vec<_> = kinds
         .map(|a| a.practitioner.visit_reason.as_ref().unwrap().id)
         .collect();
     assert_eq!(kinds, [2, 2, 2]);
     assert_eq!(found.reasons, ["reinigung", "KONTROLLE"]);
-    // One has no page, and one no such kind.
-    assert_eq!((found.checked, found.left_out), (5, 2));
+    // Two have no page, and one no such kind.
+    assert_eq!((found.checked, found.left_out), (6, 3));
 
     // Whole words only, and nothing free is not left out.
-    assert_eq!(find(&query, &["kontroll"], false).await.left_out, 5);
-    let found = find(&query, &["Kalender"], true).await;
-    assert_eq!((found.appointments.len(), found.left_out), (0, 4));
+    assert_eq!(find(&query, &["kontroll"], None, false).await.left_out, 6);
+    let found = find(&query, &["Kalender"], None, true).await;
+    assert_eq!((found.appointments.len(), found.left_out), (0, 5));
+    // It names no insurance, and the search says that it is private.
+    let found = find(&query, &["Kalender"], public, true).await;
+    assert_eq!(found.left_out, 6);
 
     // Doctolib does not know these kinds, so the window is checked here.
     query.within = Some(60);
-    let found = find(&query, &["Kontrolle mit"], false).await;
+    let found = find(&query, &["Kontrolle mit"], None, false).await;
     assert_eq!(found.within, None);
     let last = jiff::Timestamp::now() + Duration::from_hours(24 * 60);
     let soon = "2027-01-20T09:00:00+01:00"

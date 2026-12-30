@@ -819,7 +819,7 @@
   {
     "name": "doctolib_profile",
     "title": "Practices and kinds of appointments",
-    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -863,8 +863,8 @@
           ],
           "type": "object"
         },
-        "ClosedToNew": {
-          "description": "Calendars that new patients cannot book.",
+        "Closed": {
+          "description": "Calendars that some patients cannot book.",
           "properties": {
             "agenda_ids": {
               "items": {
@@ -956,10 +956,17 @@
               },
               "type": "array"
             },
-            "closed_to_new": {
-              "description": "Calendars that new patients of the practice cannot book. Empty if they\ncan book all.",
+            "closed": {
+              "description": "Calendars that patients with an insurance cannot book, although it is\none of `insurances`, which other calendars accept.",
               "items": {
-                "$ref": "#/$defs/ClosedToNew"
+                "$ref": "#/$defs/Closed"
+              },
+              "type": "array"
+            },
+            "closed_to_new": {
+              "description": "Calendars that new patients of the practice cannot book.",
+              "items": {
+                "$ref": "#/$defs/Closed"
               },
               "type": "array"
             },
@@ -1006,6 +1013,7 @@
             "price",
             "agenda_ids",
             "practice_ids",
+            "closed",
             "closed_to_new"
           ],
           "type": "object"
