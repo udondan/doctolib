@@ -228,7 +228,10 @@ fn form(case: Case, query: &str) -> Value {
     };
     json!({
         "draft": { "booking_requirements": { "patient_questions": questions } },
-        "patient": { "uuid": person, "is_complete": true, "first_name": "x" },
+        "patient": {
+            "uuid": person, "first_name": "x", "last_name": "x", "birthdate": "1990-01-01",
+            "gender": true,
+        },
         "profile": { "id": 9 },
     })
 }

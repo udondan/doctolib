@@ -86,14 +86,38 @@ pub(super) fn notices(
     Ok(notices)
 }
 
+/// The details of the patient that a booking needs and the account lacks. Like
+/// the website, it does not care whether Doctolib calls the account complete:
+/// that is also about details that the practice does not want.
+fn missing(patient: &Value, fields: &Value) -> Vec<&'static str> {
+    let wanted = |field: &str| fields[field].as_bool() == Some(true);
+    let address = wanted("requires_postal_address_fields");
+    let gender = blank(&patient["gender"]) && blank(&patient["legal_gender"]);
+    let lacks = |field: &str| blank(&patient[field]);
+    let details = [
+        (lacks("first_name"), "first name"),
+        (lacks("last_name"), "last name"),
+        (lacks("birthdate"), "date of birth"),
+        (gender, "gender"),
+        (
+            wanted("requires_maiden_name") && lacks("maiden_name"),
+            "birth name",
+        ),
+        (address && lacks("address"), "street"),
+        (address && lacks("zipcode"), "postal code"),
+        (address && lacks("city"), "town"),
+    ];
+    let lacking = details.into_iter().filter(|(lacks, _)| *lacks);
+    lacking.map(|(_, name)| name).collect()
+}
+
 /// Why the website has to finish a booking, if it has to.
-pub(super) fn obstacle(form: &Value) -> Option<&'static str> {
+pub(super) fn obstacle(form: &Value) -> Option<String> {
     let (draft, patient) = (&form["draft"], &form["patient"]);
     let wants = &draft["booking_requirements"];
     let fields = &wants["fields"];
     let yes = |value: &Value| value.as_bool() == Some(true);
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    let missing = |field: &str, value: &str| yes(&fields[field]) && blank(&patient[value]);
     let open = list(&wants["custom_fields"]).into_iter().any(|field| {
         let id = field["id"].as_str().map(str::to_owned);
         let id = id.unwrap_or_else(|| field["id"].to_string());
@@ -118,15 +142,13 @@ pub(super) fn obstacle(form: &Value) -> Option<&'static str> {
             !blank(&wants["patient_questions"]) || open || unanswered,
             "the practice asks questions",
         ),
-        (
-            !yes(&patient["is_complete"])
-                || missing("requires_gender", "gender")
-                || missing("requires_maiden_name", "maiden_name")
-                || missing("requires_postal_address_fields", "address"),
-            "details of the patient are missing in the account",
-        ),
     ];
-    checks.into_iter().find(|(is, _)| *is).map(|(_, why)| why)
+    if let Some((_, why)) = checks.into_iter().find(|(is, _)| *is) {
+        return Some(why.to_owned());
+    }
+    let missing = missing(patient, fields);
+    let list = missing.join(", ");
+    (!missing.is_empty()).then(|| format!("the patient has no {list} in the account at Doctolib"))
 }
 
 /// What confirms the appointment: the form as Doctolib filled it in.
@@ -246,7 +268,8 @@ mod tests {
                 "qualification_answers": [{ "id": 8, "value": true }],
             } },
             "patient": {
-                "uuid": "u", "is_complete": true, "gender": false, "email": "a@example.org",
+                "uuid": "u", "first_name": "Erika", "last_name": "Muster",
+                "birthdate": "1990-01-01", "gender": false, "email": "a@example.org",
                 "has_own_email": false, "phone_number": "1", "consented": true,
             },
             "profile": { "id": 9 },
@@ -278,7 +301,6 @@ mod tests {
                 "/draft/booking_requirements/qualification_answers",
                 json!([{ "id": 1 }]),
             ),
-            ("/patient/is_complete", json!(false)),
             ("/patient/gender", Value::Null),
         ] {
             let mut form = form();
@@ -286,6 +308,20 @@ mod tests {
             form.pointer_mut(parent).unwrap()[field] = value;
             assert!(obstacle(&form).is_some(), "{pointer}");
         }
+
+        // It names what is missing, if the practice wants it.
+        let mut form = form();
+        form["patient"]["is_complete"] = json!(false);
+        assert_eq!(obstacle(&form), None);
+        let fields = &mut form["draft"]["booking_requirements"]["fields"];
+        fields["requires_postal_address_fields"] = json!(true);
+        fields["requires_maiden_name"] = json!(true);
+        form["patient"]["city"] = json!("Musterstadt");
+        let why = obstacle(&form).unwrap();
+        assert!(
+            why.contains("no birth name, street, postal code in"),
+            "{why}"
+        );
     }
 
     #[test]
@@ -294,7 +330,8 @@ mod tests {
         assert_eq!(
             body["master_patient"],
             json!({
-                "uuid": "u", "gender": false, "phone_number": "1",
+                "uuid": "u", "first_name": "Erika", "last_name": "Muster",
+                "birthdate": "1990-01-01", "gender": false, "phone_number": "1",
                 "consented": true, "consented_at": true,
             })
         );

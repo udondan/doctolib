@@ -428,7 +428,10 @@ async fn practice(stuck: bool) -> (String, Arc<Mutex<(usize, bool, bool)>>) {
                 json!({ "draft_rules": [] })
             }
             path if path.ends_with("patient_form") => json!({
-                "draft": {}, "patient": { "uuid": "u", "is_complete": true },
+                "draft": {}, "patient": {
+                    "uuid": "u", "first_name": "x", "last_name": "x", "birthdate": "1990-01-01",
+                    "legal_gender": "female",
+                },
                 "profile": { "id": 9 },
             }),
             path if path.ends_with("patient_confirm") => {
