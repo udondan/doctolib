@@ -41,6 +41,7 @@ const CSRF: &str = "x-csrf-token";
 /// An answer to a request that belongs to a booking.
 pub(crate) struct Reply {
     pub success: bool,
+    pub status: StatusCode,
     /// Whether there is no such thing.
     pub missing: bool,
     /// The token for the next request, if it changed.
@@ -196,6 +197,7 @@ impl Http {
         let body = body.map_err(|e| Error::from_reqwest(self.service, e))?;
         Ok(Reply {
             success: status.is_success(),
+            status,
             missing: status == StatusCode::NOT_FOUND,
             token,
             body: match serde_json::from_slice(&body) {

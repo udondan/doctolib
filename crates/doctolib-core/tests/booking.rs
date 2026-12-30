@@ -43,8 +43,10 @@ enum Case {
     /// Nobody knows whether there is a draft: an error, or a page.
     Unsure,
     Page,
-    /// A cancellation has no effect.
+    /// Doctolib refuses a cancellation, or says that it worked and shows the
+    /// appointment still.
     Kept,
+    Lasting,
     /// The answer to it gets lost, and the list is not whole.
     Partial,
     /// The form needs the website, and the draft cannot be discarded.
@@ -123,9 +125,11 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
             Json(json!({ "data": { "confirmed": list, "has_next_page": more } })).into_response()
         }
         "/account/appointments/a-1" => {
-            assert!(body.contains("\"reason\":\"sickness\""), "{body}");
-            state.booked = case == Case::Kept;
+            assert!(body.contains("\"reason\":\"cannot_attend\""), "{body}");
+            assert!(body.contains("Danke") || case == Case::Silent, "{body}");
+            state.booked = matches!(case, Case::Kept | Case::Lasting);
             match case {
+                Case::Kept => StatusCode::BAD_REQUEST.into_response(),
                 Case::Lost | Case::Partial => StatusCode::BAD_GATEWAY.into_response(),
                 Case::Blocked => StatusCode::FORBIDDEN.into_response(),
                 _ => reply(json!({})),
@@ -521,6 +525,7 @@ async fn cancels_an_appointment() {
         // The list tells that it worked.
         (Case::Lost, ""),
         (Case::Kept, "not_canceled"),
+        (Case::Lasting, "outcome_unknown"),
         (Case::Partial, "outcome_unknown"),
         (Case::Blocked, "blocked"),
     ] {
@@ -529,13 +534,16 @@ async fn cancels_an_appointment() {
         doctolib.state.lock().unwrap().booked = true;
         let own = account.appointment("a-1").await.unwrap();
         assert_eq!(own.start, "2099-01-20T08:00:00Z");
-        let result = account.cancel("a-1", "sickness", "").await;
+        let result = account.cancel("a-1", "cannot_attend", "Danke").await;
         assert_eq!(result.err().map_or("", |error| error.status()), status);
     }
     let doctolib = Doctolib::start(Case::Silent).await;
     let account = doctolib.account();
     doctolib.state.lock().unwrap().confirmed = 1;
-    let error = account.cancel("a-1", "sickness", "").await.unwrap_err();
+    let error = account
+        .cancel("a-1", "cannot_attend", "")
+        .await
+        .unwrap_err();
     assert_eq!(error.status(), "outcome_unknown");
 
     let doctolib = Doctolib::start(Case::Fine).await;
@@ -552,7 +560,13 @@ async fn cancels_an_appointment() {
     doctolib.state.lock().unwrap().booked = true;
     let error = doctolib.account().appointment("2099-01-20 08:00").await;
     assert_eq!(error.unwrap_err().status(), "invalid_input");
-    for (id, reason) in [("a-1", "bored"), ("../x", "sickness"), ("", "sickness")] {
+    let error = account.cancel("a-1", "other", &"x".repeat(161)).await;
+    assert_eq!(error.unwrap_err().status(), "invalid_input");
+    for (id, reason) in [
+        ("a-1", "bored"),
+        ("../x", "cannot_attend"),
+        ("", "cannot_attend"),
+    ] {
         let error = account.cancel(id, reason, "").await.unwrap_err();
         assert_eq!(error.status(), "invalid_input");
     }

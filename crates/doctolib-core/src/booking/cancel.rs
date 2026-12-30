@@ -3,19 +3,37 @@
 use reqwest::Method;
 use serde_json::json;
 
-use super::{choose_time, coming, unless_unsent};
+use super::{LOOKS, choose_time, coming, unless_unsent};
+use crate::http::Reply;
 use crate::model::OwnAppointment;
 use crate::{Account, Error};
 
-/// The reasons to cancel an appointment that Doctolib knows.
-pub const CANCEL_REASONS: [&str; 6] = [
-    "unspecified",
-    "emergency",
-    "sickness",
-    "logistical_issue",
-    "holidays",
-    "commuting_issue",
+/// The reasons that Doctolib offers patients to cancel an appointment.
+pub const CANCEL_REASONS: [&str; 5] = [
+    "other",
+    "cannot_attend",
+    "not_available",
+    "not_needed",
+    "found_another",
 ];
+
+/// The most characters of a message to the practice.
+const MAX_MESSAGE: usize = 160;
+
+/// Why Doctolib refused, as far as it says.
+fn refusal(reply: &Reply) -> String {
+    let body = &reply.body;
+    let first = &body["errors"][0];
+    let texts = [
+        &first["error_message"],
+        &first["error_code"],
+        first,
+        &body["error"],
+    ];
+    let text = texts.into_iter().find_map(|text| text.as_str());
+    let status = reply.status;
+    text.map_or_else(|| status.to_string(), |text| format!("{text} ({status})"))
+}
 
 impl Account {
     /// The next appointment of the user with that number or start, like
@@ -51,19 +69,67 @@ impl Account {
             let message = format!("the reason must be one of {}", CANCEL_REASONS.join(", "));
             return Err(Error::InvalidInput(message));
         }
+        if message.chars().count() > MAX_MESSAGE {
+            let message = format!("the message can have {MAX_MESSAGE} characters");
+            return Err(Error::InvalidInput(message));
+        }
         let mut session = self.ready().await?;
         let path = format!("/account/appointments/{id}");
-        let body = json!({ "reason": reason, "message": message });
+        let mut body = json!({ "reason": reason });
+        if !message.is_empty() {
+            body["message"] = message.into();
+        }
         let sent = self.exchange(&mut session, Method::DELETE, &path, &[], Some(&body));
-        let done = unless_unsent(sent.await)?.is_some_and(|reply| reply.success);
-        let list = self.list().await.map_err(|_| Error::OutcomeUnknown)?;
-        // The list tells whether it worked. If it is not whole, only together
-        // with the answer.
-        let more = list.more;
-        match coming(list).find(|own| own.id.as_deref() == Some(id)) {
-            Some(_) => Err(Error::NotCanceled),
-            None if more && !done => Err(Error::OutcomeUnknown),
-            None => Ok(()),
+        let reply = unless_unsent(sent.await)?;
+        let done = reply.as_ref().is_some_and(|reply| reply.success);
+        // The list tells whether it worked, which can take a moment. If it is
+        // not whole, it tells only together with the answer.
+        for look in 0..LOOKS {
+            if look > 0 {
+                tokio::time::sleep(self.pause).await;
+            }
+            let list = self.list().await.map_err(|_| Error::OutcomeUnknown)?;
+            let more = list.more;
+            if coming(list).all(|own| own.id.as_deref() != Some(id)) {
+                return if more && !done {
+                    Err(Error::OutcomeUnknown)
+                } else {
+                    Ok(())
+                };
+            }
+        }
+        match reply {
+            Some(reply) if !done => Err(Error::NotCanceled(refusal(&reply))),
+            _ => Err(Error::OutcomeUnknown),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::StatusCode;
+    use serde_json::Value;
+
+    use super::*;
+
+    #[test]
+    fn says_why_doctolib_refused() {
+        let refused = |body: Value| {
+            refusal(&Reply {
+                success: false,
+                status: StatusCode::BAD_REQUEST,
+                missing: false,
+                token: None,
+                body,
+            })
+        };
+        assert_eq!(refused(Value::Null), "400 Bad Request");
+        for body in [
+            json!({ "error": "too late" }),
+            json!({ "errors": ["too late"] }),
+            json!({ "errors": [{ "error_code": "too late" }] }),
+        ] {
+            assert_eq!(refused(body), "too late (400 Bad Request)");
         }
     }
 }

@@ -40,8 +40,8 @@ pub enum Error {
     /// Doctolib still holds a reserved appointment, which ends by itself.
     #[error("{reason}. The reservation may still be open: discard it on doctolib.de")]
     NotReleased { reason: String },
-    #[error("Doctolib did not cancel the appointment")]
-    NotCanceled,
+    #[error("Doctolib did not cancel the appointment: {0}")]
+    NotCanceled(String),
     /// The answer to a booking or a cancellation got lost.
     #[error("it is unknown whether that worked: check your appointments before you try it again")]
     OutcomeUnknown,
@@ -95,7 +95,7 @@ impl Error {
             Self::NeedsWebsite { .. } => "needs_website",
             Self::AddressMissing => "address_missing",
             Self::NotReleased { .. } => "not_released",
-            Self::NotCanceled => "not_canceled",
+            Self::NotCanceled(_) => "not_canceled",
             Self::OutcomeUnknown => "outcome_unknown",
             Self::Blocked { .. } => "blocked",
             Self::LimitReached { .. } => "limit_reached",
