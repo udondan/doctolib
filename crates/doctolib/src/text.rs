@@ -16,7 +16,7 @@ pub(crate) use booking::{appointments, booked, canceled, own, plan};
 
 /// `text` without control characters, so that a text from Doctolib cannot
 /// move the cursor or change the terminal.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 

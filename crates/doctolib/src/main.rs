@@ -296,7 +296,7 @@ impl SearchArgs {
         let Context { settings, country } = context;
         let used = settings.search(filters, *country, &mut query)?;
         if !self.no_block {
-            query.blocked = Blocklist::load(&env)?.slugs(*country);
+            query.blocked = Blocklist::load()?.slugs(*country);
         }
         Ok((query, used))
     }
@@ -376,9 +376,9 @@ impl Context {
 
 /// Says that a profile is blocked, for people only.
 fn note_blocked(url: &str, format: Format) {
-    let note = blocklist::note(url, &env);
+    let note = blocklist::note(url);
     if let Some(note) = note.filter(|_| format == Format::Text) {
-        eprintln!("{note}");
+        eprintln!("{}", text::clean(&note));
     }
 }
 
@@ -390,9 +390,9 @@ async fn block(
 ) -> anyhow::Result<()> {
     let out = &mut io::stdout();
     let Some(url) = url else {
-        return output::show(&Blocklist::load(&env)?, format, out, text::blocklist);
+        return output::show(&Blocklist::load()?, format, out, text::blocklist);
     };
-    let blocked = blocklist::block(&client_of(url, country)?, url, note, &env).await?;
+    let blocked = blocklist::block(&client_of(url, country)?, url, note).await?;
     output::show(&blocked, format, out, text::blocked)
 }
 
@@ -678,7 +678,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         }
         Command::Block { url, note } => block(url.as_deref(), note, country, format).await,
         Command::Unblock { url } => {
-            let entry = blocklist::unblock(&url, &env)?;
+            let entry = blocklist::unblock(&url)?;
             output::show(&entry, format, out, text::unblocked)
         }
         Command::Profile { url } => {

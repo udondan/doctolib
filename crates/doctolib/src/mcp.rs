@@ -272,7 +272,7 @@ fn plain(error: anyhow::Error) -> Error {
 
 /// Adds that the user has blocked the profile of a call, if so.
 fn note_blocked(url: &str, mut result: CallToolResult) -> CallToolResult {
-    let note = blocklist_note(url, &crate::env);
+    let note = blocklist_note(url);
     result.content.extend(note.map(ContentBlock::text));
     result
 }
@@ -282,7 +282,7 @@ fn blocked(include: bool, country: Country) -> Result<Vec<String>, Error> {
     if include {
         return Ok(Vec::new());
     }
-    let list = Blocklist::load(&crate::env).map_err(plain)?;
+    let list = Blocklist::load().map_err(plain)?;
     Ok(list.slugs(country))
 }
 

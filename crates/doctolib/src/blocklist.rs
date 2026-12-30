@@ -8,18 +8,20 @@
 //! note = "only for self-payers"
 //! ```
 //!
-//! The file is next to the settings and never leaves the computer.
+//! The file is in the directory of the settings and never leaves the computer.
+//! `DOCTOLIB_CONFIG` does not move it, since that can be a file that cannot be
+//! written, like one mounted into a container.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use doctolib_core::{Client, Country, Error, profile_slug};
+use doctolib_core::{Client, Country, Error, dirs, profile_slug};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::{self, Settings};
+use crate::settings;
 
 /// A blocked profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -40,18 +42,15 @@ pub(crate) struct Blocklist {
     pub(crate) blocked: Vec<Entry>,
 }
 
-type Env<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
-
-fn path(env: Env) -> anyhow::Result<PathBuf> {
-    let settings = Settings::path(&env);
-    let settings = settings.context("the home directory is unknown: set DOCTOLIB_CONFIG")?;
-    Ok(settings.with_file_name("blocklist.toml"))
+fn path() -> anyhow::Result<PathBuf> {
+    let dir = dirs::config().context("the home directory is unknown")?;
+    Ok(dir.join("blocklist.toml"))
 }
 
 impl Blocklist {
     /// The list, empty without a file.
-    pub(crate) fn load(env: Env) -> anyhow::Result<Self> {
-        let path = path(env)?;
+    pub(crate) fn load() -> anyhow::Result<Self> {
+        let path = path()?;
         let text = match fs::read_to_string(&path) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
             text => text.with_context(|| format!("cannot read {}", path.display()))?,
@@ -59,8 +58,8 @@ impl Blocklist {
         toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
     }
 
-    fn store(&self, env: Env) -> anyhow::Result<()> {
-        settings::replace(&path(env)?, &toml::to_string(self)?)
+    fn store(&self) -> anyhow::Result<()> {
+        settings::replace(&path()?, &toml::to_string(self)?)
     }
 
     /// The profiles that a search in `country` leaves out.
@@ -94,8 +93,8 @@ impl Blocklist {
 
 /// [`Blocklist::note`] of the stored list. One that cannot be read stops
 /// nothing that works without it.
-pub(crate) fn note(url: &str, env: Env) -> Option<String> {
-    Blocklist::load(env).ok()?.note(url)
+pub(crate) fn note(url: &str) -> Option<String> {
+    Blocklist::load().ok()?.note(url)
 }
 
 /// Blocks a profile, or changes its note. Reads the profile, so that only
@@ -104,7 +103,6 @@ pub(crate) async fn block(
     client: &Client,
     url: &str,
     note: Option<String>,
-    env: Env<'_>,
 ) -> anyhow::Result<Entry> {
     let profile = client.profile(url).await?;
     let address = profile.url.split(['?', '#']).next().unwrap_or_default();
@@ -113,21 +111,21 @@ pub(crate) async fn block(
         name: profile.name,
         note: note.filter(|note| !note.trim().is_empty()),
     };
-    let mut list = Blocklist::load(env)?;
+    let mut list = Blocklist::load()?;
     match list.position(&entry.url) {
         Some(at) => list.blocked[at] = entry.clone(),
         None => list.blocked.push(entry.clone()),
     }
-    list.store(env)?;
+    list.store()?;
     Ok(entry)
 }
 
 /// Takes a profile off the list.
-pub(crate) fn unblock(url: &str, env: Env) -> anyhow::Result<Entry> {
-    let mut list = Blocklist::load(env)?;
+pub(crate) fn unblock(url: &str) -> anyhow::Result<Entry> {
+    let mut list = Blocklist::load()?;
     let missing = || Error::NotFound(format!("{url:?} is not on your blocklist"));
     let entry = list.blocked.remove(list.position(url).ok_or_else(missing)?);
-    list.store(env)?;
+    list.store()?;
     Ok(entry)
 }
 

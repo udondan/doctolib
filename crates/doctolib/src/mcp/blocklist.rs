@@ -31,7 +31,7 @@ impl Server {
     async fn block(&self, params: BlockParams) -> Result<Entry, Error> {
         let country = Country::of_url(&params.url).unwrap_or(self.context.country);
         let client = self.client(country)?;
-        let blocked = blocklist::block(&client, &params.url, params.note, &crate::env);
+        let blocked = blocklist::block(&client, &params.url, params.note);
         blocked.await.map_err(plain)
     }
 }
@@ -72,7 +72,7 @@ impl Server {
         &self,
         Parameters(params): Parameters<UnblockParams>,
     ) -> CallToolResult {
-        let entry = blocklist::unblock(&params.url, &crate::env);
+        let entry = blocklist::unblock(&params.url);
         respond(entry.map_err(plain), |entry| {
             format!("unblocked: {}", entry.name)
         })
@@ -91,7 +91,7 @@ impl Server {
         output_schema = schema_for_output::<Blocklist>()
     )]
     async fn doctolib_blocklist(&self) -> CallToolResult {
-        respond(Blocklist::load(&crate::env).map_err(plain), |list| {
+        respond(Blocklist::load().map_err(plain), |list| {
             format!("{} blocked", list.blocked.len())
         })
     }

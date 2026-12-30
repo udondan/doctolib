@@ -42,9 +42,10 @@ RUN apk upgrade --no-cache \
 COPY --from=binary /usr/local/bin/doctolib /usr/local/bin/doctolib
 USER 10001
 
-# The times of the requests and the places. Without a volume, every container
-# has its own.
+# The times of the requests, the places, the settings and the blocklist.
+# Without a volume, every container has its own.
 ENV XDG_STATE_HOME=/state
+ENV XDG_CONFIG_HOME=/state
 
 # `docker run udondan/doctolib <command>` runs the CLI; without a command the
 # image starts the MCP server, which is what the Docker MCP Toolkit expects.
