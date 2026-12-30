@@ -301,10 +301,29 @@ pub struct Appointments {
     pub confirmed: Vec<OwnAppointment>,
     /// Requested, but not confirmed by the practice yet.
     pub pending: Vec<OwnAppointment>,
-    /// In the past, the last ones first.
+    /// In the past, the last ones first. Only there if asked for, and then the
+    /// others are not.
     pub past: Vec<OwnAppointment>,
-    /// Whether there are older ones than these.
+    /// Whether Doctolib has more to come than these.
     pub more: bool,
+}
+
+impl Appointments {
+    /// Only those for the patient with this name, or this part of it, in whole
+    /// words.
+    #[must_use]
+    pub fn only_for(mut self, name: &str) -> Self {
+        let name = name.to_lowercase();
+        let fits = |own: &OwnAppointment| {
+            let patient = own.patient.as_deref().unwrap_or_default().to_lowercase();
+            name.split_whitespace()
+                .all(|word| patient.split_whitespace().any(|part| part == word))
+        };
+        for list in [&mut self.confirmed, &mut self.pending, &mut self.past] {
+            list.retain(fits);
+        }
+        self
+    }
 }
 
 /// An appointment of the account.

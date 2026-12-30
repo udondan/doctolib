@@ -312,6 +312,7 @@ async fn lists_own_appointments() {
     let answer = json!({ "data": { "confirmed": [{
         "start_date": "2027-01-21T13:30:00.000+01:00",
         "profile": { "name_with_title": "Dr. Erika Muster" },
+        "patient": { "first_name": "Mia", "last_name": "Muster" },
     }] } });
     let app = axum::Router::new().fallback(move || async move {
         let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
@@ -321,6 +322,14 @@ async fn lists_own_appointments() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     let mut command = command(state.path(), &url, &["-v", "-o", "text", "appointments"]);
+    let mut nobody = self::command(
+        state.path(),
+        &url,
+        &["-o", "text", "appointments", "--past", "--for", "Max"],
+    );
+    nobody.env("DOCTOLIB_SESSION", "eyJhbGci.Geheim.sig");
+    let output = run(nobody).await;
+    assert_eq!(output.stdout, b"No appointments.\n");
     command.env("DOCTOLIB_SESSION", "eyJhbGci.Geheim.sig");
     let output = run(command).await;
     let printed = String::from_utf8(output.stdout).unwrap();
