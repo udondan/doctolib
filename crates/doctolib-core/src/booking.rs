@@ -6,15 +6,18 @@
 //! released. A confirmation is never sent twice. Whether it worked is read
 //! from the appointments of the account.
 
+mod form;
+
 use jiff::Timestamp;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::MutexGuard;
 
+use self::form::{blank, confirmation, notices, obstacle};
 use crate::account::{Account, Session};
 use crate::http::Reply;
-use crate::model::{Address, BookingPlan, OwnAppointment, ReasonName, Slots};
+use crate::model::{Address, BookingPlan, OwnAppointment, ProfileDetails, ReasonName, VisitReason};
 use crate::slots::{choose, instant, practice_in};
 use crate::{Client, Country, Error, Insurance, SlotsQuery};
 
@@ -58,6 +61,7 @@ pub struct Order {
 #[derive(Debug)]
 pub struct Reservation {
     pub plan: BookingPlan,
+    number: u64,
     start: Timestamp,
     /// What confirms it. It has personal data.
     body: Value,
@@ -98,156 +102,17 @@ fn choose_person<'a>(people: &'a [Person], name: Option<&str>) -> Result<&'a Per
     Err(Error::InvalidInput(message))
 }
 
-/// Whether there is nothing in an answer, or only `null`.
-fn blank(value: &Value) -> bool {
-    match value {
-        Value::Null => true,
-        Value::String(text) => text.is_empty(),
-        Value::Array(list) => list.iter().all(blank),
-        Value::Object(map) => map.values().all(blank),
-        _ => false,
-    }
-}
-
 /// Whether the answer says that there is no draft. A failure does not.
 fn no_draft(reply: &Reply) -> bool {
     reply.missing || (reply.success && blank(&reply.body))
 }
 
-/// The text of a notice, which can have HTML.
-fn plain(html: &str) -> String {
-    let mut parts = html.split('<');
-    let mut text = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        text.push(' ');
-        text.push_str(part.split_once('>').map_or("", |(_, text)| text));
-    }
-    let text = text.replace("&nbsp;", " ").replace("&amp;", "&");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The notices of the practice for an appointment. Fails if one of them does
-/// not allow it, or asks something.
-fn notices(rules: &Value, known: bool) -> Result<Vec<String>, String> {
-    let mut notices = Vec::new();
-    for rule in rules.as_array().into_iter().flatten() {
-        let body = plain(rule["body"].as_str().unwrap_or_default());
-        let new_only = rule["predicate"][0] == "new_patient";
-        match rule["action"].as_str() {
-            Some("booking") => notices.push(body),
-            Some("deny_booking") if new_only && !known => {}
-            _ if new_only => return Err(format!("it is for new patients only: {body}")),
-            _ => return Err(format!("the practice has a condition: {body}")),
-        }
-    }
-    Ok(notices)
-}
-
-/// Why the website has to finish a booking, if it has to.
-fn obstacle(form: &Value) -> Option<&'static str> {
-    let (draft, patient) = (&form["draft"], &form["patient"]);
-    let wants = &draft["booking_requirements"];
-    let fields = &wants["fields"];
-    let yes = |value: &Value| value.as_bool() == Some(true);
-    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    let missing = |field: &str, value: &str| yes(&fields[field]) && blank(&patient[value]);
-    let open = list(&wants["custom_fields"]).into_iter().any(|field| {
-        let id = field["id"].as_str().map(str::to_owned);
-        let id = id.unwrap_or_else(|| field["id"].to_string());
-        field["required"] != false && blank(&wants["custom_fields_values"][id])
-    });
-    let unanswered = list(&wants["qualification_answers"]);
-    let unanswered = unanswered.iter().any(|answer| answer["value"].is_null());
-    let checks = [
-        (!draft.is_object(), "Doctolib wants another step first"),
-        (yes(&draft["rejected"]), "the time is not free any more"),
-        (
-            !blank(&draft["error_message"]),
-            "Doctolib reports a problem with it",
-        ),
-        (yes(&draft["payment_required"]), "it needs a payment"),
-        (
-            yes(&draft["slot"]["vm_bookable_on_request"]),
-            "the practice has to accept it first",
-        ),
-        (yes(&fields["requires_referrer"]), "it needs a referral"),
-        (
-            !blank(&wants["patient_questions"]) || open || unanswered,
-            "the practice asks questions",
-        ),
-        (
-            !yes(&patient["is_complete"])
-                || missing("requires_gender", "gender")
-                || missing("requires_maiden_name", "maiden_name")
-                || missing("requires_postal_address_fields", "address"),
-            "details of the patient are missing in the account",
-        ),
-    ];
-    checks.into_iter().find(|(is, _)| *is).map(|(_, why)| why)
-}
-
-/// What confirms the appointment: the form as Doctolib filled it in.
-fn confirmation(form: &Value, new_patient: bool) -> Value {
-    let (draft, patient) = (&form["draft"], &form["patient"]);
-    let wants = &draft["booking_requirements"];
-    let mut person = serde_json::Map::new();
-    for field in [
-        "uuid",
-        "authorization_access_declaration",
-        "address",
-        "biological_sex",
-        "birthdate",
-        "city_of_birth_id",
-        "city",
-        "country_of_birth_id",
-        "email",
-        "first_name",
-        "gender",
-        "legal_gender",
-        "insurance_sector",
-        "last_name",
-        "maiden_name",
-        "phone_number",
-        "place_of_birth_unknown",
-        "national_health_identifier",
-        "zipcode",
-    ] {
-        // An address of somebody else is not one of the patient.
-        let own = patient[format!("has_own_{field}")] != false;
-        if own && !blank(&patient[field]) {
-            person.insert(field.to_owned(), patient[field].clone());
-        }
-    }
-    let consented = patient["consented"].as_bool() == Some(true);
-    person.insert("consented".to_owned(), consented.into());
-    person.insert("consented_at".to_owned(), consented.into());
-    let answers = wants["qualification_answers"].as_array();
-    let answers = answers.into_iter().flatten().map(|answer| {
-        let id = &answer["id"];
-        let id = id.as_str().map_or_else(|| id.to_string(), str::to_owned);
-        (id, answer["value"].clone())
-    });
-    let known = patient["new_patient"].as_bool();
-    json!({
-        "account": { "patient_question_answers_attributes": [] },
-        "patient": {},
-        "master_patient": person,
-        "draft": {
-            "qualification_answers": answers.collect::<serde_json::Map<_, _>>(),
-            "new_patient": known.unwrap_or(new_patient),
-            "custom_fields_values": wants["custom_fields_values"],
-            "profile_id": form["profile"]["id"],
-        },
-    })
-}
-
-/// The time of `slots` that `start` names.
-fn choose_time(slots: &Slots, start: &str) -> Result<String, Error> {
+/// The time of `times` that `start` names, in full or up to the minute.
+fn choose_time(times: &[String], start: &str) -> Option<String> {
     let start = start.trim().replace(' ', "T");
-    let found = slots.slots.iter().find(|time| time.starts_with(&start));
-    found.cloned().ok_or_else(|| Error::SlotTaken {
-        candidates: slots.slots.clone(),
-    })
+    let minute = start.len() == "2027-01-31T09:00".len();
+    let is = |time: &&String| **time == start || (minute && time.starts_with(&start));
+    times.iter().find(is).cloned()
 }
 
 /// The answer to a change, or `None` if it got lost, so that nobody knows
@@ -269,6 +134,38 @@ fn website(why: impl Into<String>, url: &str) -> Error {
     Error::NeedsWebsite {
         reason: why.into(),
         url: url.to_owned(),
+    }
+}
+
+impl Client {
+    /// The time that `start` names, and the practice that has it. Asks one
+    /// practice after the other, to know the address.
+    async fn offer(
+        &self,
+        profile: &ProfileDetails,
+        reason: &VisitReason,
+        query: &SlotsQuery,
+        practice: Option<u64>,
+        start: &str,
+    ) -> Result<(String, u64), Error> {
+        let practices = practice.map_or_else(|| reason.practice_ids.clone(), |id| vec![id]);
+        let (mut found, mut candidates) = (Vec::new(), Vec::new());
+        for practice in practices {
+            let free = self.free(profile, reason, query, Some(practice));
+            let times = free.await?.slots;
+            found.extend(choose_time(&times, start).map(|time| (time, practice)));
+            candidates.extend(times);
+        }
+        if let [_, (_, second), ..] = &found[..] {
+            let message = format!(
+                "several practices of the profile have that time: name one at the end of the \
+                 address, like ?pid=practice-{second}"
+            );
+            return Err(Error::InvalidInput(message));
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        found.pop().ok_or(Error::SlotTaken { candidates })
     }
 }
 
@@ -325,8 +222,8 @@ impl Account {
         let practice = practice_in(&order.url);
         let profile = client.profile(&order.url).await?;
         let reason = choose(&profile, &query, practice)?;
-        let slots = client.free(&profile, reason, &query, practice).await?;
-        let time = choose_time(&slots, &order.start)?;
+        let free = client.offer(&profile, reason, &query, practice, &order.start);
+        let (time, practice) = free.await?;
         let start = instant(&time)?;
 
         let mut session = self.ready().await?;
@@ -341,7 +238,6 @@ impl Account {
             return Err(website("another booking is open", &profile.url));
         }
 
-        let practices = practice.map_or_else(|| reason.practice_ids.clone(), |id| vec![id]);
         let body = json!({
             "source_action": "profile",
             "start_date": time,
@@ -350,7 +246,7 @@ impl Account {
             "visit_motive_ids": [reason.id],
             "new_patient": !order.known,
             "agenda_ids": reason.agenda_ids,
-            "practice_ids": practices,
+            "practice_ids": [practice],
             "master_patient_uuid": person.uuid,
         });
         let held = self.hold(&mut session, &body, &person.uuid, order.known, &profile.url);
@@ -363,10 +259,10 @@ impl Account {
                 return Err(error);
             }
         };
-        let place = profile
-            .practices
-            .iter()
-            .find(|place| place.ids.iter().any(|id| practices.contains(id)));
+        let mut places = profile.practices.iter();
+        let place = places.find(|place| place.ids.contains(&practice));
+        session.count += 1;
+        session.held = Some(session.count);
         let body = confirmation(&form, !order.known);
         Ok(Reservation {
             plan: BookingPlan {
@@ -384,6 +280,7 @@ impl Account {
                 notices,
                 url: profile.url.clone(),
             },
+            number: session.count,
             start,
             body,
         })
@@ -426,14 +323,25 @@ impl Account {
 
     /// Books the appointment. Sends the confirmation once and never again.
     pub async fn confirm(&self, reservation: Reservation) -> Result<OwnAppointment, Error> {
-        let Reservation { plan, start, body } = reservation;
+        let Reservation {
+            plan,
+            number,
+            start,
+            body,
+        } = reservation;
         let mut session = self.session.lock().await;
-        if !session.fresh() {
-            drop(session);
-            self.release().await?;
-            let message = "the reservation is too old and was given back, book again";
+        if session.fresh() && session.held.is_some_and(|held| held != number) {
+            // The confirmation would book the newer one.
+            let message = "another appointment was reserved after this one";
             return Err(Error::InvalidInput(message.to_owned()));
         }
+        if !session.fresh() || session.held.is_none() {
+            drop(session);
+            self.release().await?;
+            let message = "the appointment is not reserved any more, book again";
+            return Err(Error::InvalidInput(message.to_owned()));
+        }
+        session.held = None;
         let sent = self.exchange(&mut session, Method::POST, CONFIRM, &[], Some(&body));
         let refusal = match unless_unsent(sent.await)? {
             Some(reply) if !reply.success => "Doctolib refuses to book it",
@@ -441,8 +349,11 @@ impl Account {
                 if let Some(own) = self.look(start).await? {
                     return Ok(own);
                 }
-                // Without another step, it can still appear later.
-                if reply.is_none_or(|reply| reply.body["final_step"] == true) {
+                // Unless Doctolib names another step, it can still appear.
+                let step = |reply: Reply| {
+                    reply.body["redirection"].is_string() && reply.body["final_step"] != true
+                };
+                if !reply.is_some_and(step) {
                     return Err(Error::OutcomeUnknown);
                 }
                 "Doctolib wants another step"
@@ -475,6 +386,7 @@ impl Account {
     /// Discards the draft. Tries it again with a new token, since the one
     /// after a refused request can be old.
     async fn give_back(&self, session: &mut Session) -> Result<(), Error> {
+        session.held = None;
         for _ in 0..2 {
             let discard = self.exchange(session, Method::DELETE, DRAFT, &[], None);
             if discard.await.is_ok_and(|reply| reply.success) {
@@ -539,23 +451,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_notices() {
-        let info =
-            json!({ "action": "booking", "body": "<p>Bitte <b>nüchtern</b>&nbsp;kommen</p>" });
-        let new = json!({ "action": "deny_booking", "predicate": ["new_patient"], "body": "Neu" });
-        let age =
-            json!({ "action": "deny_booking", "predicate": ["patient_age", {}], "body": "18" });
-        let read = |rules: &[&Value], known| notices(&json!(rules), known);
-        assert_eq!(
-            read(&[&info, &new], false).unwrap(),
-            ["Bitte nüchtern kommen"]
-        );
-        assert_eq!(
-            read(&[&new], true).unwrap_err(),
-            "it is for new patients only: Neu"
-        );
-        assert!(read(&[&age], false).unwrap_err().ends_with("condition: 18"));
-        assert_eq!(notices(&Value::Null, false).unwrap(), [""; 0]);
+    fn chooses_a_whole_time_only() {
+        let times = ["2099-01-20T09:00:00.000+01:00".to_owned()];
+        let found = |start| choose_time(&times, start).is_some();
+        assert!(found(" 2099-01-20 09:00 ") && found("2099-01-20T09:00") && found(&times[0]));
+        for start in ["", "2099-01-20", "2099-01-20 09:0", "2099-01-20 09:01"] {
+            assert!(!found(start), "{start}");
+        }
     }
 
     #[test]
@@ -573,80 +475,5 @@ mod tests {
         assert_eq!(choose(Some("Mia Muster")).unwrap(), "Mia");
         let error = choose(Some("Max")).unwrap_err().to_string();
         assert!(error.ends_with("Erika Muster, Mia Muster"), "{error}");
-    }
-
-    /// A form that can be confirmed.
-    fn form() -> Value {
-        json!({
-            "draft": { "slot": {}, "booking_requirements": {
-                "fields": { "requires_gender": true },
-                "custom_fields": [{ "id": 5 }, { "id": "6", "required": false }],
-                "custom_fields_values": { "5": "x" },
-                "qualification_answers": [{ "id": 8, "value": true }],
-            } },
-            "patient": {
-                "uuid": "u", "is_complete": true, "gender": false, "email": "a@example.org",
-                "has_own_email": false, "phone_number": "1", "consented": true,
-            },
-            "profile": { "id": 9 },
-        })
-    }
-
-    #[test]
-    fn leaves_open_questions_to_the_website() {
-        assert_eq!(obstacle(&form()), None);
-        for (pointer, value) in [
-            ("/draft", Value::Null),
-            ("/draft/rejected", json!(true)),
-            ("/draft/error_message", json!("x")),
-            ("/draft/payment_required", json!(true)),
-            ("/draft/slot/vm_bookable_on_request", json!(true)),
-            (
-                "/draft/booking_requirements/fields/requires_referrer",
-                json!(true),
-            ),
-            (
-                "/draft/booking_requirements/patient_questions",
-                json!([{ "id": 1 }]),
-            ),
-            (
-                "/draft/booking_requirements/custom_fields_values",
-                json!({}),
-            ),
-            (
-                "/draft/booking_requirements/qualification_answers",
-                json!([{ "id": 1 }]),
-            ),
-            ("/patient/is_complete", json!(false)),
-            ("/patient/gender", Value::Null),
-        ] {
-            let mut form = form();
-            let (parent, field) = pointer.rsplit_once('/').unwrap();
-            form.pointer_mut(parent).unwrap()[field] = value;
-            assert!(obstacle(&form).is_some(), "{pointer}");
-        }
-    }
-
-    #[test]
-    fn confirms_what_doctolib_filled_in() {
-        let body = confirmation(&form(), true);
-        assert_eq!(
-            body["master_patient"],
-            json!({
-                "uuid": "u", "gender": false, "phone_number": "1",
-                "consented": true, "consented_at": true,
-            })
-        );
-        assert_eq!(
-            body["draft"],
-            json!({
-                "qualification_answers": { "8": true }, "new_patient": true,
-                "custom_fields_values": { "5": "x" }, "profile_id": 9,
-            })
-        );
-        // Doctolib knows better whether the patient is new.
-        let mut form = form();
-        form["patient"]["new_patient"] = json!(false);
-        assert_eq!(confirmation(&form, true)["draft"]["new_patient"], false);
     }
 }

@@ -45,6 +45,11 @@ enum Case {
     Page,
     /// A cancellation has no effect.
     Kept,
+    /// The confirmation has no usable answer, and nothing appears.
+    Empty,
+    /// Two practices, with different times, or with the same.
+    TwoPlaces,
+    SameTime,
     /// The session ends.
     Expired,
     /// A draft of the user is open already.
@@ -142,18 +147,38 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         path if path.ends_with("/select_slot") => select(case, state, body, &reply),
         path if path.ends_with("/patient_form") => reply(form(case, parts.uri.query().unwrap())),
         path if path.ends_with("/patient_confirm") => confirm(case, state, body, &reply),
+        "/availabilities.json"
+            if case == Case::TwoPlaces && parts.uri.query().unwrap().contains("practice_ids=4") =>
+        {
+            Json(json!({ "availabilities": [{ "slots": ["2099-01-20T11:00:00.000+01:00"] }] }))
+                .into_response()
+        }
         "/availabilities.json" => Json(json!({ "availabilities": [
             { "slots": [TIME, "2099-01-20T10:00:00.000+01:00"] },
         ] }))
         .into_response(),
-        _ => Json(json!({ "data": {
-            "profile": { "id": 9, "name_with_title": "Dr. Erika Muster" },
-            "places": [{ "address": "Musterweg 1", "practice_ids": [3] }],
-            "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
-            "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
-        } }))
-        .into_response(),
+        _ => profile(case),
     }
+}
+
+fn profile(case: Case) -> Response {
+    Json(json!({ "data": {
+            "profile": { "id": 9, "name_with_title": "Dr. Erika Muster" },
+            "places": [
+                { "address": "Musterweg 2", "practice_ids": [4] },
+                { "address": "Musterweg 1", "practice_ids": [3] },
+            ],
+            "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
+            "agendas": if matches!(case, Case::TwoPlaces | Case::SameTime) {
+                json!([
+                    { "id": 2, "practice_id": 3, "visit_motive_ids": [1] },
+                    { "id": 5, "practice_id": 4, "visit_motive_ids": [1] },
+                ])
+            } else {
+                json!([{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }])
+            },
+        } }))
+    .into_response()
 }
 
 fn select(
@@ -210,6 +235,7 @@ fn confirm(
         Case::Blocked => return StatusCode::FORBIDDEN.into_response(),
         Case::LostBefore => return StatusCode::BAD_GATEWAY.into_response(),
         Case::Step => return reply(json!({ "redirection": "/conflict" })),
+        Case::Empty => return StatusCode::OK.into_response(),
         Case::Hidden => return reply(json!({ "final_step": true })),
         _ => {}
     }
@@ -322,6 +348,7 @@ async fn says_whether_it_is_booked() {
         (Case::Lost, "", (false, true, 1)),
         (Case::LostBefore, "outcome_unknown", (true, false, 1)),
         (Case::Hidden, "outcome_unknown", (true, false, 1)),
+        (Case::Empty, "outcome_unknown", (true, false, 1)),
         (Case::Silent, "outcome_unknown", (false, true, 1)),
         (Case::RefusedAtTheEnd, "needs_website", (false, false, 1)),
         (Case::Step, "needs_website", (false, false, 1)),
@@ -337,6 +364,38 @@ async fn says_whether_it_is_booked() {
         // It is never confirmed twice.
         assert_eq!((error, doctolib.state()), (status, state));
     }
+}
+
+#[tokio::test]
+async fn names_the_practice_of_the_time() {
+    let mut order = order();
+    order.url = "/x/erika-muster".to_owned();
+    let doctolib = Doctolib::start(Case::TwoPlaces).await;
+    let client = doctolib.server.client();
+    let reservation = doctolib.account().reserve(&client, &order).await.unwrap();
+    let street = reservation.plan.address.street;
+    assert_eq!(street.as_deref(), Some("Musterweg 1"));
+
+    let doctolib = Doctolib::start(Case::SameTime).await;
+    let client = doctolib.server.client();
+    let error = doctolib.account().reserve(&client, &order).await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("?pid=practice-"), "{error}");
+    assert_eq!(doctolib.state(), (false, false, 0));
+}
+
+#[tokio::test]
+async fn never_confirms_another_reservation() {
+    let doctolib = Doctolib::start(Case::Fine).await;
+    let (client, account) = (doctolib.server.client(), doctolib.account());
+    let first = account.reserve(&client, &order()).await.unwrap();
+    account.release().await.unwrap();
+    let second = account.reserve(&client, &order()).await.unwrap();
+    let error = account.confirm(first).await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+    // The newer one is still there.
+    assert_eq!(doctolib.state(), (true, false, 0));
+    account.confirm(second).await.unwrap();
 }
 
 #[tokio::test]

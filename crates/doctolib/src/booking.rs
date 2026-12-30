@@ -39,6 +39,13 @@ async fn ask(question: &str, yes: bool) -> anyhow::Result<bool> {
     }
 }
 
+/// Shows something next to the question, not in the output.
+fn show(print: impl FnOnce(&mut Vec<u8>) -> anyhow::Result<()>) -> anyhow::Result<()> {
+    let mut shown = Vec::new();
+    print(&mut shown)?;
+    Ok(io::stderr().write_all(&shown)?)
+}
+
 /// Reserves the appointment, shows it, and books it after a yes. Returns
 /// nothing if the user does not want it.
 pub(crate) async fn book(
@@ -48,10 +55,10 @@ pub(crate) async fn book(
     yes: bool,
 ) -> anyhow::Result<Option<OwnAppointment>> {
     let reservation = account.reserve(client, order).await?;
-    let mut shown = Vec::new();
-    text::plan(&reservation.plan, &mut shown)?;
-    io::stderr().write_all(&shown)?;
-    if ask("Book this appointment?", yes).await.unwrap_or(false) {
+    // What the user cannot see, they cannot want. So a failure is a no, which
+    // gives the appointment back.
+    let shown = show(|out| text::plan(&reservation.plan, out)).is_ok();
+    if shown && ask("Book this appointment?", yes).await.unwrap_or(false) {
         return Ok(Some(account.confirm(reservation).await?));
     }
     account.release().await?;
@@ -68,9 +75,7 @@ pub(crate) async fn cancel(
     yes: bool,
 ) -> anyhow::Result<Option<Canceled>> {
     let own = account.appointment(id).await?;
-    let mut shown = Vec::new();
-    text::own(&own, &mut shown)?;
-    io::stderr().write_all(&shown)?;
+    show(|out| text::own(&own, out))?;
     let start: jiff::Timestamp = own.start.parse().context("the time is not readable")?;
     if start.duration_since(jiff::Timestamp::now()).as_hours() < 48 {
         eprintln!("  It is in less than 48 hours, which the practice can charge for.");

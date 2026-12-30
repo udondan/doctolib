@@ -189,6 +189,10 @@ pub(crate) struct Session {
     start: Option<Instant>,
     /// What requests that change something need.
     pub(crate) token: Option<String>,
+    /// The number of the reservation that Doctolib holds in this session.
+    pub(crate) held: Option<u64>,
+    /// How many reservations there were.
+    pub(crate) count: u64,
     /// The cookie that replaced the given one, which cannot be stored.
     newest: Option<SecretString>,
 }
@@ -292,6 +296,7 @@ impl Account {
         renewed?;
         session.start = Some(Instant::now());
         session.token = None;
+        session.held = None;
         Ok(())
     }
 
