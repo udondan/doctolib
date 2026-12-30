@@ -879,6 +879,34 @@ async fn lists_requests_before_the_next_bookable_time() {
     assert_eq!(found.requests, [LATE]);
 }
 
+/// Everybody has only a time on request, after three weeks.
+fn request_later(parts: &Parts, body: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return answer(parts, body);
+    }
+    let query = parts.uri.query().unwrap_or_default();
+    let requests = if query.contains("start_date=2099-02-04") {
+        json!([LATE])
+    } else {
+        json!([])
+    };
+    let days = json!([{ "slots": [], "appointment_request_slots": requests }]);
+    Json(json!({ "next_slot": null, "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn finds_a_request_after_the_first_days() {
+    let server = Server::start(request_later).await;
+    let wanted = Wanted {
+        reasons: vec!["Kontrolle".to_owned()],
+        ..Wanted::default()
+    };
+    let found = server.client();
+    let found = found.earliest(&dentists(), 1, Some(FAR), &wanted).await;
+    let first = &found.unwrap().appointments[0];
+    assert_eq!((&*first.time, first.request), (LATE, true));
+}
+
 /// Everybody has a time on request tomorrow, and one that can be booked after
 /// some weeks.
 fn request_tomorrow(parts: &Parts, body: &str) -> Response {
