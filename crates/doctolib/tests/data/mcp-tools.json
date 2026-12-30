@@ -2,9 +2,23 @@
   {
     "name": "doctolib_appointments",
     "title": "Appointments of the user",
-    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and the last past ones (`more` says if there are older ones), each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
+    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), or with `past` only the past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
     "inputSchema": {
-      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "past": {
+          "default": false,
+          "description": "Lists every past appointment instead of those to come. Default: false.",
+          "type": "boolean"
+        },
+        "person": {
+          "description": "Only those for this person: a first name or a whole name, like `Mia`.\nDefault: everybody in the account.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "outputSchema": {
@@ -96,11 +110,11 @@
           "type": "array"
         },
         "more": {
-          "description": "Whether there are older ones than these.",
+          "description": "Whether Doctolib has more to come than these.",
           "type": "boolean"
         },
         "past": {
-          "description": "In the past, the last ones first.",
+          "description": "In the past, the last ones first. Only there if asked for, and then the\nothers are not.",
           "items": {
             "$ref": "#/$defs/OwnAppointment"
           },

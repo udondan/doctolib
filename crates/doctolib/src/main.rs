@@ -145,11 +145,14 @@ enum Command {
     },
     /// List your own appointments (requires `doctolib login`).
     ///
-    /// Shows upcoming appointments and the most recent past ones.
+    /// Shows upcoming appointments, or past ones with `--past`.
     Appointments {
-        /// Show all past appointments.
+        /// Show only past appointments.
         #[arg(long)]
-        all: bool,
+        past: bool,
+        /// Only appointments for this person, e.g. `Mia` or `Mia Muster`.
+        #[arg(long = "for", value_name = "NAME")]
+        person: Option<String>,
     },
     /// Book a free appointment (requires `doctolib login`).
     ///
@@ -451,10 +454,18 @@ async fn login(country: Country, format: Format) -> anyhow::Result<()> {
     account::login(&config, keychain, &text, format, out).await
 }
 
-async fn appointments(all: bool, country: Country, format: Format) -> anyhow::Result<()> {
-    let run = async || Ok(account(country)?.1.appointments(all).await?);
-    let result = signed_in(run).await;
-    output::show(&result?, format, &mut io::stdout(), text::appointments)
+async fn appointments(
+    past: bool,
+    person: Option<&str>,
+    country: Country,
+    format: Format,
+) -> anyhow::Result<()> {
+    let run = async || Ok(account(country)?.1.appointments(past).await?);
+    let mut result = signed_in(run).await?;
+    if let Some(person) = person {
+        result = result.only_for(person)?;
+    }
+    output::show(&result, format, &mut io::stdout(), text::appointments)
 }
 
 /// Runs a command that needs a sign-in. If that has ended and somebody is
@@ -590,7 +601,9 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
-        Command::Appointments { all } => appointments(all, country, format).await,
+        Command::Appointments { past, person } => {
+            appointments(past, person.as_deref(), country, format).await
+        }
         Command::Login {
             from: Some(Browser::Firefox),
         } => {

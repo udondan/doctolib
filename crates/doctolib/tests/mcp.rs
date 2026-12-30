@@ -31,7 +31,12 @@ fn answer() -> Value {
             "matchedVisitMotive": { "visitMotiveId": 1, "name": "Kontrolle", "agendaIds": [2] },
         }],
         "data": {
-            "confirmed": [{ "start_date": "2027-01-21T13:30:00.000+01:00" }],
+            "confirmed": [{
+                "start_date": "2027-01-21T13:30:00.000+01:00", "patient": { "first_name": "Mia" },
+            }],
+            "done": [{
+                "start_date": "2020-01-21T13:30:00.000+01:00", "patient": { "first_name": "Max" },
+            }],
             "profile": { "name_with_title": "Dr. Erika Muster" }, "places": [],
             "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
             "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
@@ -163,11 +168,22 @@ async fn describes_tools_that_only_read() {
 async fn lists_own_appointments_with_a_sign_in() {
     let session = Session::with_login("eyJhbGci.x.sig").await;
     let (summary, found) = session.call("doctolib_appointments", json!({})).await;
-    assert_eq!(summary, "1 confirmed, 0 pending, 0 past");
+    assert_eq!(summary, "1 confirmed, 0 pending");
     assert_eq!(
         found["confirmed"][0]["start"],
         "2027-01-21T13:30:00.000+01:00"
     );
+    assert_eq!(found["past"], json!([]));
+    for (input, expected) in [
+        (json!({ "past": true }), "1 past"),
+        (json!({ "past": true, "person": "Max" }), "1 past"),
+        (json!({ "past": true, "person": "Mia" }), "0 past"),
+        (json!({ "person": "Mia" }), "1 confirmed, 0 pending"),
+        (json!({ "person": "Max" }), "0 confirmed, 0 pending"),
+    ] {
+        let (summary, _) = session.call("doctolib_appointments", input).await;
+        assert_eq!(summary, expected);
+    }
 
     let session = Session::start().await;
     let (summary, error) = session.call("doctolib_appointments", json!({})).await;

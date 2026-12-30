@@ -307,38 +307,55 @@ impl Account {
         Ok(session)
     }
 
-    /// The appointments of the account: those to come and the last ones of the
-    /// past, or with `all` every one of the past.
-    pub async fn appointments(&self, all: bool) -> Result<Appointments, Error> {
+    /// The appointments of the account: those to come, or with `past` every one
+    /// of the past instead.
+    pub async fn appointments(&self, past: bool) -> Result<Appointments, Error> {
         let old = self.session.lock().await.fresh();
         let mut session = self.ready().await?;
-        let mut list = match self.list().await {
+        let load = async || {
+            if past {
+                self.past().await
+            } else {
+                self.list().await
+            }
+        };
+        match load().await {
             // Doctolib can end a session earlier.
             Err(Error::LoginRequired) if old => {
                 self.start(&mut session).await?;
-                self.list().await?
+                load().await
             }
-            list => list?,
-        };
+            list => list,
+        }
+    }
+
+    /// Every appointment of the past, in a session that is there.
+    async fn past(&self) -> Result<Appointments, Error> {
+        let mut past = Vec::new();
         let (mut page, mut cursor) = (1, None);
         loop {
             let mut query = vec![("past", "true".to_owned()), ("page", page.to_string())];
             query.extend(cursor.map(|cursor| ("cursor", cursor)));
-            let past = self.http.get::<Answer>(PATH, &query).await?.data;
+            let data = self.http.get::<Answer>(PATH, &query).await?.data;
             // An empty page is the end, whatever else it says.
-            list.more = past.has_next_page == Some(true) && !past.done.is_empty();
-            list.past.extend(self.own(past.done));
-            if !all || !list.more {
+            let more = data.has_next_page == Some(true) && !data.done.is_empty();
+            past.extend(self.own(data.done));
+            if !more {
                 break;
             }
-            cursor = match past.next_cursor {
+            cursor = match data.next_cursor {
                 Some(serde_json::Value::String(cursor)) => Some(cursor),
                 Some(serde_json::Value::Number(cursor)) => Some(cursor.to_string()),
                 _ => None,
             };
             page += u32::from(cursor.is_none());
         }
-        Ok(list)
+        Ok(Appointments {
+            confirmed: Vec::new(),
+            pending: Vec::new(),
+            past,
+            more: false,
+        })
     }
 
     /// The appointments to come, in a session that is there.

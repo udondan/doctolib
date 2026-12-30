@@ -150,8 +150,9 @@ For doctolib.de only.
 
 ```sh
 doctolib login
-doctolib appointments          # upcoming and the most recent past ones
-doctolib appointments --all    # with all past ones
+doctolib appointments             # the upcoming ones
+doctolib appointments --past      # only the past ones
+doctolib appointments --for Mia   # only those of one person of the account
 doctolib logout
 ```
 

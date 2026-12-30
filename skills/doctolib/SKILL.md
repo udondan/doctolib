@@ -67,6 +67,8 @@ Always pass `-o json` for results you parse.
   `appointments` or the user says what happened. After `needs_website`, give the
   user the url. After `not_released`, tell them to discard the open booking on
   doctolib.de.
+- `appointments` shows the upcoming ones, and with `--past` only the past ones.
+  `--for Mia` keeps those of one person of the account.
 - `appointments` shows health data: call it only when the user asks about their
   appointments.
 

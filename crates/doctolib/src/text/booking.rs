@@ -23,7 +23,7 @@ pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyho
         writeln!(out, "No appointments.")?;
     }
     if result.more {
-        writeln!(out, "\nUse --all to show older appointments.")?;
+        writeln!(out, "\nThere are more appointments on the website.")?;
     }
     Ok(())
 }

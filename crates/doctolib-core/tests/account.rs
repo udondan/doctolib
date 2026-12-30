@@ -139,7 +139,7 @@ async fn signs_in_and_lists_the_appointments() {
     assert_eq!(format!("{account:?}"), "Account { .. }");
     let found = account.appointments(false).await.unwrap();
     assert!(found.more);
-    assert_eq!((found.pending.len(), found.past.len()), (0, 1));
+    assert_eq!((found.pending.len(), found.past.len()), (0, 0));
     let [first, second] = &found.confirmed[..] else {
         panic!("two appointments")
     };
@@ -149,6 +149,11 @@ async fn signs_in_and_lists_the_appointments() {
     let url = first.url.as_ref().unwrap();
     assert!(url.ends_with("/zahnmedizin/musterstadt/erika-muster"));
     assert_eq!((&*second.practitioner, &second.patient), ("", &None));
+    for (name, count) in [("mia", 1), ("Muster  Mia", 1), ("Mi", 0), ("Max Muster", 0)] {
+        let found = found.clone().only_for(name).unwrap();
+        assert_eq!(found.confirmed.len(), count, "{name}");
+    }
+    assert!(found.clone().only_for(" ").is_err());
 
     // The session is used again.
     let found = account.appointments(true).await.unwrap();
@@ -157,8 +162,8 @@ async fn signs_in_and_lists_the_appointments() {
         days,
         ["2020-01-04", "2020-01-03", "2020-01-02", "2020-01-01"]
     );
-    assert!(!found.more);
-    assert_eq!(server.count(), 13);
+    assert_eq!((found.confirmed.len(), found.more), (0, false));
+    assert_eq!(server.count(), 11);
 }
 
 #[tokio::test]
@@ -179,7 +184,7 @@ async fn sends_the_cookie_only_to_the_identity_service() {
             assert_eq!(sent, "");
         }
     }
-    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.len(), 5);
 }
 
 #[tokio::test]
@@ -197,9 +202,9 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
     let used = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&refused);
     let server = Server::start(move |parts, body| {
-        // The second time, which is the third request, the session has ended.
+        // The second time, the session has ended.
         if parts.uri.path() == "/account/appointments.json"
-            && count.fetch_add(1, Ordering::Relaxed) == 2
+            && count.fetch_add(1, Ordering::Relaxed) == 1
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
@@ -213,8 +218,8 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
     .await;
     let account = account(&server, Login::Given(token("good", LATER).into()));
     account.appointments(false).await.unwrap();
-    account.appointments(false).await.unwrap();
-    assert_eq!(refused.load(Ordering::Relaxed), 5);
+    account.appointments(true).await.unwrap();
+    assert_eq!(refused.load(Ordering::Relaxed), 6);
     let starts = paths(&server);
     let starts = starts.iter().filter(|path| *path == "/auth/patient_de");
     assert_eq!(starts.count(), 2);
