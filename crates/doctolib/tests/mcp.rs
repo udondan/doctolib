@@ -36,7 +36,8 @@ fn answer() -> Value {
             "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
             "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
         },
-        "availabilities": [{ "slots": ["2027-01-20T09:00:00.000+01:00"] }],
+        // In the future, whenever the tests run.
+        "availabilities": [{ "slots": ["2099-01-20T09:00:00.000+01:00"] }],
     })
 }
 
@@ -193,10 +194,10 @@ async fn finds_the_earliest() {
     let session = Session::start().await;
     let mut query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
     let (summary, found) = session.call("doctolib_earliest", query.clone()).await;
-    assert_eq!(
-        summary,
-        "checked 1, earliest: 2027-01-20T09:00:00.000+01:00"
-    );
+    // The server says that there is one until tomorrow, but names a later one.
+    let expected = "checked 1, earliest: 2099-01-20T09:00:00.000+01:00, others can be earlier";
+    assert_eq!(summary, expected);
+    assert_eq!(found["complete"], false);
     assert_eq!(found["appointments"].as_array().unwrap().len(), 1);
 
     query["from"] = json!("tomorrow");

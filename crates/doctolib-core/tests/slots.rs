@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use axum::Json;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
@@ -11,6 +13,8 @@ use jiff::civil::{Date, date};
 use serde_json::{Value, json};
 
 const DAY: Date = date(2027, 1, 20);
+/// A day in the future, whenever the tests run.
+const FAR: Date = date(2099, 1, 20);
 
 fn answer(parts: &Parts, body: &str) -> Response {
     let query = parts.uri.query().unwrap_or_default();
@@ -42,12 +46,22 @@ fn within(body: &str) -> Option<i64> {
 }
 
 /// Nobody has an appointment until tomorrow, one within 3 days, and two
-/// within 14.
+/// within 14. Within 5 days there is one whose appointment is gone, and
+/// within 6 two without an address.
 fn soon(days: i64) -> Value {
-    let both = [provider(2), provider(1)];
-    let count = [1, 3, 14].iter().position(|window| *window == days);
-    let count = count.unwrap_or(2);
-    json!({ "total": count, "healthcareProviders": both[..count] })
+    let nameless = |id| {
+        let mut provider = provider(id);
+        provider["link"] = Value::Null;
+        provider
+    };
+    let providers = match days {
+        1 => vec![],
+        3 => vec![provider(2)],
+        5 => vec![provider(4)],
+        6 => vec![nameless(2), nameless(1), nameless(2)],
+        _ => vec![provider(2), provider(1)],
+    };
+    json!({ "total": providers.len(), "healthcareProviders": providers })
 }
 
 fn provider(id: u64) -> Value {
@@ -68,11 +82,21 @@ fn page(query: &str) -> Value {
     json!({ "total": 9, "healthcareProviders": providers })
 }
 
+/// Whether a request asks for one of the fixed days, not for today.
+fn fixed(query: &str) -> bool {
+    [DAY, FAR]
+        .iter()
+        .any(|day| query.contains(&day.to_string()))
+}
+
 fn availabilities(query: &str) -> Value {
     let day = |slots: Value| json!({ "date": "2027-01-20", "slots": slots });
     if query.contains("visit_motive_ids=1&") {
         json!({ "availabilities": [day(json!([])), day(json!([]))],
-            "next_slot": "2027-01-25T09:00:00.000+01:00" })
+            "next_slot": "2099-01-25T09:00:00.000+01:00" })
+    } else if query.contains("visit_motive_ids=2&") && !fixed(query) {
+        let time = jiff::Timestamp::now() + Duration::from_hours(48);
+        json!({ "availabilities": [day(json!([time.to_string()]))] })
     } else if query.contains("visit_motive_ids=2&") {
         json!({ "availabilities": [
             day(json!(["2027-01-20T09:00:00.000+01:00", "2027-01-20T10:00:00.000+01:00"])),
@@ -211,7 +235,7 @@ async fn chooses_the_kind_of_appointment() {
 async fn finds_the_earliest_appointments() {
     let server = Server::start(answer).await;
     let client = server.client();
-    let found = client.earliest(&dentists(), 3, Some(DAY)).await.unwrap();
+    let found = client.earliest(&dentists(), 3, Some(FAR)).await.unwrap();
     assert_eq!((found.total, found.checked), (9, 3));
     let shown = found.appointments.iter();
     let shown: Vec<_> = shown
@@ -219,15 +243,15 @@ async fn finds_the_earliest_appointments() {
         .collect();
     assert_eq!(
         shown,
-        [("Praxis 2", "2027-01-20"), ("Praxis 1", "2027-01-25")]
+        [("Praxis 2", "2027-01-20"), ("Praxis 1", "2099-01-25")]
     );
 
     assert_eq!((found.within, found.complete), (None, false));
 
     // The next page has one without appointments and one with a broken time.
-    let found = client.earliest(&dentists(), 4, Some(DAY)).await.unwrap();
+    let found = client.earliest(&dentists(), 4, Some(FAR)).await.unwrap();
     assert_eq!((found.checked, found.appointments.len()), (4, 2));
-    let error = client.earliest(&dentists(), 9, Some(DAY)).await;
+    let error = client.earliest(&dentists(), 9, Some(FAR)).await;
     let error = error.unwrap_err();
     assert!(matches!(error, Error::UnexpectedAnswer { .. }), "{error}");
 }
@@ -270,6 +294,14 @@ async fn starts_with_those_who_have_an_appointment_soon() {
     query.within = Some(1);
     let found = client.earliest(&query, 5, None).await.unwrap();
     assert_eq!((found.checked, found.complete), (0, true));
+    // An appointment that is gone proves nothing.
+    query.within = Some(5);
+    let found = client.earliest(&query, 5, None).await.unwrap();
+    assert_eq!((found.checked, found.complete), (1, false));
+    // Without an address, the calendars tell them apart.
+    query.within = Some(6);
+    let found = client.earliest(&query, 5, None).await.unwrap();
+    assert_eq!((found.checked, found.complete), (2, true));
     for days in [0, 61] {
         query.within = Some(days);
         let error = client.earliest(&query, 1, None).await.unwrap_err();

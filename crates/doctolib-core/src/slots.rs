@@ -1,5 +1,7 @@
 //! Free appointments: of one profile, and the earliest ones at a place.
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -31,6 +33,9 @@ struct Candidates {
     /// How many there are in the last window.
     total: u64,
     within: Option<u32>,
+    /// The first window with anybody.
+    first: Option<u32>,
+    /// Whether everybody in the first window is among them.
     complete: bool,
 }
 
@@ -286,13 +291,19 @@ impl Client {
             }
         }
         found.sort_by_key(|(instant, _)| *instant);
+        // An appointment can be gone since the search. Then somebody of a later
+        // window can be the earliest.
+        let confirmed = candidates.first.is_none_or(|days| {
+            let end = Timestamp::now() + Duration::from_hours(24 * u64::from(days));
+            found.first().is_some_and(|(instant, _)| *instant <= end)
+        });
         Ok(Earliest {
             speciality: candidates.speciality,
             place: candidates.place,
             checked,
             total: candidates.total,
             within: candidates.within,
-            complete: candidates.complete,
+            complete: candidates.complete && confirmed,
             appointments: found.into_iter().map(|(_, found)| found).collect(),
         })
     }
@@ -313,26 +324,28 @@ impl Client {
         let mut page = self.search(&query).await?;
         let (speciality, place) = (page.speciality.clone(), page.place.clone());
         let mut practitioners = Vec::new();
-        let mut complete = None;
+        let mut first = None;
         let mut windows = windows[1..].iter();
         loop {
             let total = page.total;
             let all = self.collect(page, &mut query, check, &mut practitioners);
             let all = all.await?;
             // The first window with anybody has the earliest appointment.
-            if total > 0 && complete.is_none() {
-                complete = Some(all && practitioners.len() <= check);
+            if total > 0 && first.is_none() {
+                first = Some((query.within, all && practitioners.len() <= check));
             }
             let next = windows.next().filter(|_| practitioners.len() < check);
             let Some(next) = next else {
                 practitioners.truncate(check);
+                let (first, complete) = first.unwrap_or((None, true));
                 return Ok(Candidates {
                     speciality,
                     place,
                     practitioners,
                     total,
                     within: query.within,
-                    complete: complete.unwrap_or(true),
+                    first,
+                    complete,
                 });
             };
             // The same search again, without looking up its terms.
@@ -373,6 +386,8 @@ impl Client {
 }
 
 /// Whether two results are the same practitioner in the same practice.
+/// Without an address, the kind of appointment and its calendars tell.
 fn same(a: &SearchResult, b: &SearchResult) -> bool {
-    (&a.url, a.practice_id) == (&b.url, b.practice_id)
+    let known = a.url.is_some() || a.visit_reason == b.visit_reason;
+    known && (&a.url, a.practice_id) == (&b.url, b.practice_id)
 }
