@@ -156,6 +156,11 @@ impl Client {
         let candidates = self.candidates(query, check, windows).await?;
 
         let checked = candidates.practitioners.len();
+        let distances = candidates
+            .practitioners
+            .iter()
+            .filter_map(|one| one.distance);
+        let reach = distances.reduce(f64::max).filter(|_| !candidates.complete);
         let mut found = Vec::new();
         let mut left_out = 0;
         for mut practitioner in candidates.practitioners {
@@ -193,6 +198,7 @@ impl Client {
             reasons: wanted.reasons.clone(),
             hours: hours.then(|| wanted.hours.clone()),
             until: hours.then(|| look.until.saturating_sub(jiff::Span::new().days(1))),
+            reach,
             left_out,
             blocked: candidates.blocked,
             complete: candidates.complete && confirmed,

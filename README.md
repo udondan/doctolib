@@ -118,7 +118,8 @@ doctolib watch remove 1
 `watch add` takes the options of `earliest`, or the address of a profile. The first check
 prints everything it finds. An appointment that was gone and is free again counts as new.
 For a search, it is the first appointment of each practitioner, if that is new or earlier
-than before.
+than before. It checks the 10 nearest who have one in the next 60 days, more with
+`--check`.
 
 `doctolib` does not run in the background. To check regularly, use cron or an agent; no
 sign-in is needed. When nothing is new, the text output is empty, so cron sends no mail:

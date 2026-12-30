@@ -565,6 +565,7 @@ mod tests {
             reasons: Vec::new(),
             hours: None,
             until: None,
+            reach: None,
             left_out: 0,
             blocked: 0,
             complete: false,

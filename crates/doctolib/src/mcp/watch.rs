@@ -21,7 +21,8 @@ struct WatchParams {
     /// `from` and `days` do not count.
     profile: Option<SlotsParams>,
     /// Only appointments up to this day, like `2027-01-31`. Default: 60 days
-    /// from each check.
+    /// from each check, which is also the most for a search. A profile can have
+    /// up to 180 days.
     until: Option<String>,
 }
 

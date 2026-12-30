@@ -53,7 +53,7 @@ pub(crate) struct Watch {
     checked: Option<Timestamp>,
     /// The first time of each profile at the last check, for a search.
     #[serde(default)]
-    firsts: BTreeMap<String, String>,
+    firsts: BTreeMap<String, First>,
     /// All times at the last check, for a profile.
     #[serde(default)]
     times: BTreeSet<String>,
@@ -61,8 +61,19 @@ pub(crate) struct Watch {
     seen_until: Option<Date>,
 }
 
+/// The first time of somebody, and how far away they are in km.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct First {
+    time: String,
+    distance: Option<f64>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Stored {
+    /// The last number that was given. A check that still runs must not take a
+    /// new search for a removed one.
+    #[serde(default)]
+    last: u32,
     watches: Vec<Watch>,
 }
 
@@ -188,9 +199,9 @@ pub(crate) async fn add(
         }
     };
     let mut stored = Stored::load()?;
-    let last = stored.watches.iter().map(|watch| watch.id).max();
+    stored.last += 1;
     let watch = Watch {
-        id: last.unwrap_or_default() + 1,
+        id: stored.last,
         title,
         country,
         what,
@@ -274,10 +285,10 @@ impl Watch {
                 check,
                 block,
             } => {
-                if self.until.is_some() {
-                    let within = query.within.unwrap_or(MAX_WITHIN);
-                    query.within = Some(within.min(days));
-                }
+                // With a number of days, Doctolib names the nearest ones first,
+                // which `earlier` relies on. Without, the soonest ones.
+                let within = query.within.unwrap_or(MAX_WITHIN);
+                query.within = Some(within.min(days));
                 if block {
                     let list = Blocklist::load();
                     let list = list.map_err(|error| Error::InvalidInput(format!("{error:#}")))?;
@@ -300,7 +311,12 @@ impl Watch {
     fn earlier(&mut self, found: Earliest) -> Vec<News> {
         let last = self.until.map(|day| day.to_string());
         let fits = |time: &str| last.as_ref().is_none_or(|last| day(time) <= &**last);
-        let mut firsts = BTreeMap::new();
+        // Others took the place of those farther away than anybody who was
+        // checked. Whoever is nearer and missing has nothing free any more.
+        let mut firsts = std::mem::take(&mut self.firsts);
+        let reach = found.reach.unwrap_or(f64::INFINITY);
+        let before = firsts.clone();
+        firsts.retain(|_, first| first.distance.is_some_and(|km| km > reach));
         let mut new = Vec::new();
         for found in found.appointments {
             let (time, who) = (found.time, found.practitioner);
@@ -308,7 +324,8 @@ impl Watch {
                 continue;
             }
             let key = who.url.clone().unwrap_or_else(|| who.name.clone());
-            if self.firsts.get(&key).is_none_or(|before| time < *before) {
+            let distance = who.distance;
+            if before.get(&key).is_none_or(|before| time < before.time) {
                 new.push(News {
                     time: time.clone(),
                     name: who.name,
@@ -318,7 +335,7 @@ impl Watch {
                     url: who.url,
                 });
             }
-            firsts.insert(key, time);
+            firsts.insert(key, First { time, distance });
         }
         self.firsts = firsts;
         new
@@ -421,10 +438,10 @@ mod tests {
     #[test]
     fn tells_which_practitioners_are_free_earlier() {
         let mut watch = watch(Some(date(2027, 1, 20)));
-        let mut find = |free: &[(&str, u32)]| {
-            let appointments = free.iter().map(|(name, day)| Appointment {
+        let mut find = |reach: Option<f64>, free: &[(&str, f64, u32)]| {
+            let appointments = free.iter().map(|(name, distance, day)| Appointment {
                 time: time(*day),
-                practitioner: somebody((*name).to_owned()),
+                practitioner: somebody(name, *distance),
             });
             let new = watch.earlier(Earliest {
                 speciality: Keyword {
@@ -442,6 +459,7 @@ mod tests {
                 reasons: Vec::new(),
                 hours: None,
                 until: None,
+                reach,
                 left_out: 0,
                 blocked: 0,
                 complete: true,
@@ -450,12 +468,19 @@ mod tests {
             days(&new).join(" ")
         };
         // The last one is after the last day that matters.
-        assert_eq!(find(&[("a", 10), ("b", 12), ("c", 21)]), "10 12");
+        let (a, b) = (("a", 1.0, 10), ("b", 2.0, 12));
+        assert_eq!(find(None, &[a, b, ("c", 3.0, 21)]), "10 12");
         // Later is no news, since only the first one was taken.
-        assert_eq!(find(&[("a", 11), ("b", 12)]), "");
-        assert_eq!(find(&[("a", 10), ("b", 12)]), "10");
-        assert_eq!(find(&[("a", 10)]), "");
-        assert_eq!(find(&[("a", 10), ("b", 12)]), "12");
+        assert_eq!(find(None, &[("a", 1.0, 11), b]), "");
+        assert_eq!(find(None, &[a, b]), "10");
+        assert_eq!(find(None, &[a]), "");
+        assert_eq!(find(None, &[a, b]), "12");
+        // Now only one is checked, so nobody knows about the other.
+        assert_eq!(find(Some(1.0), &[a]), "");
+        assert_eq!(find(None, &[a, b]), "");
+        // The nearer one would have been checked, so nothing was free.
+        assert_eq!(find(Some(2.0), &[b]), "");
+        assert_eq!(find(Some(1.0), &[a]), "10");
     }
 
     fn place() -> Place {
@@ -466,13 +491,13 @@ mod tests {
         .unwrap()
     }
 
-    fn somebody(name: String) -> SearchResult {
+    fn somebody(name: &str, distance: f64) -> SearchResult {
         SearchResult {
-            name,
+            name: name.to_owned(),
             speciality: None,
             gender: None,
             address: Address::default(),
-            distance: None,
+            distance: Some(distance),
             languages: Vec::new(),
             sector: None,
             telehealth: false,

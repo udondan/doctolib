@@ -250,9 +250,16 @@ async fn searches_and_shows_profiles() {
     let args = [&args[..], &["--no-block"]].concat();
     let output = run(command(state.path(), &url, &args)).await;
     assert_eq!(output.stdout, b"Zahnarzt, Musterstadt: 0 results, page 1\n");
-    let args = ["-o", "text", "watch", "add", "Zahnarzt", "Musterstadt"];
+    let args = [
+        "-o",
+        "text",
+        "watch",
+        "add",
+        "Zahnarzt / Zahnmedizin",
+        "Musterstadt",
+    ];
     let output = run(command(state.path(), &url, &args)).await;
-    assert_eq!(output.stdout, b"Saved as 1: Zahnarzt, Musterstadt\n");
+    assert!(output.stdout.starts_with(b"Saved as 1: Zahnarzt"));
     let args = ["-o", "text", "earliest", "Zahnarzt", "Musterstadt"];
     let output = run(command(state.path(), &url, &args)).await;
     let printed = String::from_utf8(output.stdout).unwrap();

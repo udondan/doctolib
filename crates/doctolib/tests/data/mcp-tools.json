@@ -3225,7 +3225,7 @@
           "description": "A search at a place, like the input of `doctolib_earliest`. `from` does\nnot count. Either this or `profile`."
         },
         "until": {
-          "description": "Only appointments up to this day, like `2027-01-31`. Default: 60 days\nfrom each check.",
+          "description": "Only appointments up to this day, like `2027-01-31`. Default: 60 days\nfrom each check, which is also the most for a search. A profile can have\nup to 180 days.",
           "type": [
             "string",
             "null"

@@ -272,7 +272,8 @@ struct WatchArgs {
     search: SearchArgs,
     #[command(flatten)]
     wanted: WantedArgs,
-    /// Only appointments up to this day, e.g. 2027-01-31.
+    /// Only appointments up to this day, e.g. 2027-01-31. Default: 60 days ahead,
+    /// which is also the limit for a search. A profile can have 180 days.
     #[arg(long, value_name = "DAY")]
     until: Option<Date>,
 }
@@ -482,7 +483,9 @@ async fn watched(command: WatchCommand, context: &Context, format: Format) -> an
     let out = &mut io::stdout();
     match command {
         WatchCommand::Add(args) => {
-            let url = Some(args.search.speciality.clone()).filter(|text| text.contains('/'));
+            // A speciality can have a slash too, like `Hautarzt / Dermatologe`.
+            let page = |text: &String| text.starts_with('/') || text.contains("doctolib.");
+            let url = Some(args.search.speciality.clone()).filter(page);
             let own = url.as_deref().and_then(Country::of_url);
             let country = own.unwrap_or(context.country);
             let until = args.until;

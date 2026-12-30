@@ -351,27 +351,35 @@ async fn tells_what_is_new_in_saved_searches() {
     let search = json!({ "search": place });
     let (summary, _) = session.call("doctolib_watch", search.clone()).await;
     assert_eq!(summary, "saved as 1: Zahnarzt, Musterstadt, Kontrolle");
-    let profile = json!({ "profile": { "url": "/x/erika-muster" }, "until": "2026-01-01" });
-    let (summary, _) = session.call("doctolib_watch", profile).await;
+    let mut profile = json!({ "profile": { "url": "/x/erika-muster" } });
+    let (summary, _) = session.call("doctolib_watch", profile.clone()).await;
     assert_eq!(summary, "saved as 2: Dr. Erika Muster, Kontrolle");
+    profile["until"] = json!("2026-01-01");
+    session.call("doctolib_watch", profile).await;
     let (summary, _) = session.call("doctolib_watches", json!({})).await;
-    assert_eq!(summary, "2 saved");
+    assert_eq!(summary, "3 saved");
 
+    // The appointment of the search is too far away.
     let (summary, found) = session.call("doctolib_check_watches", json!({})).await;
-    assert_eq!(summary, "checked 2: 1 new");
-    assert_eq!(found["results"][0]["new"][0]["name"], "Praxis Muster");
-    let one = json!({ "id": 1 });
-    let (summary, _) = session.call("doctolib_check_watches", one.clone()).await;
+    assert_eq!(summary, "checked 3: 1 new");
+    let results = &found["results"];
+    assert_eq!(results[1]["new"][0]["name"], "Dr. Erika Muster");
+    assert_eq!(
+        (&results[1]["over"], &results[2]["over"]),
+        (&json!(false), &json!(true))
+    );
+    let id = json!({ "id": 2 });
+    let (summary, _) = session.call("doctolib_check_watches", id).await;
     assert_eq!(summary, "checked 1: 0 new");
-    let (summary, _) = session.call("doctolib_unwatch", one).await;
-    assert_eq!(summary, "removed 1: Zahnarzt, Musterstadt, Kontrolle");
-
-    // Everything is after its last day, and the blocklist does not count.
-    let mut soon = search.clone();
-    soon["until"] = json!("2098-12-31");
-    soon["search"]["include_blocked"] = json!(true);
-    session.call("doctolib_watch", soon).await;
     let id = json!({ "id": 3 });
+    let (summary, _) = session.call("doctolib_unwatch", id).await;
+    assert_eq!(summary, "removed 3: Dr. Erika Muster, Kontrolle");
+    // Its number is not used again. The blocklist does not count here.
+    let mut all = search.clone();
+    all["search"]["include_blocked"] = json!(true);
+    let (summary, _) = session.call("doctolib_watch", all).await;
+    assert_eq!(summary, "saved as 4: Zahnarzt, Musterstadt, Kontrolle");
+    let id = json!({ "id": 4 });
     let (summary, _) = session.call("doctolib_check_watches", id).await;
     assert_eq!(summary, "checked 1: 0 new");
 

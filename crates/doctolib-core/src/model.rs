@@ -295,6 +295,10 @@ pub struct Earliest {
     /// were asked for. Somebody without a result can have a fitting one later.
     #[schemars(with = "Option<String>")]
     pub until: Option<Date>,
+    /// How far away the farthest one is that was checked, if not everybody was.
+    /// Somebody farther away can be missing for that reason alone.
+    #[serde(skip)]
+    pub reach: Option<f64>,
     /// How many of the checked are left out, since they have no such kind of
     /// appointment, or none for that insurance or for new patients.
     pub left_out: usize,
