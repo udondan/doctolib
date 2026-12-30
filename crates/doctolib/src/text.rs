@@ -216,17 +216,40 @@ fn closed_to_new(reason: &VisitReason) -> Option<String> {
     (!names.is_empty()).then(|| format!("no new patients ({})", names.join(", ")))
 }
 
-/// The ages that a kind of appointment is for, like `up to 18 years`.
+/// The ages that a kind of appointment is for, like `up to 18 years`. They can
+/// differ between the insurances.
 fn ages(reason: &VisitReason) -> Option<String> {
+    let known = |name: &&str| {
+        let all = &reason.insurances;
+        all.is_empty() || all.iter().any(|one| one == name)
+    };
+    let names = [Insurance::Public, Insurance::Private].map(Insurance::name);
+    let names = names.into_iter().filter(known);
+    let ages: Vec<_> = names.map(|name| (name, ages_with(reason, name))).collect();
+    let (_, first) = ages.first()?;
+    if ages.iter().all(|(_, text)| text == first) {
+        return first.clone();
+    }
+    let ages = ages.iter().filter_map(|(name, text)| {
+        let text = text.as_ref()?;
+        Some(format!("{text} ({name})"))
+    });
+    Some(ages.collect::<Vec<_>>().join(", "))
+}
+
+/// The ages for patients with one insurance.
+fn ages_with(reason: &VisitReason, insurance: &str) -> Option<String> {
+    let applies = |limit: &&AgeLimit| limit.insurance.as_deref().is_none_or(|i| i == insurance);
+    let limits: Vec<_> = reason.ages.iter().filter(applies).collect();
     let every = |limit: &&AgeLimit| {
         let mut ids = reason.agenda_ids.iter();
         ids.all(|id| limit.agenda_ids.contains(id))
     };
-    if !reason.ages.iter().all(|limit| every(&limit)) {
+    if !limits.iter().all(every) {
         return Some("age limits in some calendars".to_owned());
     }
-    let from = reason.ages.iter().filter_map(|limit| limit.from_months);
-    let to = reason.ages.iter().filter_map(|limit| limit.to_months);
+    let from = limits.iter().filter_map(|limit| limit.from_months);
+    let to = limits.iter().filter_map(|limit| limit.to_months);
     let from = from.max().map(|months| match months % 12 {
         0 => format!("from {} years", months / 12),
         _ => format!("from {months} months"),
@@ -496,6 +519,19 @@ mod tests {
         assert_eq!(ages(&reason).as_deref(), Some(expected));
         reason.ages = vec![limit(2, None, Some(227)), limit(2, None, Some(300))];
         assert_eq!(ages(&reason).as_deref(), Some("up to 18 years"));
+        // Only for one insurance, and different for both.
+        let only = |insurance: &str, from| AgeLimit {
+            insurance: Some(insurance.into()),
+            ..limit(2, Some(from), None)
+        };
+        reason.ages = vec![only("public", 216)];
+        let expected = "from 18 years (public)";
+        assert_eq!(ages(&reason).as_deref(), Some(expected));
+        reason.ages.push(only("private", 72));
+        let expected = "from 18 years (public), from 6 years (private)";
+        assert_eq!(ages(&reason).as_deref(), Some(expected));
+        reason.insurances = vec!["private".into()];
+        assert_eq!(ages(&reason).as_deref(), Some("from 6 years"));
         reason.agenda_ids.push(3);
         let expected = "age limits in some calendars";
         assert_eq!(ages(&reason).as_deref(), Some(expected));
