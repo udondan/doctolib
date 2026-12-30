@@ -1,16 +1,15 @@
 //! Free appointments: of one profile, and the earliest ones at a place.
 
-use std::time::Duration;
+mod earliest;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
 
-use crate::model::{
-    Appointment, Earliest, Keyword, Place, ProfileDetails, ReasonName, Search, SearchResult, Slots,
-    VisitReason,
-};
-use crate::{Client, Country, Error, SearchQuery};
+pub use earliest::Wanted;
+
+use crate::model::{ProfileDetails, ReasonName, Slots, VisitReason};
+use crate::{Client, Country, Error};
 
 const PATH: &str = "/availabilities.json";
 
@@ -18,26 +17,6 @@ const PATH: &str = "/availabilities.json";
 const DAYS: std::ops::RangeInclusive<u32> = 1..=15;
 /// The least number of days it accepts.
 const MIN_DAYS: u32 = 2;
-/// The most practitioners [`Client::earliest`] checks.
-const MAX_CHECK: usize = 50;
-
-/// The days within which [`Client::earliest`] looks for appointments, one
-/// after the other, and then everybody.
-const SOON: [Option<u32>; 4] = [Some(1), Some(3), Some(14), None];
-
-/// Whom [`Client::earliest`] checks.
-struct Candidates {
-    speciality: Keyword,
-    place: Place,
-    practitioners: Vec<SearchResult>,
-    /// How many there are in the last window.
-    total: u64,
-    within: Option<u32>,
-    /// The first window with anybody.
-    first: Option<u32>,
-    /// Whether everybody in the first window is among them.
-    complete: bool,
-}
 
 /// The kind of insurance of the patient.
 #[derive(
@@ -75,6 +54,8 @@ pub struct SlotsQuery {
     /// if there is only one.
     pub reason: Option<String>,
     pub insurance: Option<Insurance>,
+    /// Whether to list only what new patients of the practice can book.
+    pub new_patient: bool,
     /// The first day. Default today.
     pub from: Option<Date>,
     /// The number of days, 1 to 15.
@@ -148,7 +129,10 @@ pub(crate) fn choose<'a>(
         let insured = query
             .insurance
             .is_none_or(|insurance| insured(reason, insurance));
-        insured && practice.is_none_or(|id| reason.practice_ids.contains(&id))
+        let open = !reason
+            .calendars(query.insurance, query.new_patient)
+            .is_empty();
+        insured && open && practice.is_none_or(|id| reason.practice_ids.contains(&id))
     };
     let all: Vec<&VisitReason> = profile.visit_reasons.iter().filter(bookable).collect();
     let text = query.reason.as_deref().unwrap_or_default();
@@ -188,7 +172,7 @@ pub(crate) fn practice_in(url: &str) -> Option<u64> {
 }
 
 /// Whether a kind of appointment can be booked with an insurance.
-fn insured(reason: &VisitReason, insurance: Insurance) -> bool {
+pub(crate) fn insured(reason: &VisitReason, insurance: Insurance) -> bool {
     reason.insurances.is_empty() || reason.insurances.iter().any(|i| i == insurance.name())
 }
 
@@ -200,22 +184,6 @@ impl Client {
             return Err(Error::InvalidInput(message.to_owned()));
         }
         Ok(())
-    }
-
-    /// Whether the kind of appointment of a search result can be booked with
-    /// an insurance. Only the profile tells; the search does not. What no
-    /// profile confirms does not count.
-    async fn accepts(&self, result: &SearchResult, insurance: Insurance) -> Result<bool, Error> {
-        let Some(url) = &result.url else {
-            return Ok(false);
-        };
-        let profile = match self.profile(url).await {
-            Err(Error::NotFound(_) | Error::Gone(_)) => return Ok(false),
-            profile => profile?,
-        };
-        let id = result.visit_reason.as_ref().map(|reason| reason.id);
-        let mut reasons = profile.visit_reasons.iter();
-        Ok(reasons.any(|reason| Some(reason.id) == id && insured(reason, insurance)))
     }
 
     /// Today at the practices.
@@ -265,7 +233,7 @@ impl Client {
     ) -> Result<Slots, Error> {
         let calendars = Calendars {
             reason: reason.id,
-            agendas: &reason.agenda_ids,
+            agendas: &reason.calendars(query.insurance, query.new_patient),
             practices: match &practice {
                 Some(practice) => std::slice::from_ref(practice),
                 None => &reason.practice_ids,
@@ -293,163 +261,4 @@ impl Client {
             url: profile.url.clone(),
         })
     }
-
-    /// The earliest free appointments, the earliest first, from today or
-    /// `from` on. Checks at most `check` practitioners.
-    ///
-    /// Starts with those who have an appointment soon, unless the query or
-    /// `from` says otherwise. With an insurance, it leaves out the
-    /// appointments that cannot be booked with it, which takes another request
-    /// for each practitioner with a free one.
-    pub async fn earliest(
-        &self,
-        query: &SearchQuery,
-        check: usize,
-        from: Option<Date>,
-        insurance: Option<Insurance>,
-    ) -> Result<Earliest, Error> {
-        self.check_insurance(insurance)?;
-        if !(1..=MAX_CHECK).contains(&check) {
-            let message = format!("the number of practitioners must be 1 to {MAX_CHECK}");
-            return Err(Error::InvalidInput(message));
-        }
-        let today = self.today();
-        let from = from.unwrap_or(today);
-        let windows = match query.within {
-            Some(_) => &[query.within][..],
-            None if from > today => &[None],
-            None => &SOON,
-        };
-        let candidates = self.candidates(query, check, windows).await?;
-
-        let checked = candidates.practitioners.len();
-        let mut found = Vec::new();
-        let mut not_insured = 0;
-        for practitioner in candidates.practitioners {
-            let Some(reason) = &practitioner.visit_reason else {
-                continue;
-            };
-            let calendars = Calendars {
-                reason: reason.id,
-                agendas: &reason.agenda_ids,
-                practices: practitioner.practice_id.as_slice(),
-                insurance,
-            };
-            let answer = self.availabilities(&calendars, from, MIN_DAYS).await?;
-            let slots = answer.availabilities.into_iter().flat_map(|day| day.slots);
-            let Some(time) = slots.map(Slot::time).next().or(answer.next_slot) else {
-                continue;
-            };
-            if let Some(insurance) = insurance
-                && !self.accepts(&practitioner, insurance).await?
-            {
-                not_insured += 1;
-                continue;
-            }
-            found.push((instant(&time)?, Appointment { time, practitioner }));
-        }
-        found.sort_by_key(|(instant, _)| *instant);
-        // An appointment can be gone since the search. Then somebody of a later
-        // window can be the earliest.
-        let confirmed = candidates.first.is_none_or(|days| {
-            let end = Timestamp::now() + Duration::from_hours(24 * u64::from(days));
-            found.first().is_some_and(|(instant, _)| *instant <= end)
-        });
-        Ok(Earliest {
-            speciality: candidates.speciality,
-            place: candidates.place,
-            checked,
-            total: candidates.total,
-            within: candidates.within,
-            gender: query.gender,
-            insurance,
-            not_insured,
-            complete: candidates.complete && confirmed,
-            appointments: found.into_iter().map(|(_, found)| found).collect(),
-        })
-    }
-
-    /// The practitioners to check: those of the first window, then those
-    /// that further windows add, until there are `check`.
-    async fn candidates(
-        &self,
-        query: &SearchQuery,
-        check: usize,
-        windows: &[Option<u32>],
-    ) -> Result<Candidates, Error> {
-        let mut query = SearchQuery {
-            within: windows[0],
-            page: 1,
-            ..query.clone()
-        };
-        let mut page = self.search_everybody(&query).await?;
-        let (speciality, place) = (page.speciality.clone(), page.place.clone());
-        let mut practitioners = Vec::new();
-        let mut first = None;
-        let mut windows = windows[1..].iter();
-        loop {
-            let total = page.total;
-            let all = self.collect(page, &mut query, check, &mut practitioners);
-            let all = all.await?;
-            // The first window with anybody has the earliest appointment.
-            if first.is_none() && !(all && practitioners.is_empty()) {
-                first = Some((query.within, all && practitioners.len() <= check));
-            }
-            let next = windows.next().filter(|_| practitioners.len() < check);
-            let Some(next) = next else {
-                practitioners.truncate(check);
-                let (first, complete) = first.unwrap_or((None, true));
-                return Ok(Candidates {
-                    speciality,
-                    place,
-                    practitioners,
-                    total,
-                    within: query.within,
-                    first,
-                    complete,
-                });
-            };
-            // The same search again, without looking up its terms.
-            query.within = *next;
-            query.page = 1;
-            page = self.search_keyword(&speciality, &place, &query).await?;
-        }
-    }
-
-    /// Adds the practitioners of `page` and the pages after it, until there
-    /// are `check`. Returns whether these were all pages.
-    async fn collect(
-        &self,
-        mut page: Search,
-        query: &mut SearchQuery,
-        check: usize,
-        practitioners: &mut Vec<SearchResult>,
-    ) -> Result<bool, Error> {
-        let mut read = 0;
-        loop {
-            let count = page.results.len() as u64;
-            read += count;
-            for result in page.results {
-                // Somebody of an earlier window comes again in a later one.
-                let new = !practitioners.iter().any(|known| same(known, &result));
-                if new && query.fits(&result) {
-                    practitioners.push(result);
-                }
-            }
-            let all = read >= page.total;
-            if all || count == 0 || practitioners.len() >= check {
-                return Ok(all);
-            }
-            query.page += 1;
-            let (speciality, place) = (page.speciality, page.place);
-            page = self.search_keyword(&speciality, &place, query).await?;
-        }
-    }
-}
-
-/// Whether two results are the same practitioner in the same practice.
-/// Without an address, the kind of appointment and its calendars tell.
-fn same(a: &SearchResult, b: &SearchResult) -> bool {
-    let known = a.url.is_some() || a.visit_reason == b.visit_reason;
-    known && (&a.url, a.practice_id) == (&b.url, b.practice_id)
 }

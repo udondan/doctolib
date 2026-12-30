@@ -22,7 +22,7 @@ use crate::http::Reply;
 use crate::model::{
     Address, Appointments, BookingPlan, OwnAppointment, ProfileDetails, ReasonName, VisitReason,
 };
-use crate::slots::{choose, instant, practice_in};
+use crate::slots::{choose, instant, insured, practice_in};
 use crate::{Client, Country, Error, Insurance, SlotsQuery};
 
 const DRAFT: &str = "/online_booking/draft.json";
@@ -239,6 +239,7 @@ impl Account {
             url: order.url.clone(),
             reason: order.reason.clone(),
             insurance: order.insurance,
+            new_patient: !order.known,
             from: Some(day),
             days: 1,
         };
@@ -262,6 +263,12 @@ impl Account {
         }
 
         let insurance = person.insurance(order);
+        // The insurance in the account can be another one than the search had.
+        let agendas = reason.calendars(insurance, !order.known);
+        if agendas.is_empty() || insurance.is_some_and(|own| !insured(reason, own)) {
+            let message = "the insurance in your account cannot book this kind of appointment";
+            return Err(Error::InvalidInput(message.to_owned()));
+        }
         let body = json!({
             "source_action": "profile",
             "start_date": time,
@@ -269,7 +276,7 @@ impl Account {
             "insurance_sector": insurance.map(Insurance::name),
             "visit_motive_ids": [reason.id],
             "new_patient": !order.known,
-            "agenda_ids": reason.agenda_ids,
+            "agenda_ids": agendas,
             "practice_ids": [practice],
             "master_patient_uuid": person.uuid,
         });

@@ -54,6 +54,8 @@ enum Case {
     /// Two practices, with different times, or with the same.
     TwoPlaces,
     SameTime,
+    /// The appointment is only for public insurance.
+    PublicOnly,
     /// The session ends.
     Expired,
     /// A draft of the user is open already.
@@ -177,7 +179,8 @@ fn profile(case: Case) -> Response {
                 { "address": "Musterweg 2", "practice_ids": [4] },
                 { "address": "Musterweg 1", "practice_ids": [3] },
             ],
-            "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
+            "visit_motives": [{ "id": 1, "name": "Kontrolle", "configurations":
+                (case == Case::PublicOnly).then(|| json!([{ "insurance": "public" }])) }],
             "agendas": if matches!(case, Case::TwoPlaces | Case::SameTime) {
                 json!([
                     { "id": 2, "practice_id": 3, "visit_motive_ids": [1] },
@@ -393,6 +396,21 @@ async fn names_the_practice_of_the_time() {
     let error = doctolib.account().reserve(&client, &order).await;
     let error = error.unwrap_err().to_string();
     assert!(error.contains("?pid=practice-"), "{error}");
+    assert_eq!(doctolib.state(), (false, false, 0));
+}
+
+#[tokio::test]
+async fn checks_the_insurance_in_the_account() {
+    let doctolib = Doctolib::start(Case::PublicOnly).await;
+    let (client, account) = (doctolib.server.client(), doctolib.account());
+    let mut order = order();
+    order.insurance = None;
+    order.person = Some("Mia".to_owned());
+    let error = account.reserve(&client, &order).await.unwrap_err();
+    assert!(
+        error.to_string().contains("insurance in your account"),
+        "{error}"
+    );
     assert_eq!(doctolib.state(), (false, false, 0));
 }
 

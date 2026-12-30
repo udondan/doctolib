@@ -32,6 +32,11 @@ Always pass `-o json` for results you parse.
 - `--language en` and `--telehealth` filter `search` and `earliest`.
 - `--insurance public` (gesetzlich) or `private` limits `slots` and `earliest` to what can be
   booked with it, in Germany.
+- `earliest` looks at the kind of appointment that Doctolib picks, often a special
+  one like Botox. For a normal consultation add `--reason Sprechstunde`, which
+  finds kinds with that word in their name and can be repeated.
+- `--new` limits `slots` and `earliest` to what a new patient of the practice can
+  book. Many consultations are closed to them, so ask the user if you do not know.
 - The user can have settings for country, insurance, languages, place and
   sectors: `doctolib -o json config` shows them. They apply when an option is
   missing; tell the user when they limit a search. `--no-config` ignores them.

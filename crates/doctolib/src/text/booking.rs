@@ -2,10 +2,50 @@
 
 use std::io::Write;
 
-use doctolib_core::model::{BookingPlan, OwnAppointment};
+use doctolib_core::model::{Appointments, BookingPlan, OwnAppointment};
 
-use super::{address, clean, join, minute, own, price};
+use super::{address, clean, join, minute, price};
 use crate::booking::Canceled;
+
+pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyhow::Result<()> {
+    let lists = [
+        ("confirmed", &result.confirmed),
+        ("pending", &result.pending),
+        ("past", &result.past),
+    ];
+    for (title, list) in lists.iter().filter(|(_, list)| !list.is_empty()) {
+        writeln!(out, "{title}:")?;
+        for found in *list {
+            own(found, out)?;
+        }
+    }
+    if lists.iter().all(|(_, list)| list.is_empty()) {
+        writeln!(out, "no appointments")?;
+    }
+    if result.more {
+        writeln!(out, "Doctolib has more appointments than these")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
+    let canceled = if found.canceled { ", canceled" } else { "" };
+    writeln!(out, "\n  {}{canceled}", minute(&found.start))?;
+    let who = join(&[Some(&found.practitioner), found.speciality.as_deref()]);
+    writeln!(out, "  {who}")?;
+    for (label, value) in [
+        ("substitute: ", &found.substitute),
+        ("", &found.visit_reason),
+        ("for ", &found.patient),
+        ("number ", &found.id),
+        ("", &found.url),
+    ] {
+        if let Some(value) = value {
+            writeln!(out, "    {label}{}", clean(value))?;
+        }
+    }
+    Ok(())
+}
 
 /// What would be booked.
 pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<()> {

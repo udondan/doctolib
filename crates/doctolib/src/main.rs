@@ -21,7 +21,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::{
     Account, CANCEL_REASONS, Client, Config, Country, Error, Keychain, Login, Order, SECTORS,
-    SearchQuery, SlotsQuery,
+    SearchQuery, SlotsQuery, Wanted,
 };
 use jiff::civil::Date;
 
@@ -100,6 +100,9 @@ enum Command {
         /// Only what can be booked with this kind of insurance, in Germany.
         #[arg(long, value_enum)]
         insurance: Option<Insurance>,
+        /// Only what you can book as a new patient of the practice.
+        #[arg(long = "new")]
+        new_patient: bool,
         /// The first day, like 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
@@ -116,10 +119,18 @@ enum Command {
     Earliest {
         #[command(flatten)]
         search: SearchArgs,
+        /// Only kinds of appointments with this in their name, as whole words,
+        /// like `Sprechstunde`. Can be repeated. Default: the kind that
+        /// Doctolib picks, which can be a special one.
+        #[arg(long = "reason", value_name = "NAME")]
+        reasons: Vec<String>,
         /// Only what can be booked with this kind of insurance, in Germany.
         /// Takes about twice as long.
         #[arg(long, value_enum)]
         insurance: Option<Insurance>,
+        /// Only what you can book as a new patient of the practice.
+        #[arg(long = "new")]
+        new_patient: bool,
         /// How many practitioners to check, 1 to 50.
         #[arg(long, default_value_t = 10)]
         check: usize,
@@ -453,6 +464,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             url,
             reason,
             insurance,
+            new_patient,
             from,
             days,
         } => {
@@ -465,6 +477,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
                 url,
                 reason,
                 insurance,
+                new_patient,
                 from,
                 days,
             };
@@ -473,7 +486,9 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         }
         Command::Earliest {
             search,
+            reasons,
             insurance,
+            new_patient,
             check,
             from,
         } => {
@@ -482,7 +497,12 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let insurance = context.settings.insurance(insurance, country, &mut used);
             context.note(&used, format);
             let client = client(country)?;
-            let result = client.earliest(&query, check, from, insurance).await?;
+            let wanted = Wanted {
+                reasons,
+                insurance,
+                new_patient,
+            };
+            let result = client.earliest(&query, check, from, &wanted).await?;
             output::show(&result, format, out, text::earliest)
         }
         Command::Profile { url } => {
@@ -490,8 +510,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             output::show(&result, format, out, text::profile)
         }
         Command::Appointments => {
-            let (_, account) = account(country)?;
-            let result = account.appointments().await?;
+            let result = account(country)?.1.appointments().await?;
             output::show(&result, format, out, text::appointments)
         }
         Command::Login {
