@@ -8,7 +8,7 @@ use doctolib_core::model::{Address, OwnAppointment};
 use doctolib_core::{Account, Client, Error, Order, Reservation};
 use serde::Serialize;
 
-use crate::text;
+use crate::{terminal, text};
 
 /// A canceled appointment, as output.
 #[derive(Debug, Serialize)]
@@ -16,31 +16,13 @@ pub(crate) struct Canceled {
     pub(crate) canceled: OwnAppointment,
 }
 
-fn is_yes(answer: &str) -> bool {
-    let answer = answer.trim().to_lowercase();
-    ["y", "yes", "j", "ja"].contains(&answer.as_str())
-}
-
-/// Reads a line from stdin after a question. `None` after an interrupt.
-async fn read(question: &str) -> anyhow::Result<Option<String>> {
-    eprint!("\n{question} ");
-    io::stderr().flush()?;
-    // Not a task of the runtime, which would wait for it at the end.
-    let (send, answer) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let mut answer = String::new();
-        let _ = send.send(io::stdin().read_line(&mut answer).map(|_| answer));
-    });
-    tokio::select! {
-        answer = answer => Ok(Some(answer??)),
-        _ = tokio::signal::ctrl_c() => Ok(None),
-    }
-}
-
 /// Asks. No answer and an interrupt count as no.
 async fn ask(question: &str, yes: bool) -> anyhow::Result<bool> {
     let question = format!("{question} [y/N]");
-    Ok(yes || read(&question).await?.is_some_and(|answer| is_yes(&answer)))
+    Ok(yes
+        || terminal::ask(&question)
+            .await?
+            .is_some_and(|answer| terminal::is_yes(&answer)))
 }
 
 /// Reserves the appointment. `None` after an interrupt, which gives it back.
@@ -77,9 +59,9 @@ pub(crate) async fn book(
     let missing =
         |error: &anyhow::Error| matches!(error.downcast_ref(), Some(Error::AddressMissing)) && !yes;
     if reserved.as_ref().is_err_and(missing) {
-        let question = "The practice wants the address of the patient, and the account at \
-                        Doctolib has none.\nAddress, like \"Musterweg 1, 12345 Musterstadt\":";
-        let answer = read(question).await?.unwrap_or_default();
+        let question = "This practice requires the patient's address, but your Doctolib account \
+                        has none.\nAddress (e.g. Musterweg 1, 12345 Musterstadt):";
+        let answer = terminal::ask(question).await?.unwrap_or_default();
         if let Some(address) = Address::parse(&answer) {
             let order = Order {
                 address: Some(address),
@@ -98,7 +80,7 @@ pub(crate) async fn book(
         return Ok(Some(account.confirm(reservation).await?));
     }
     account.release().await?;
-    eprintln!("\nnothing is booked, the reservation is given back");
+    eprintln!("\nNothing was booked. The time slot has been released.");
     Ok(None)
 }
 
@@ -114,29 +96,14 @@ pub(crate) async fn cancel(
     show(|out| text::own(&own, out))?;
     let start: jiff::Timestamp = own.start.parse().context("the time is not readable")?;
     if start.duration_since(jiff::Timestamp::now()).as_hours() < 48 {
-        eprintln!("  It is in less than 48 hours, which the practice can charge for.");
+        eprintln!("  This appointment is in less than 48 hours. The practice may charge a fee.");
     }
     if !ask("Cancel this appointment?", yes).await? {
-        eprintln!("\nnothing is canceled");
+        eprintln!("\nNothing was canceled.");
         return Ok(None);
     }
     let id = own.id.as_deref().context("the appointment has no number")?;
     account.cancel(id, reason, message).await?;
     own.canceled = true;
     Ok(Some(Canceled { canceled: own }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn needs_a_clear_yes() {
-        for answer in ["y\n", " YES ", "j", "Ja\n"] {
-            assert!(is_yes(answer), "{answer}");
-        }
-        for answer in ["", "\n", "n", "yeah", "yes no"] {
-            assert!(!is_yes(answer), "{answer}");
-        }
-    }
 }

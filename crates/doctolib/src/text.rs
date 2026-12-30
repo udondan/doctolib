@@ -38,9 +38,9 @@ pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()
     }
     let times = body.status == "slot_taken";
     let hint = if times {
-        "Free on that day:"
+        "Free times on that day:"
     } else {
-        "Choose one with --reason and its number:"
+        "Choose one by its number with --reason:"
     };
     writeln!(out, "\n{hint}")?;
     for candidate in &body.candidates {
@@ -56,7 +56,7 @@ pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()
 
 pub(crate) fn keywords(result: &Keywords, out: &mut impl Write) -> anyhow::Result<()> {
     if result.keywords.is_empty() && result.profiles.is_empty() {
-        writeln!(out, "nothing found")?;
+        writeln!(out, "No results.")?;
     }
     for keyword in &result.keywords {
         writeln!(out, "{}  {}", clean(&keyword.slug), clean(&keyword.name))?;
@@ -118,7 +118,7 @@ fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()
         Some(reason) => {
             let regulars = (reason.new_patients == Some(false)).then_some("no new patients");
             let details = join(&[Some(&reason.name), price(reason.price).as_deref(), regulars]);
-            writeln!(out, "  books: {details}")?;
+            writeln!(out, "  appointment type: {details}")?;
         }
         None => writeln!(out, "  no online booking")?,
     }
@@ -143,14 +143,14 @@ pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> 
     if result.slots.is_empty() {
         let (from, days) = (result.from, result.days);
         let why = if result.not_yet_open {
-            "not open for booking yet"
+            "booking not open yet"
         } else {
-            "nothing free"
+            "no free appointments"
         };
-        writeln!(out, "  {why} from {from} for {days} days")?;
+        writeln!(out, "  {why} in the {days} days from {from}")?;
     }
     if let Some(next) = &result.next_slot {
-        writeln!(out, "  next: {}", minute(next))?;
+        writeln!(out, "  next free appointment: {}", minute(next))?;
     }
     writeln!(out, "  {}", result.url)?;
     Ok(())
@@ -166,7 +166,7 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     };
     writeln!(out, "{speciality}, {place}: checked {checked} of {who}")?;
     if let Some(gender) = result.gender {
-        writeln!(out, "only {}, out of these", gender.name())?;
+        writeln!(out, "Showing {} practitioners only.", gender.name())?;
     }
     let who = [
         result.new_patient.then(|| "new patients".to_owned()),
@@ -183,10 +183,10 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     ];
     let only = join(&only.each_ref().map(|part| Some(&**part)));
     if !only.is_empty() {
-        writeln!(out, "only {only}: {} left out", result.left_out)?;
+        writeln!(out, "Filter: {only} ({} without a match)", result.left_out)?;
     }
     if !result.complete {
-        let hint = "others can have earlier appointments, check more with --check";
+        let hint = "Others may have earlier appointments. Use --check to check more.";
         writeln!(out, "{hint}")?;
     }
     for found in &result.appointments {
@@ -194,26 +194,27 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
         practitioner(&found.practitioner, out)?;
     }
     if result.appointments.is_empty() {
-        writeln!(out, "no free appointments")?;
+        writeln!(out, "No free appointments.")?;
     }
     Ok(())
 }
 
-pub(crate) fn signed_in(result: &SignedIn, out: &mut impl Write) -> anyhow::Result<()> {
-    match result.until {
-        Some(until) => writeln!(out, "signed in, at least until {until}")?,
-        None => writeln!(out, "signed in")?,
-    }
+pub(crate) fn signed_in(_: &SignedIn, out: &mut impl Write) -> anyhow::Result<()> {
+    writeln!(out, "Signed in.")?;
     Ok(())
 }
 
 pub(crate) fn signed_out(result: &SignedOut, out: &mut impl Write) -> anyhow::Result<()> {
     let text = if result.removed {
-        "removed the sign-in from the keychain"
+        "Signed out."
     } else {
-        "nobody was signed in"
+        "You were not signed in."
     };
     writeln!(out, "{text}")?;
+    if result.password_removed {
+        let text = "Removed the saved email and password from the keychain.";
+        writeln!(out, "{text}")?;
+    }
     Ok(())
 }
 
@@ -303,7 +304,7 @@ mod tests {
         };
         let mut out = Vec::new();
         keywords(&result, &mut out).unwrap();
-        assert_eq!(out, b"nothing found\n");
+        assert_eq!(out, b"No results.\n");
     }
 
     fn printed(write: impl FnOnce(&mut Vec<u8>) -> anyhow::Result<()>) -> String {
@@ -394,7 +395,7 @@ mod tests {
              \nDr. Erika Muster, Zahnärztin\n  Musterweg 1, 12345 Musterstadt\n  \
              languages: de, en\n  \
              sector: contracted 1\n  \
-             books: Kontrolle, 35 EUR, no new patients\n  \
+             appointment type: Kontrolle, 35 EUR, no new patients\n  \
              https://www.doctolib.de/x\n\
              \nPraxis Beispiel\n  no online booking\n"
         );
@@ -434,13 +435,13 @@ mod tests {
         result.next_slot = Some("2027-02-01T08:00:00.000+01:00".into());
         assert_eq!(
             print(&result),
-            "nothing free from 2027-01-20 for 7 days\n  next: 2027-02-01 08:00"
+            "no free appointments in the 7 days from 2027-01-20\n  next free appointment: 2027-02-01 08:00"
         );
         result.next_slot = None;
         result.not_yet_open = true;
         assert_eq!(
             print(&result),
-            "not open for booking yet from 2027-01-20 for 7 days"
+            "booking not open yet in the 7 days from 2027-01-20"
         );
     }
 
@@ -464,12 +465,15 @@ mod tests {
             }],
         };
         let text = printed(|out| earliest(&result, out));
-        let start = "Zahnarzt, Musterstadt: checked 10 of 20\nothers can have earlier \
-                     appointments, check more with --check\n\n2027-01-21 13:30\nDr. Erika Muster";
+        let start = "Zahnarzt, Musterstadt: checked 10 of 20\nOthers may have earlier \
+                     appointments. Use --check to check more.\n\n2027-01-21 13:30\nDr. Erika Muster";
         assert!(text.starts_with(start), "{text}");
         result.appointments.clear();
         let text = printed(|out| earliest(&result, out));
-        assert!(text.ends_with("--check\nno free appointments\n"), "{text}");
+        assert!(
+            text.ends_with("check more.\nNo free appointments.\n"),
+            "{text}"
+        );
         result.complete = true;
         result.within = Some(3);
         result.gender = Some(doctolib_core::Gender::Male);
@@ -478,14 +482,15 @@ mod tests {
         result.left_out = 2;
         let text = printed(|out| earliest(&result, out));
         let expected = "checked 10 of 20 with an appointment within 3 days\n\
-                        only male, out of these\n\
-                        only for new patients with public insurance: 2 left out\nno free appointments\n";
+                        Showing male practitioners only.\n\
+                        Filter: for new patients with public insurance (2 without a match)\n\
+                        No free appointments.\n";
         assert!(text.ends_with(expected), "{text}");
         result.insurance = None;
         result.new_patient = false;
         result.reasons = vec!["Sprechstunde".into()];
         let text = printed(|out| earliest(&result, out));
-        let expected = "\nonly Sprechstunde: 2 left out\n";
+        let expected = "\nFilter: Sprechstunde (2 without a match)\n";
         assert!(text.contains(expected), "{text}");
     }
 
@@ -494,14 +499,14 @@ mod tests {
         let print = |found: doctolib_core::Error| printed(|out| error(&found.body(), out));
         let candidates = vec!["1 Kontrolle".into(), "2 Schmerzen".into()];
         let text = print(doctolib_core::Error::AmbiguousReason { candidates });
-        let end = "choose one\n\nChoose one with --reason and its number:\n  1 Kontrolle\n  \
+        let end = "several appointment types match\n\nChoose one by its number with --reason:\n  1 Kontrolle\n  \
                    2 Schmerzen\n";
         assert!(text.ends_with(end), "{text}");
         let candidates = vec!["2027-01-21T13:30:00.000+01:00".into()];
         let text = print(doctolib_core::Error::SlotTaken { candidates });
         assert_eq!(
             text,
-            "error: that time is not free\n\nFree on that day:\n  2027-01-21 13:30\n"
+            "error: that time is not available\n\nFree times on that day:\n  2027-01-21 13:30\n"
         );
     }
 
@@ -584,25 +589,29 @@ mod tests {
         };
         assert_eq!(
             printed(|out| appointments(&result, out)),
-            "confirmed:\n\n  2027-01-21 13:30, canceled\n  Dr. Erika Muster, Zahnärztin\n    \
+            "Confirmed:\n\n  2027-01-21 13:30, canceled\n  Dr. Erika Muster, Zahnärztin\n    \
              substitute: Dr. Max Beispiel\n    Kontrolle\n    for Mia Muster\n    \
-             https://www.doctolib.de/x\n\nthere are older ones, see them with --all\n"
+             https://www.doctolib.de/x\n\nUse --all to show older appointments.\n"
         );
         result.confirmed.clear();
         result.more = false;
         let text = printed(|out| appointments(&result, out));
-        assert_eq!(text, "no appointments\n");
+        assert_eq!(text, "No appointments.\n");
     }
 
     #[test]
     fn prints_the_sign_in() {
-        let until = |until| printed(|out| signed_in(&SignedIn { until }, out));
-        assert_eq!(until(None), "signed in\n");
-        let end = "2027-01-29T00:00:00Z".parse().unwrap();
-        let expected = "signed in, at least until 2027-01-29T00:00:00Z\n";
-        assert_eq!(until(Some(end)), expected);
-        let out = |removed| printed(|out| signed_out(&SignedOut { removed }, out));
-        assert_eq!(out(true), "removed the sign-in from the keychain\n");
-        assert_eq!(out(false), "nobody was signed in\n");
+        let done = SignedIn { signed_in: true };
+        assert_eq!(printed(|out| signed_in(&done, out)), "Signed in.\n");
+        let out = |removed| {
+            let password_removed = false;
+            let result = SignedOut {
+                removed,
+                password_removed,
+            };
+            printed(|out| signed_out(&result, out))
+        };
+        assert_eq!(out(true), "Signed out.\n");
+        assert_eq!(out(false), "You were not signed in.\n");
     }
 }

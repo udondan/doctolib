@@ -244,9 +244,7 @@ impl Account {
         account.renew(&mut newest).await?;
         let newest = newest.unwrap_or(given);
         keychain.set(&newest)?;
-        Ok(SignedIn {
-            until: end(&newest),
-        })
+        Ok(SignedIn { signed_in: true })
     }
 
     /// Starts a new session, with `newest` instead of a given cookie. Puts

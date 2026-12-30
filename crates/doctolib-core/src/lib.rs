@@ -29,5 +29,5 @@ pub use config::Config;
 pub use country::Country;
 pub use error::Error;
 pub use search::{Gender, MAX_WITHIN, SECTORS, SearchQuery};
-pub use secrets::Keychain;
+pub use secrets::{Credentials, Keychain};
 pub use slots::{Insurance, SlotsQuery, Wanted};

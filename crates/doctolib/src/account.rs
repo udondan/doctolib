@@ -10,35 +10,40 @@ use crate::text;
 
 /// How to copy the cookie, for the help.
 pub(crate) const HOW: &str = "\
-On macOS, `doctolib login` opens a window to sign in, and nothing else is needed.
+On macOS, `doctolib login` asks for your email and password, opens a window with
+Doctolib's sign-in page and fills them in. If Doctolib sends you a code, it asks
+for that too. If you save your email and password in the keychain, you need at
+most a code next time. Leave the email empty to sign in manually in the window.
 
-If you use Firefox, sign in at https://www.doctolib.de there, keep it open, wait
-half a minute, and run `doctolib login --from firefox`.
+If you use Firefox, sign in at https://www.doctolib.de, keep Firefox open, wait
+half a minute and run `doctolib login --from firefox`.
 
-Else, and in a remote shell, use the cookie that keeps your browser signed in,
-since Doctolib does not let programs sign in with a password:
+On other systems or in a remote shell, use the session cookie of your browser:
 
-1. Sign in at https://www.doctolib.de in your browser, then open this page,
-   which only shows technical text:
+1. Sign in at https://www.doctolib.de in your browser, then open this page
+   (it only shows technical text):
    https://www.doctolib.de/authn/patient/realms/doctolib-patient/.well-known/openid-configuration
 2. Open the developer tools and copy the cookie KEYCLOAK_IDENTITY:
    Safari:  Develop > Show Web Inspector > Storage > Cookies
    Chrome:  View > Developer > Developer Tools > Application > Cookies
    Firefox: Tools > Browser Tools > Web Developer Tools > Storage > Cookies
    Or reload the page in the Network tab and copy the request as cURL.
-3. Pass the clipboard to doctolib:
+3. Pipe the clipboard to doctolib:
    macOS:   pbpaste | doctolib login
    Linux:   wl-paste | doctolib login    (or: xclip -o -selection clipboard)
    Windows: Get-Clipboard | doctolib login
 
-The cookie gives access to your account like a password. doctolib stores it in
-the keychain and sends it to Doctolib only. Clear the clipboard afterwards.";
+Treat the cookie like a password: it gives access to your account. doctolib
+stores it in the keychain and only sends it to Doctolib. Clear the clipboard
+afterwards.";
 
 /// The result of `logout`.
 #[derive(Debug, Serialize)]
 pub(crate) struct SignedOut {
     /// Whether there was a sign-in to remove.
     pub(crate) removed: bool,
+    /// Whether there were an email and a password to remove.
+    pub(crate) password_removed: bool,
 }
 
 /// The text with the cookie. A terminal cuts long lines, and would show it.
@@ -67,18 +72,26 @@ pub(crate) async fn login(
 
 pub(crate) fn logout(
     keychain: Result<Keychain, Error>,
+    all: bool,
     format: Format,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let removed = keychain?.delete()?;
-    output::show(&SignedOut { removed }, format, out, text::signed_out)
+    let keychain = keychain?;
+    if all {
+        keychain.delete_device()?;
+    }
+    let result = SignedOut {
+        removed: keychain.delete()?,
+        password_removed: all && keychain.delete_credentials()?,
+    };
+    output::show(&result, format, out, text::signed_out)
 }
 
 #[cfg(test)]
 mod tests {
     use std::io;
 
-    use doctolib_core::Country;
+    use doctolib_core::{Country, Credentials};
     use keyring_core::mock;
 
     use super::*;
@@ -107,11 +120,19 @@ mod tests {
         let done = login(&config, open(), text, Format::Text, &mut out).await;
         done.unwrap();
         assert!(keychain.get().unwrap().is_some());
-        logout(open(), Format::Text, &mut out).unwrap();
-        logout(open(), Format::Text, &mut out).unwrap();
+        let made_up = std::process::id().to_string();
+        let credentials = Credentials::new("a@example.org".to_owned(), made_up.clone());
+        keychain.set_credentials(&credentials).unwrap();
+        keychain.set_device(&made_up).unwrap();
+        logout(open(), false, Format::Text, &mut out).unwrap();
+        assert!(keychain.credentials().unwrap().is_some());
+        assert!(keychain.device().unwrap().is_some());
+        logout(open(), true, Format::Text, &mut out).unwrap();
+        assert!(keychain.device().unwrap().is_none());
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "signed in\nremoved the sign-in from the keychain\nnobody was signed in\n"
+            "Signed in.\nSigned out.\nYou were not signed in.\n\
+             Removed the saved email and password from the keychain.\n"
         );
     }
 }

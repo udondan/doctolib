@@ -10,6 +10,7 @@ mod logging;
 mod mcp;
 mod output;
 mod settings;
+mod terminal;
 mod text;
 #[cfg(target_os = "macos")]
 mod window;
@@ -31,9 +32,10 @@ use crate::settings::{ConfigCommand, Given, Settings};
 
 /// CLI and MCP server for Doctolib (unofficial).
 ///
-/// Reads Doctolib in Germany, France and Italy, without a login except for your
-/// own appointments, which work in Germany only. All processes together send at most one request per second,
-/// 600 per hour and 2000 per day.
+/// Searches Doctolib in Germany, France and Italy without a login. Your own
+/// appointments require one, and are only available in Germany. All running
+/// instances share a limit of one request per second, 600 per hour and 2000
+/// per day.
 #[derive(Debug, Parser)]
 #[command(name = "doctolib", version, about)]
 struct Cli {
@@ -45,15 +47,15 @@ struct Cli {
 
 #[derive(Debug, Args)]
 struct Global {
-    /// How to print results: text, JSON or YAML.
+    /// Output format: text, JSON or YAML.
     ///
     /// JSON is the default when the output is not a terminal. Errors are
     /// printed in the same format on stderr.
     #[arg(short, long, global = true, value_enum, env = "DOCTOLIB_OUTPUT")]
     output: Option<Format>,
-    /// The country: de, fr or it. Default: the one of `config`, else de.
+    /// Country: de, fr or it. Default: your `config` setting, or de.
     ///
-    /// The address of a profile names its country itself.
+    /// Ignored for profile URLs, which already include the country.
     #[arg(
         long, global = true, env = "DOCTOLIB_COUNTRY",
         value_parser = PossibleValuesParser::new(Country::ALL.map(Country::code))
@@ -63,130 +65,131 @@ struct Global {
     /// Ignore the settings of `doctolib config`.
     #[arg(long, global = true)]
     no_config: bool,
-    /// Log the requests to stderr: -v, -vv.
+    /// Log requests to stderr. Use -vv for more detail.
     ///
-    /// `DOCTOLIB_LOG` sets the level instead, like `debug`, and
-    /// `DOCTOLIB_LOG_FILE` writes the log to a file too. The log never holds
-    /// search terms.
+    /// Alternatively, set the level with `DOCTOLIB_LOG`, e.g. `debug`. Set
+    /// `DOCTOLIB_LOG_FILE` to also write the log to a file. Search terms are
+    /// never logged.
     #[arg(short, long, global = true, action = ArgAction::Count)]
     verbose: u8,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Find the specialities, practitioners and practices that fit a text.
+    /// Find specialities, practitioners and practices by name.
     Keywords {
-        /// The text, like `Zahnarzt` or a part of a name.
+        /// Text to look for, e.g. `Zahnarzt` or part of a name.
         text: String,
     },
-    /// Search the practitioners and practices with a speciality at a place.
+    /// Search for practitioners and practices by speciality and place.
     ///
-    /// The place is looked up on OpenStreetMap, which gets the text of the
-    /// place and nothing else.
+    /// The place is looked up on OpenStreetMap. Nothing else is sent there.
     Search {
         #[command(flatten)]
         search: SearchArgs,
-        /// The page of the results.
+        /// Page of results to show.
         #[arg(long, default_value_t = 1)]
         page: u32,
     },
-    /// List the free appointments of a profile.
+    /// List the free appointments of a practitioner or practice.
     Slots {
-        /// The address of the profile, as printed by `search`.
+        /// URL of the profile, as shown by `search`.
         url: String,
-        /// The kind of appointment: its number or a part of its name, as
-        /// printed by `profile`. Not needed if there is only one.
+        /// Type of appointment: its number or part of its name, as shown by
+        /// `profile`. Only needed if there are several.
         #[arg(long)]
         reason: Option<String>,
-        /// Only what can be booked with this kind of insurance, in Germany.
+        /// Only appointments for this type of insurance (Germany only).
         #[arg(long, value_enum)]
         insurance: Option<Insurance>,
-        /// Only what you can book as a new patient of the practice.
+        /// Only appointments that new patients can book.
         #[arg(long = "new")]
         new_patient: bool,
-        /// The first day, like 2027-01-31. Default: today.
+        /// First day, e.g. 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
-        /// The number of days, 1 to 15.
+        /// Number of days, 1 to 15.
         #[arg(long, default_value_t = 7)]
         days: u32,
     },
-    /// Find the earliest free appointments with a speciality at a place.
+    /// Find the earliest free appointments by speciality and place.
     ///
-    /// Checks practitioners with an appointment until tomorrow first, then
-    /// those within 3 and 14 days, then the others, with one request each. It
-    /// looks at the kind of appointment that Doctolib picks for the search,
-    /// and says whether somebody else can have an earlier one.
+    /// Checks the practitioners who are likely to have the earliest
+    /// appointments first, and tells you if others may have earlier ones.
     Earliest {
         #[command(flatten)]
         search: SearchArgs,
-        /// Only kinds of appointments with this in their name, as whole words,
-        /// like `Sprechstunde`. Can be repeated. Default: the kind that
-        /// Doctolib picks, which can be a special one.
+        /// Only appointment types with these words in their name, e.g.
+        /// `Sprechstunde`. Repeat it to allow several. Default: the type
+        /// Doctolib suggests, which may be a special one.
         #[arg(long = "reason", value_name = "NAME")]
         reasons: Vec<String>,
-        /// Only what can be booked with this kind of insurance, in Germany.
-        /// Takes about twice as long.
+        /// Only appointments for this type of insurance (Germany only). Takes
+        /// about twice as long.
         #[arg(long, value_enum)]
         insurance: Option<Insurance>,
-        /// Only what you can book as a new patient of the practice.
+        /// Only appointments that new patients can book.
         #[arg(long = "new")]
         new_patient: bool,
-        /// How many practitioners to check, 1 to 50.
+        /// Number of practitioners to check, 1 to 50.
         #[arg(long, default_value_t = 10)]
         check: usize,
-        /// The first day, like 2027-01-31. Default: today.
+        /// First day, e.g. 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
     },
-    /// Show the practices of a profile, and what can be booked online.
+    /// Show a profile with its practices and bookable appointment types.
     Profile {
-        /// The address of the profile, as printed by `search`.
+        /// URL of the profile, as shown by `search`.
         url: String,
     },
-    /// List your own appointments, after `doctolib login`.
+    /// List your own appointments (requires `doctolib login`).
     ///
-    /// Those to come, and the last ones of the past.
+    /// Shows upcoming appointments and the most recent past ones.
     Appointments {
-        /// All of the past.
+        /// Show all past appointments.
         #[arg(long)]
         all: bool,
     },
-    /// Book a free appointment, after `doctolib login`.
+    /// Book a free appointment (requires `doctolib login`).
     ///
-    /// Reserves it, shows what would be booked, and asks. Without a yes, it
-    /// gives the appointment back. What needs more than your data, like
-    /// questions of the practice or a referral, is left to the website.
+    /// Reserves the time slot, shows the details and asks you to confirm. If you
+    /// decline, the slot is released. If the practice asks questions or needs
+    /// a referral, you have to book on the website.
     Book(BookArgs),
-    /// Cancel one of your appointments, after `doctolib login`.
+    /// Cancel one of your appointments (requires `doctolib login`).
     ///
-    /// Shows the appointment and asks.
+    /// Shows the appointment and asks you to confirm.
     Cancel(CancelArgs),
-    /// Sign in to Doctolib, for your own appointments.
+    /// Sign in to Doctolib to access your own appointments.
     ///
-    /// On macOS, opens a small window with the page of Doctolib to sign in.
-    /// With `--from firefox`, takes over the sign-in of Firefox. Else, or with
-    /// a pipe, reads a cookie of your browser from stdin.
-    /// Stores the sign-in in the keychain of the system, if Doctolib accepts
-    /// it.
+    /// On macOS, this opens a small window with Doctolib's sign-in page. With
+    /// `--from firefox`, it uses your session from Firefox. On other systems,
+    /// or with piped input, it reads a browser cookie from stdin. The session
+    /// is stored in the system keychain.
     #[command(after_help = account::HOW)]
     Login {
-        /// Take over the sign-in of this browser, which has to be open.
+        /// Use the session from this browser, which must be running.
         #[arg(long, value_enum, value_name = "BROWSER")]
         from: Option<Browser>,
     },
-    /// Remove the sign-in from the keychain. Your browser stays signed in.
-    Logout,
-    /// Show and change your settings, like your country and insurance.
+    /// Sign out of doctolib. Your browser stays signed in.
+    Logout {
+        /// Also remove the saved email and password, and make Doctolib see a
+        /// new device the next time.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show or change your settings, such as country and insurance.
     ///
-    /// They apply when a command does not say otherwise, also to the MCP
-    /// server: country, insurance (public, private), languages (like en,tr),
-    /// place, sectors (in France) and output (text, json, yaml).
+    /// Settings are the defaults for all commands and the MCP server: country,
+    /// insurance (public, private), languages (e.g. en,tr), place, sectors
+    /// (France only) and output (text, json, yaml).
     Config {
         #[command(subcommand)]
         command: Option<ConfigCommand>,
     },
-    /// Serve the same functions as an MCP server, on stdin and stdout.
+    /// Run as an MCP server on stdin and stdout.
     Mcp,
     /// Print the completion script for a shell.
     ///
@@ -203,26 +206,26 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct SearchArgs {
-    /// The speciality in the language of the country, like `Zahnarzt`, or its
-    /// slug from `keywords`.
+    /// Speciality in the language of the country, e.g. `Zahnarzt`, or its slug
+    /// from `keywords`.
     speciality: String,
-    /// A town, a postal code or an address. Default: the place of `config`.
+    /// Town, postal code or address. Default: your `config` setting.
     place: Option<String>,
-    /// Only who speaks this language, a code like `en`. Can be repeated.
+    /// Only practitioners who speak this language, e.g. `en`. Can be repeated.
     #[arg(long = "language", value_name = "CODE")]
     languages: Vec<String>,
-    /// Only who offers video consultations.
+    /// Only practitioners who offer video consultations.
     #[arg(long)]
     telehealth: bool,
-    /// Only who has a free appointment within this many days, 1 to 60.
+    /// Only practitioners with a free appointment in the next 1 to 60 days.
     #[arg(long, value_name = "DAYS")]
     within: Option<u32>,
-    /// Only who is in this sector of the French health insurance. Can be
+    /// Only practitioners in this sector of the French health insurance. Can be
     /// repeated.
     #[arg(long = "sector", value_name = "SECTOR", value_parser = SECTORS)]
     sectors: Vec<String>,
-    /// Only women or only men. Leaves out practices, and whom Doctolib names
-    /// no gender for.
+    /// Only female or only male practitioners. Hides practices and profiles
+    /// without a gender.
     #[arg(long, value_enum)]
     gender: Option<Gender>,
 }
@@ -258,33 +261,33 @@ impl SearchArgs {
 /// Reads the address of a patient.
 fn address(text: &str) -> Result<Address, String> {
     let address = Address::parse(text);
-    address.ok_or_else(|| "it has to be like \"Musterweg 1, 12345 Musterstadt\"".to_owned())
+    address.ok_or_else(|| "use the format \"Musterweg 1, 12345 Musterstadt\"".to_owned())
 }
 
 /// What to book.
 #[derive(Debug, Args)]
 struct BookArgs {
-    /// The address of the profile, as printed by `search`.
+    /// URL of the profile, as shown by `search`.
     url: String,
-    /// The time, as printed by `slots`, like "2027-01-31 09:00".
+    /// Time of the appointment, as shown by `slots`, e.g. "2027-01-31 09:00".
     time: String,
-    /// The kind of appointment: its number or a part of its name. Not
-    /// needed if there is only one.
+    /// Type of appointment: its number or part of its name. Only needed if
+    /// there are several.
     #[arg(long)]
     reason: Option<String>,
-    /// Your kind of insurance.
+    /// Your type of insurance.
     #[arg(long, value_enum)]
     insurance: Option<Insurance>,
-    /// The patient was at this practice before.
+    /// The patient has been to this practice before.
     #[arg(long)]
     known: bool,
-    /// Whom it is for: the name of a person in your account. Default:
+    /// Name of the patient, if it is someone else in your account. Default:
     /// you.
     #[arg(long = "for", value_name = "NAME")]
     person: Option<String>,
-    /// The address of the patient, like "Musterweg 1, 12345 Musterstadt". Sent
-    /// only if the practice wants one and your account has none. Else `book`
-    /// asks for it.
+    /// Address of the patient, e.g. "Musterweg 1, 12345 Musterstadt". Only used
+    /// if the practice requires one and your account has none. If you leave it
+    /// out, `book` asks for it.
     #[arg(long, value_parser = address)]
     address: Option<Address>,
     /// Book without asking.
@@ -295,13 +298,13 @@ struct BookArgs {
 /// What to cancel.
 #[derive(Debug, Args)]
 struct CancelArgs {
-    /// The time of the appointment, like "2027-01-31 09:00", or its id in the
-    /// JSON of `appointments`.
+    /// Time of the appointment, e.g. "2027-01-31 09:00", or its id from
+    /// `doctolib -o json appointments`.
     appointment: String,
-    /// Why, for the practice.
+    /// Reason to give the practice.
     #[arg(long, default_value = CANCEL_REASONS[0], value_parser = CANCEL_REASONS)]
     reason: String,
-    /// A message to the practice.
+    /// Message to the practice.
     #[arg(long, default_value = "", hide_default_value = true)]
     message: String,
     /// Cancel without asking.
@@ -418,7 +421,7 @@ fn client_of(url: &str, country: Country) -> anyhow::Result<Client> {
 /// The configuration for the account, which works in Germany only.
 fn account_config(country: Country) -> anyhow::Result<Config> {
     if country != Country::Germany {
-        let message = "your own appointments work in Germany only, with `--country de`";
+        let message = "your own appointments are only available in Germany (`--country de`)";
         return Err(Error::InvalidInput(message.to_owned()).into());
     }
     Ok(config(country))
@@ -432,9 +435,60 @@ fn account(country: Country) -> anyhow::Result<(Client, Account)> {
     Ok((client, account))
 }
 
+async fn login(country: Country, format: Format) -> anyhow::Result<()> {
+    let out = &mut io::stdout();
+    let config = account_config(country)?;
+    let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
+    #[cfg(target_os = "macos")]
+    if let Ok(keychain) = &keychain
+        && terminal
+        && window::possible(&env)
+    {
+        let cookie = window::sign_in(&config.base_url, keychain).await?;
+        return account::login(&config, Ok(keychain.clone()), &cookie, format, out).await;
+    }
+    let text = account::input(terminal, io::stdin())?;
+    account::login(&config, keychain, &text, format, out).await
+}
+
+async fn appointments(all: bool, country: Country, format: Format) -> anyhow::Result<()> {
+    let run = async || Ok(account(country)?.1.appointments(all).await?);
+    let result = signed_in(run).await;
+    output::show(&result?, format, &mut io::stdout(), text::appointments)
+}
+
+/// Runs a command that needs a sign-in. If that has ended and somebody is
+/// there, signs in and runs it once more. Nothing was changed when a sign-in is
+/// required, so the command can start again. `run` has to open the account
+/// itself, since an open one keeps the session that has ended.
+#[cfg(target_os = "macos")]
+async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let error = match run().await {
+        Err(error) => error,
+        done => return done,
+    };
+    let required = matches!(error.downcast_ref(), Some(Error::LoginRequired));
+    let there = io::stdin().is_terminal() && io::stderr().is_terminal();
+    let given = env(doctolib_core::account::ENV_SESSION).is_some_and(|given| !given.is_empty());
+    let can = required && there && !given && window::possible(&env);
+    let Some(keychain) = Keychain::open(&env).ok().filter(|_| can) else {
+        return Err(error);
+    };
+    eprintln!("\nYour Doctolib session has expired.");
+    let config = account_config(Country::Germany)?;
+    let cookie = window::sign_in(&config.base_url, &keychain).await?;
+    Account::login(&Client::new(&config)?, &config, &keychain, &cookie).await?;
+    run().await
+}
+
+/// Elsewhere, there is no window to sign in.
+#[cfg(not(target_os = "macos"))]
+async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    run().await
+}
+
 async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Result<()> {
     let country = Country::of_url(&args.url).unwrap_or(context.country);
-    let (client, account) = account(country)?;
     let mut used = Vec::new();
     let insurance = args.insurance.map(Into::into);
     let insurance = context.settings.insurance(insurance, country, &mut used);
@@ -448,7 +502,11 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
         person: args.person,
         address: args.address,
     };
-    let booked = booking::book(&account, &client, &order, args.yes).await?;
+    let run = async || {
+        let (client, account) = account(country)?;
+        booking::book(&account, &client, &order, args.yes).await
+    };
+    let booked = signed_in(run).await?;
     let Some(booked) = booked else {
         // Something can still wait for the answer.
         std::process::exit(1);
@@ -457,9 +515,12 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
 }
 
 async fn cancel(args: CancelArgs, country: Country, format: Format) -> anyhow::Result<()> {
-    let (_, account) = account(country)?;
     let (which, reason, message) = (&args.appointment, &args.reason, &args.message);
-    let canceled = booking::cancel(&account, which, reason, message, args.yes).await?;
+    let run = async || {
+        let (_, account) = account(country)?;
+        booking::cancel(&account, which, reason, message, args.yes).await
+    };
+    let canceled = signed_in(run).await?;
     let Some(canceled) = canceled else {
         std::process::exit(1);
     };
@@ -529,10 +590,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
-        Command::Appointments { all } => {
-            let result = account(country)?.1.appointments(all).await?;
-            output::show(&result, format, out, text::appointments)
-        }
+        Command::Appointments { all } => appointments(all, country, format).await,
         Command::Login {
             from: Some(Browser::Firefox),
         } => {
@@ -540,18 +598,8 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let cookie = firefox::sign_in(&env)?;
             account::login(&config, Keychain::open(&env), &cookie, format, out).await
         }
-        Command::Login { from: None } => {
-            let config = account_config(country)?;
-            let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
-            #[cfg(target_os = "macos")]
-            if terminal && keychain.is_ok() && window::possible(&env) {
-                let cookie = window::sign_in(&config.base_url)?;
-                return account::login(&config, keychain, &cookie, format, out).await;
-            }
-            let text = account::input(terminal, io::stdin())?;
-            account::login(&config, keychain, &text, format, out).await
-        }
-        Command::Logout => account::logout(Keychain::open(&env), format, out),
+        Command::Login { from: None } => login(country, format).await,
+        Command::Logout { all } => account::logout(Keychain::open(&env), all, format, out),
         Command::Book(args) => book(args, &context, format).await,
         Command::Cancel(args) => cancel(args, country, format).await,
         Command::Mcp => {

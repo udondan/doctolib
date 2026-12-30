@@ -134,7 +134,7 @@ fn keeps_settings() {
     assert!(error.starts_with("error: "), "{error}");
     for gender in ["female", "male"] {
         let (_, error) = doctolib(&["earliest", "dentiste", "--gender", gender]);
-        assert!(error.contains("the place is missing"), "{error}");
+        assert!(error.contains("no place given"), "{error}");
     }
 
     // A broken file can still be found, and nothing ignores it.
@@ -228,7 +228,7 @@ async fn searches_and_shows_profiles() {
     let args = ["search", "zahnmedizin", "Musterstadt", "--language", "en"];
     let printed = text(dentist(), &args).await;
     assert!(
-        printed.starts_with("error: unexpected answer of /search"),
+        printed.starts_with("error: unexpected response from /search"),
         "{printed}"
     );
 
@@ -504,7 +504,7 @@ async fn books_only_after_a_yes() {
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8(output.stderr).unwrap();
         assert!(text.contains("Praxis Muster"), "{text}");
-        assert!(text.contains("nothing is booked"), "{text}");
+        assert!(text.contains("Nothing was booked"), "{text}");
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
     let interrupted = async {
@@ -518,7 +518,7 @@ async fn books_only_after_a_yes() {
         let output = answered(&url, &BOOK, Some("y\n")).await;
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(
-            text.starts_with("booked:\n\n  2099-01-20 09:00\n"),
+            text.starts_with("Booked:\n\n  2099-01-20 09:00\n"),
             "{text}"
         );
         assert_eq!(*state.lock().unwrap(), (1, false, true));
@@ -533,7 +533,7 @@ async fn books_only_after_a_yes() {
         cancel.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
         let output = run(cancel).await;
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.starts_with("canceled 2099-01-20 09:00"), "{text}");
+        assert!(text.starts_with("Canceled: 2099-01-20 09:00"), "{text}");
         assert_eq!(*state.lock().unwrap(), (1, false, false));
     };
     // It ends also if the reservation cannot be given back.
@@ -542,7 +542,7 @@ async fn books_only_after_a_yes() {
         let output = answered(&url, &BOOK, None).await;
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("still be open"), "{text}");
+        assert!(text.contains("still be reserved"), "{text}");
         assert_eq!(*state.lock().unwrap(), (0, true, false));
     };
     // Also before the question, while the appointment is held already.
@@ -603,10 +603,10 @@ async fn asks_for_an_address_that_the_practice_wants() {
     let (asked, given, none) =
         tokio::join!(book(&answer, &[]), book("y\n", &flag), book("\n", &[]),);
     for (errors, state) in [asked, given] {
-        assert!(errors.contains(&format!("address {address}")), "{errors}");
+        assert!(errors.contains(&format!("address: {address}")), "{errors}");
         assert_eq!(state, (1, false, true));
     }
-    assert!(none.0.contains("error: nothing is booked"), "{}", none.0);
+    assert!(none.0.contains("error: nothing was booked"), "{}", none.0);
     assert_eq!(none.1, (0, false, false));
     let wrong = offline(&[&BOOK[..], &["--address", "Musterstadt"]].concat());
     assert_eq!(wrong.status.code(), Some(2));
