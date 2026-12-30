@@ -156,13 +156,13 @@ doctolib logout
 ```
 
 On macOS, `doctolib login` asks for your email and password, opens a small window
-with Doctolib's sign-in page and fills them in. Then it asks for the code that
-Doctolib sends you. If you save the email and password in the keychain, you only
-need the code next time. Leave the email empty to sign in manually in the window.
+with Doctolib's sign-in page and fills them in. If Doctolib sends you a code, it
+asks for that too. If you save the email and password in the keychain, you need at
+most a code next time. Leave the email empty to sign in manually in the window.
 The window uses the web engine of macOS, so no browser is needed, and closes
 automatically.
 
-Doctolib sends an email about each new device. So that the window counts as the same
+Doctolib sends an email about each new device, and asks it for a code. So that the window counts as the same
 device next time, like a browser, `doctolib` keeps the window's Doctolib cookies in
 the keychain, without those of the session.
 

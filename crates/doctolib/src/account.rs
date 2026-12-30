@@ -11,9 +11,9 @@ use crate::text;
 /// How to copy the cookie, for the help.
 pub(crate) const HOW: &str = "\
 On macOS, `doctolib login` asks for your email and password, opens a window with
-Doctolib's sign-in page and fills them in. Then it asks for the code Doctolib
-sends you. If you save your email and password in the keychain, you only need the
-code next time. Leave the email empty to sign in manually in the window.
+Doctolib's sign-in page and fills them in. If Doctolib sends you a code, it asks
+for that too. If you save your email and password in the keychain, you need at
+most a code next time. Leave the email empty to sign in manually in the window.
 
 If you use Firefox, sign in at https://www.doctolib.de, keep Firefox open, wait
 half a minute and run `doctolib login --from firefox`.

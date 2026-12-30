@@ -24,9 +24,10 @@ password:
 - `doctolib` keeps your email and password only if you say so, and only in the
   keychain. They go to the page of Doctolib and nowhere else, are never logged, and
   the MCP server has no access to them. If Doctolib refuses them, they are removed.
-  `doctolib logout --all` removes them as well. With them on your computer, the code
-  that Doctolib sends you is what protects your account from somebody who can use
-  it: keep others out of your email.
+  `doctolib logout --all` removes them as well. Doctolib may not ask a device that it
+  knows for a code. So with them in the keychain, somebody who can use your computer
+  and its keychain can sign in to your account: save them only on a computer that
+  nobody else uses.
 - With `--from firefox`, `doctolib` reads the file with which Firefox restores
   its windows, and takes only this cookie from it. It never reads files of a
   browser without this option.

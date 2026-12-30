@@ -210,8 +210,8 @@ pub(crate) async fn sign_in(base_url: &str, keychain: &Keychain) -> anyhow::Resu
     if let Some((with, true)) = with
         && !progress.refused
     {
-        let question = "Save your email and password in the keychain? Next time you will only \
-                        need the code. [y/N]";
+        let question = "Save your email and password in the keychain? Next time you will need \
+                        at most a code. [y/N]";
         let keep = terminal::ask(question).await?.unwrap_or_default();
         if terminal::is_yes(&keep) {
             noted(keychain.set_credentials(&with));
