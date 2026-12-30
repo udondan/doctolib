@@ -70,16 +70,38 @@ pub struct SearchQuery {
     /// Only practitioners of this gender. Leaves out practices, and whom
     /// Doctolib names no gender for.
     pub gender: Option<Gender>,
+    /// Only within this many km of the place, as the crow flies, up to
+    /// [`MAX_RADIUS`]. Leaves out whom Doctolib names no location for.
+    pub radius: Option<u32>,
     /// Leaves out these profiles, by [`crate::profile_slug`].
     pub blocked: Vec<String>,
     /// The page, from 1.
     pub page: u32,
 }
 
+/// The largest radius of a search in km.
+pub const MAX_RADIUS: u32 = 100;
+
+/// How far the order of the results can be from that of their distances, in
+/// km.
+const ROUGHLY: f64 = 5.0;
+
 impl SearchQuery {
-    /// Whether a result has the gender that is asked for.
+    /// Whether a result has the gender and the distance that are asked for.
     pub(crate) fn fits(&self, result: &SearchResult) -> bool {
-        self.gender.is_none() || result.gender == self.gender
+        let near = |radius: u32| result.distance.is_some_and(|km| km <= f64::from(radius));
+        (self.gender.is_none() || result.gender == self.gender) && self.radius.is_none_or(near)
+    }
+
+    /// Whether everybody on a page is so far away that nobody on a later one
+    /// is near. Doctolib puts the nearest first, but only roughly.
+    pub(crate) fn beyond(&self, results: &[SearchResult]) -> bool {
+        let far = |radius: u32| {
+            let far = |km| km > f64::from(radius) + ROUGHLY;
+            let mut distances = results.iter().map(|result| result.distance);
+            distances.all(|distance| distance.is_some_and(far))
+        };
+        self.radius.is_some_and(far)
     }
 
     /// Whether the user does not want to see a result.
@@ -120,6 +142,8 @@ struct Speciality {
 
 #[derive(Deserialize)]
 struct Location {
+    lat: Option<f64>,
+    lng: Option<f64>,
     address: Option<String>,
     zipcode: Option<String>,
     city: Option<String>,
@@ -167,7 +191,9 @@ struct OnlineBooking {
 }
 
 impl Provider {
-    fn result(self, client: &Client) -> SearchResult {
+    fn result(self, client: &Client, place: &Place) -> SearchResult {
+        let location = self.location.as_ref();
+        let point = location.and_then(|location| Some((location.lat?, location.lng?)));
         let booking = self.online_booking.unwrap_or(OnlineBooking {
             agenda_ids: None,
             telehealth: None,
@@ -185,6 +211,7 @@ impl Provider {
             name: full_name(&[self.title, self.first_name, self.name]),
             speciality: self.speciality.and_then(|speciality| speciality.name),
             address: address.unwrap_or_default(),
+            distance: point.map(|(lat, lng)| place.distance(lat, lng)),
             languages: (self.languages.into_iter().flatten())
                 .map(language::from_doctolib)
                 .collect(),
@@ -244,7 +271,7 @@ fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Val
         let sectors = query.sectors.iter().map(|sector| sector.to_uppercase());
         filters["regulationSector"] = json!(sectors.collect::<Vec<_>>());
     }
-    let area = place.area;
+    let area = query.radius.map_or(place.area, |km| place.around(km));
     json!({
         "keyword": slug,
         "location": { "place": {
@@ -259,6 +286,15 @@ fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Val
         } },
         "filters": filters,
     })
+}
+
+/// Refuses a radius out of range.
+fn check_radius(radius: Option<u32>) -> Result<(), Error> {
+    if radius.is_none_or(|km| (1..=MAX_RADIUS).contains(&km)) {
+        return Ok(());
+    }
+    let message = format!("the radius must be 1 to {MAX_RADIUS} km");
+    Err(Error::InvalidInput(message))
 }
 
 /// Checks [`SearchQuery::within`].
@@ -289,6 +325,7 @@ impl Client {
         }
         self.check_sectors(&query.sectors)?;
         check_within(query.within)?;
+        check_radius(query.radius)?;
         let text = query.speciality.trim();
         let keywords = self.keywords(text).await?.keywords;
         let exact = keywords.iter().find(|keyword| names(keyword, text));
@@ -356,8 +393,11 @@ impl Client {
             total: answer.total,
             page: query.page,
             gender: query.gender,
+            radius: query.radius,
             blocked: 0,
-            results: results.map(|provider| provider.result(self)).collect(),
+            results: results
+                .map(|provider| provider.result(self, place))
+                .collect(),
         })
     }
 }

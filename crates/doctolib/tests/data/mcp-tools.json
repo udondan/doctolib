@@ -870,6 +870,15 @@
             "null"
           ]
         },
+        "radius": {
+          "description": "Only within this many km of the place, 1 to 100, as the crow flies.\nDefault: the one in the settings of the user. 0 for no limit.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reasons": {
           "default": [],
           "description": "Only kinds of appointments with one of these in their name, as whole\nwords, like `Sprechstunde` or `Neupatient`. Without it, the tool looks\nat the kind that Doctolib picks, which is often a special one, like\n`Behandlung Botox`. So name what the user wants.",
@@ -1128,6 +1137,14 @@
             "address": {
               "$ref": "#/$defs/Address"
             },
+            "distance": {
+              "description": "How far it is from the place of the search in km, as the crow flies.\nFor a town, that is its center.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "gender": {
               "anyOf": [
                 {
@@ -1199,6 +1216,7 @@
             "speciality",
             "gender",
             "address",
+            "distance",
             "languages",
             "sector",
             "telehealth",
@@ -1269,6 +1287,15 @@
         "place": {
           "$ref": "#/$defs/Place"
         },
+        "radius": {
+          "description": "The radius in km that was asked for. `total` counts those outside too.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reasons": {
           "description": "The names of the kinds of appointments that were asked for. Empty if\nit is the kind that Doctolib picks for the search.",
           "items": {
@@ -1302,6 +1329,7 @@
         "total",
         "within",
         "gender",
+        "radius",
         "insurance",
         "new_patient",
         "reasons",
@@ -1846,6 +1874,15 @@
             "null"
           ]
         },
+        "radius": {
+          "description": "Only within this many km of the place, 1 to 100, as the crow flies.\nDefault: the one in the settings of the user. 0 for no limit.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "sectors": {
           "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
           "items": {
@@ -2071,6 +2108,14 @@
             "address": {
               "$ref": "#/$defs/Address"
             },
+            "distance": {
+              "description": "How far it is from the place of the search in km, as the crow flies.\nFor a town, that is its center.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "gender": {
               "anyOf": [
                 {
@@ -2142,6 +2187,7 @@
             "speciality",
             "gender",
             "address",
+            "distance",
             "languages",
             "sector",
             "telehealth",
@@ -2180,6 +2226,15 @@
         "place": {
           "$ref": "#/$defs/Place"
         },
+        "radius": {
+          "description": "The radius in km that was asked for. `total` counts those outside too,\nand `results` has only those of this page within it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "results": {
           "items": {
             "$ref": "#/$defs/SearchResult"
@@ -2203,6 +2258,7 @@
         "total",
         "page",
         "gender",
+        "radius",
         "blocked",
         "results"
       ],

@@ -72,6 +72,10 @@ it, so `search` shows those of the 20 on a page who fit, and practices and whom
 Doctolib names no gender for are left out. The search cannot filter by the kind of
 insurance; `profile` shows it for each kind of appointment.
 
+`--radius 10` keeps only those within 10 km of the place, as the crow flies, also for
+`earliest`. Results show the distance. For a town, it is measured from its center; an
+address as the place is more precise.
+
 `earliest` needs a request for each practitioner and checks 10 by default and at
 most 50. It starts with everybody who has an appointment until tomorrow, then
 those within 3 and 14 days, then the others, and says whether somebody it did not
@@ -130,6 +134,7 @@ doctolib earliest Zahnarzt               # uses them
 | `insurance` | `public`, `private`          | `slots`, `earliest`, `book`, in Germany  |
 | `languages` | codes like `en,tr`           | `search` and `earliest`                  |
 | `place`     | a town, postal code, address | `search` and `earliest` without a place  |
+| `radius`    | km, 1 to 100                 | `search` and `earliest`                  |
 | `sectors`   | like `contracted_1`          | `search` and `earliest`, in France       |
 | `output`    | `text`, `json`, `yaml`       | the output of all commands               |
 | `agent_login` | `on`, `off`                | [sign-in by agents](#let-agents-sign-in), on macOS |

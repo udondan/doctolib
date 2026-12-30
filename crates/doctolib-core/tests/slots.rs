@@ -77,6 +77,8 @@ fn provider(id: u64) -> Value {
     json!({
         "name": format!("Praxis {id}"), "gender": if id == 1 { "male" } else { "female" },
         "references": { "practiceId": 3 },
+        // Each is 11 km farther to the north.
+        "location": { "lat": 50.1 + 0.1 * f64::from(u32::try_from(id).unwrap()), "lng": 8.1 },
         "regulationSector": (id == 5).then_some("nur_privat_versichert_oder_selbstzahler"),
         "link": format!("/x/praxis-{id}"),
         "matchedVisitMotive": { "visitMotiveId": id, "name": "Kontrolle", "agendaIds": [id] },
@@ -408,6 +410,24 @@ async fn reads_on_until_enough_have_the_gender() {
         .await
         .unwrap();
     assert_eq!(found.checked, 2);
+}
+
+#[tokio::test]
+async fn stops_when_everybody_else_is_too_far_away() {
+    let server = Server::start(answer).await;
+    let mut query = dentists();
+    query.radius = Some(12);
+    let wanted = wanted(None, false);
+    let client = server.client();
+    let found = client.earliest(&query, 9, Some(FAR), &wanted);
+    let found = found.await.unwrap();
+    assert_eq!((found.checked, found.radius), (1, Some(12)));
+    assert_eq!(found.appointments[0].practitioner.distance, Some(11.1));
+    assert!(found.complete);
+    // The second page is too far away, so there is no third one.
+    let requests = server.requests.lock().unwrap();
+    let mut queries = requests.iter().filter_map(|(parts, _)| parts.uri.query());
+    assert!(queries.all(|query| query != "page=2"));
 }
 
 #[tokio::test]

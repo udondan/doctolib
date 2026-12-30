@@ -201,8 +201,8 @@ enum Command {
     /// Show or change your settings, such as country and insurance.
     ///
     /// Settings are the defaults for all commands and the MCP server: country,
-    /// insurance (public, private), languages (e.g. en,tr), place, sectors
-    /// (France only) and output (text, json, yaml). `agent_login on` lets
+    /// insurance (public, private), languages (e.g. en,tr), place, radius
+    /// (in km), sectors (France only) and output (text, json, yaml). `agent_login on` lets
     /// agents sign in with the saved email and password, and `agent_booking on`
     /// lets them book and cancel over MCP.
     Config {
@@ -266,6 +266,10 @@ struct SearchArgs {
     /// without a gender.
     #[arg(long, value_enum)]
     gender: Option<Gender>,
+    /// Only within this distance of the place, 1 to 100 km as the crow flies.
+    /// 0 turns your `config` setting off.
+    #[arg(long, value_name = "KM")]
+    radius: Option<u32>,
     /// Include the practitioners and practices on your blocklist.
     #[arg(long)]
     no_block: bool,
@@ -283,6 +287,7 @@ impl SearchArgs {
         let filters = Given {
             place: self.place,
             languages: given(self.languages),
+            radius: self.radius,
             sectors: given(self.sectors),
         };
         let mut query = SearchQuery {
