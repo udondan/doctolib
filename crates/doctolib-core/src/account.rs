@@ -102,12 +102,15 @@ struct Answer {
 
 #[derive(Deserialize)]
 struct Data {
+    #[serde(default)]
     confirmed: Vec<Item>,
     #[serde(default)]
     pending: Vec<Item>,
     #[serde(default)]
     done: Vec<Item>,
     has_next_page: Option<bool>,
+    /// Where the next page starts. Without it, pages have numbers.
+    next_cursor: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -306,38 +309,54 @@ impl Account {
         Ok(session)
     }
 
-    /// The appointments of the account.
-    pub async fn appointments(&self) -> Result<Appointments, Error> {
+    /// The appointments of the account: those to come and the last ones of the
+    /// past, or with `all` every one of the past.
+    pub async fn appointments(&self, all: bool) -> Result<Appointments, Error> {
         let old = self.session.lock().await.fresh();
         let mut session = self.ready().await?;
-        match self.list().await {
+        let mut list = match self.list().await {
             // Doctolib can end a session earlier.
             Err(Error::LoginRequired) if old => {
                 self.start(&mut session).await?;
-                self.list().await
+                self.list().await?
             }
-            list => list,
+            list => list?,
+        };
+        let (mut page, mut cursor) = (1, None);
+        loop {
+            let mut query = vec![("past", "true".to_owned()), ("page", page.to_string())];
+            query.extend(cursor.map(|cursor| ("cursor", cursor)));
+            let past = self.http.get::<Answer>(PATH, &query).await?.data;
+            // An empty page is the end, whatever else it says.
+            list.more = past.has_next_page == Some(true) && !past.done.is_empty();
+            list.past.extend(self.own(past.done));
+            if !all || !list.more {
+                break;
+            }
+            cursor = match past.next_cursor {
+                Some(serde_json::Value::String(cursor)) => Some(cursor),
+                Some(serde_json::Value::Number(cursor)) => Some(cursor.to_string()),
+                _ => None,
+            };
+            page += u32::from(cursor.is_none());
         }
+        Ok(list)
     }
 
-    /// The appointments, in a session that is there.
+    /// The appointments to come, in a session that is there.
     pub(crate) async fn list(&self) -> Result<Appointments, Error> {
-        let Data {
-            confirmed,
-            pending,
-            done,
-            has_next_page,
-        } = self.http.get::<Answer>(PATH, &[]).await?.data;
-        let list = |items: Vec<Item>| {
-            let items = items.into_iter();
-            items.map(|item| item.appointment(&self.http)).collect()
-        };
+        let data = self.http.get::<Answer>(PATH, &[]).await?.data;
         Ok(Appointments {
-            confirmed: list(confirmed),
-            pending: list(pending),
-            past: list(done),
-            more: has_next_page.unwrap_or(false),
+            confirmed: self.own(data.confirmed),
+            pending: self.own(data.pending),
+            past: Vec::new(),
+            more: data.has_next_page.unwrap_or(false),
         })
+    }
+
+    fn own(&self, items: Vec<Item>) -> Vec<OwnAppointment> {
+        let items = items.into_iter();
+        items.map(|item| item.appointment(&self.http)).collect()
     }
 }
 

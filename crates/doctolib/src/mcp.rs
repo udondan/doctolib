@@ -431,7 +431,7 @@ impl Server {
 
     #[tool(
         title = "Appointments of the user",
-        description = "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
+        description = "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and the last past ones (`more` says if there are older ones), each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
         annotations(
             title = "Appointments of the user",
             read_only_hint = true,
@@ -442,9 +442,10 @@ impl Server {
         output_schema = schema_for_output::<Appointments>()
     )]
     async fn doctolib_appointments(&self) -> CallToolResult {
-        respond(self.account.appointments().await, |found| {
+        respond(self.account.appointments(false).await, |found| {
             let (confirmed, pending) = (found.confirmed.len(), found.pending.len());
-            format!("{confirmed} confirmed, {pending} pending")
+            let past = found.past.len();
+            format!("{confirmed} confirmed, {pending} pending, {past} past")
         })
     }
 }

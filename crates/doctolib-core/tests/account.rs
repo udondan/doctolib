@@ -64,8 +64,26 @@ fn doctolib(parts: &Parts, _: &str) -> Response {
         "/auth/patient_de/callback" => {
             redirect("/", &["_doctolib_idp_access_token=t; Path=/; HttpOnly"])
         }
-        _ if sent.contains("_doctolib_idp_access_token=t") => Json(appointments()).into_response(),
+        _ if sent.contains("_doctolib_idp_access_token=t") => match parts.uri.query() {
+            None => Json(appointments()).into_response(),
+            Some(query) => Json(past(query)).into_response(),
+        },
         _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+/// Three pages of the past. The first names the next one, the second does not.
+fn past(query: &str) -> serde_json::Value {
+    let page = |day: u32, next: serde_json::Value| {
+        let done = json!([{ "start_date": format!("2020-01-{day:02}T08:00:00.000+01:00") }]);
+        json!({ "data": { "done": done, "has_next_page": day > 1, "next_cursor": next } })
+    };
+    match query {
+        "past=true&page=1" => page(4, json!("c-3")),
+        "past=true&page=1&cursor=c-3" => page(3, json!(7)),
+        "past=true&page=1&cursor=7" => page(2, json!(null)),
+        "past=true&page=2" => page(1, json!(null)),
+        _ => panic!("{query}"),
     }
 }
 
@@ -119,9 +137,9 @@ async fn signs_in_and_lists_the_appointments() {
 
     let account = account(&server, Login::Keychain(keychain));
     assert_eq!(format!("{account:?}"), "Account { .. }");
-    let found = account.appointments().await.unwrap();
+    let found = account.appointments(false).await.unwrap();
     assert!(found.more);
-    assert_eq!((found.pending.len(), found.past.len()), (0, 0));
+    assert_eq!((found.pending.len(), found.past.len()), (0, 1));
     let [first, second] = &found.confirmed[..] else {
         panic!("two appointments")
     };
@@ -133,8 +151,14 @@ async fn signs_in_and_lists_the_appointments() {
     assert_eq!((&*second.practitioner, &second.patient), ("", &None));
 
     // The session is used again.
-    account.appointments().await.unwrap();
-    assert_eq!(server.count(), 8);
+    let found = account.appointments(true).await.unwrap();
+    let days: Vec<_> = found.past.iter().map(|own| &own.start[..10]).collect();
+    assert_eq!(
+        days,
+        ["2020-01-04", "2020-01-03", "2020-01-02", "2020-01-01"]
+    );
+    assert!(!found.more);
+    assert_eq!(server.count(), 13);
 }
 
 #[tokio::test]
@@ -143,7 +167,7 @@ async fn sends_the_cookie_only_to_the_identity_service() {
     let client = server.client();
     let login = Login::Given(token("good", LATER).into());
     let account = Account::new(&client, &server.config, login).unwrap();
-    account.appointments().await.unwrap();
+    account.appointments(false).await.unwrap();
     // Searches stay without cookies.
     client.keywords("x").await.unwrap_err();
     let requests = server.requests.lock().unwrap();
@@ -155,7 +179,7 @@ async fn sends_the_cookie_only_to_the_identity_service() {
             assert_eq!(sent, "");
         }
     }
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 6);
 }
 
 #[tokio::test]
@@ -173,9 +197,9 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
     let used = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&refused);
     let server = Server::start(move |parts, body| {
-        // The second time, the session has ended.
+        // The second time, which is the third request, the session has ended.
         if parts.uri.path() == "/account/appointments.json"
-            && count.fetch_add(1, Ordering::Relaxed) == 1
+            && count.fetch_add(1, Ordering::Relaxed) == 2
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
@@ -188,9 +212,9 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
     })
     .await;
     let account = account(&server, Login::Given(token("good", LATER).into()));
-    account.appointments().await.unwrap();
-    account.appointments().await.unwrap();
-    assert_eq!(refused.load(Ordering::Relaxed), 3);
+    account.appointments(false).await.unwrap();
+    account.appointments(false).await.unwrap();
+    assert_eq!(refused.load(Ordering::Relaxed), 5);
     let starts = paths(&server);
     let starts = starts.iter().filter(|path| *path == "/auth/patient_de");
     assert_eq!(starts.count(), 2);
@@ -223,7 +247,10 @@ async fn reports_what_stops_a_sign_in() {
     ] {
         let before = server.count();
         let shown = format!("{login:?}");
-        let error = account(&server, login).appointments().await.unwrap_err();
+        let error = account(&server, login)
+            .appointments(false)
+            .await
+            .unwrap_err();
         assert_eq!(error.status(), status, "{shown}");
         assert_eq!(server.count() - before, requests, "{status}");
     }
@@ -241,7 +268,7 @@ async fn keeps_a_replaced_cookie_when_a_later_step_fails() {
     let keychain = mock_keychain();
     keychain.set(&token("good", LATER).into()).unwrap();
     let account = account(&server, Login::Keychain(keychain.clone()));
-    let error = account.appointments().await.unwrap_err();
+    let error = account.appointments(false).await.unwrap_err();
     assert_eq!(error.status(), "unavailable");
     let stored = keychain.get().unwrap().unwrap();
     assert!(stored.expose_secret().contains(".newer"));

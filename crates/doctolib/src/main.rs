@@ -145,7 +145,13 @@ enum Command {
         url: String,
     },
     /// List your own appointments, after `doctolib login`.
-    Appointments,
+    ///
+    /// Those to come, and the last ones of the past.
+    Appointments {
+        /// All of the past.
+        #[arg(long)]
+        all: bool,
+    },
     /// Book a free appointment, after `doctolib login`.
     ///
     /// Reserves it, shows what would be booked, and asks. Without a yes, it
@@ -523,8 +529,8 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
-        Command::Appointments => {
-            let result = account(country)?.1.appointments().await?;
+        Command::Appointments { all } => {
+            let result = account(country)?.1.appointments(all).await?;
             output::show(&result, format, out, text::appointments)
         }
         Command::Login {

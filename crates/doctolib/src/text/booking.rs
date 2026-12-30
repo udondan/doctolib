@@ -23,7 +23,7 @@ pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyho
         writeln!(out, "no appointments")?;
     }
     if result.more {
-        writeln!(out, "Doctolib has more appointments than these")?;
+        writeln!(out, "\nthere are older ones, see them with --all")?;
     }
     Ok(())
 }

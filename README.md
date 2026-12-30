@@ -150,7 +150,8 @@ For doctolib.de only.
 
 ```sh
 doctolib login
-doctolib appointments
+doctolib appointments          # to come, and the last ones of the past
+doctolib appointments --all    # the whole past
 doctolib logout
 ```
 
