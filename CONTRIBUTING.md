@@ -44,8 +44,10 @@ and run them with `DOCTOLIB_UPDATE_GOLDEN=1`.
 
 ## Project rules
 
-- Only `doctolib book` and `doctolib cancel` change appointments, and only after
-  a yes. The MCP tools cannot do either. Agree on the design in an issue before you add
+- Only `doctolib book` and `doctolib cancel` change appointments, after a yes or with
+  `--yes`, and the MCP tools `doctolib_book` and `doctolib_cancel`, once the user has
+  set `agent_booking`. Whether an agent has to ask first is the decision of the user, so
+  no description or skill demands it. Agree on the design in an issue before you add
   other code that changes something.
 - Never send a booking twice, and never guess an answer the practice asks for.
 - Never log or print secrets: passwords, codes, cookies.

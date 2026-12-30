@@ -136,6 +136,8 @@ async fn describes_the_tools() {
     let names: Vec<&str> = tools.iter().map(|tool| &*tool.name).collect();
     let expected = [
         "appointments",
+        "book",
+        "cancel",
         "earliest",
         "keywords",
         "login",
@@ -146,9 +148,11 @@ async fn describes_the_tools() {
     assert_eq!(names, expected.map(|name| format!("doctolib_{name}")));
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
-        let reads = tool.name != "doctolib_login";
+        let name = tool.name.trim_start_matches("doctolib_");
+        let reads = !["login", "book", "cancel"].contains(&name);
         assert_eq!(hints.read_only_hint, Some(reads), "{}", tool.name);
-        assert_eq!(hints.destructive_hint, Some(false), "{}", tool.name);
+        let destroys = name == "cancel";
+        assert_eq!(hints.destructive_hint, Some(destroys), "{}", tool.name);
         assert!(tool.output_schema.is_some(), "{}", tool.name);
         let input = serde_json::to_value(&tool.input_schema).unwrap();
         for (name, property) in input["properties"].as_object().into_iter().flatten() {

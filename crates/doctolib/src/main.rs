@@ -185,7 +185,8 @@ enum Command {
     /// Settings are the defaults for all commands and the MCP server: country,
     /// insurance (public, private), languages (e.g. en,tr), place, sectors
     /// (France only) and output (text, json, yaml). `agent_login on` lets
-    /// agents sign in with the saved email and password.
+    /// agents sign in with the saved email and password, and `agent_booking on`
+    /// lets them book and cancel over MCP.
     Config {
         #[command(subcommand)]
         command: Option<ConfigCommand>,
@@ -462,7 +463,7 @@ async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Res
         return output::show(&result, format, out, text::signed_in);
     }
     if args.window {
-        agent::allowed(&env)?;
+        agent::allowed(&env, settings::AGENT_LOGIN)?;
         #[cfg(target_os = "macos")]
         window::serve(&config, Keychain::open(&env)).await?;
         return Ok(());

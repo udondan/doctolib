@@ -54,7 +54,11 @@ password:
 ## Booking and cancelling
 
 `doctolib book` and `doctolib cancel` change your appointments only after a yes or
-with `--yes`. The tools of the MCP server cannot do either. For a booking,
+with `--yes`. The tools of the MCP server refuse to do either until you allow it with
+`doctolib config set agent_booking on`, which `doctolib` refuses to set without a
+terminal. After that, an agent can book and cancel without asking you: `doctolib` does
+not check whether you agreed. An agent can also be misled by texts that it reads
+elsewhere, so tell it what it may do. For a booking,
 `doctolib` sends Doctolib the details of the patient that Doctolib itself filled in,
 and does not store or log them.
 

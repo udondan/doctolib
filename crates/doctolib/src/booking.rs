@@ -84,6 +84,15 @@ pub(crate) async fn book(
     Ok(None)
 }
 
+/// Whether an appointment is so soon that the practice can charge for a
+/// cancellation. An unreadable time counts as late.
+pub(crate) fn late(own: &OwnAppointment) -> bool {
+    let start = own.start.parse::<jiff::Timestamp>();
+    start.map_or(true, |start| {
+        start.duration_since(jiff::Timestamp::now()).as_hours() < 48
+    })
+}
+
 /// Shows the appointment, and cancels it after a yes.
 pub(crate) async fn cancel(
     account: &Account,
@@ -94,8 +103,7 @@ pub(crate) async fn cancel(
 ) -> anyhow::Result<Option<Canceled>> {
     let mut own = account.appointment(which).await?;
     show(|out| text::own(&own, out))?;
-    let start: jiff::Timestamp = own.start.parse().context("the time is not readable")?;
-    if start.duration_since(jiff::Timestamp::now()).as_hours() < 48 {
+    if late(&own) {
         eprintln!("  This appointment is in less than 48 hours. The practice may charge a fee.");
     }
     if !ask("Cancel this appointment?", yes).await? {

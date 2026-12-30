@@ -113,6 +113,7 @@ doctolib earliest Zahnarzt               # uses them
 | `sectors`   | like `contracted_1`          | `search` and `earliest`, in France       |
 | `output`    | `text`, `json`, `yaml`       | the output of all commands               |
 | `agent_login` | `on`, `off`                | [sign-in by agents](#let-agents-sign-in), on macOS |
+| `agent_booking` | `on`, `off`              | [booking by agents](#let-agents-book-and-cancel) over MCP |
 
 An option wins over an environment variable, and that over the settings.
 `--no-config` ignores them for one command. `place` applies only in the country of
@@ -237,13 +238,27 @@ website. It sends a booking only once. If the answer gets lost, it looks at your
 appointments, and if that does not tell, it fails with `outcome_unknown`: check
 your appointments before you try again.
 
+### Let agents book and cancel
+
+The MCP server has the tools `doctolib_book` and `doctolib_cancel`. They do nothing
+until you allow it in a terminal:
+
+```sh
+doctolib config set agent_booking on
+```
+
+Then they book and cancel right away. Whether an agent asks you first is up to your
+instructions to it. With `preview`, both tools only show what they would do, with the
+price and the notices of the practice.
+
 ## MCP server
 
 `doctolib mcp` serves the same functions as MCP tools on stdin and stdout:
 `doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots`,
 `doctolib_keywords` and, after `doctolib login`, `doctolib_appointments`.
-`doctolib_login` signs in again if you [allow it](#let-agents-sign-in). The tools
-cannot book or cancel. Your
+`doctolib_login` signs in again if you [allow it](#let-agents-sign-in), and
+`doctolib_book` and `doctolib_cancel` change your appointments if you
+[allow that](#let-agents-book-and-cancel). Your
 appointments are health data: the tool passes them to the model you use. For
 Claude Code:
 

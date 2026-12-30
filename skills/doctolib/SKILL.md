@@ -54,10 +54,9 @@ Always pass `-o json` for results you parse.
 - `not_yet_open` means that the days are not open for booking yet, not that
   they are full.
 
-- `book` and `cancel` change real appointments. Run them first without `--yes` and
-  with `</dev/null`: they show the appointment, the notices of the practice and a
-  warning if it is late to cancel, and change nothing. Show the user all of it,
-  and add `--yes` only after they agreed to exactly that. `book` also takes
+- `book` and `cancel` change real appointments. With `--yes`, they do it right away.
+  Without it and with `</dev/null`, they change nothing and show the appointment, the
+  notices of the practice and a warning if it is late to cancel. `book` also takes
   `--reason`, `--insurance`, `--known` (the patient was there before) and
   `--for <name>`. After `address_missing`, ask the user for the address of the
   patient and add `--address "Musterweg 1, 12345 Musterstadt"`.
@@ -69,8 +68,7 @@ Always pass `-o json` for results you parse.
   doctolib.de.
 - `appointments` shows the upcoming ones, and with `--past` only the past ones.
   `--for Mia` keeps those of one person of the account.
-- `appointments` shows health data: call it only when the user asks about their
-  appointments.
+- `appointments` shows health data: call it only if the task needs it.
 
 ## Errors
 
