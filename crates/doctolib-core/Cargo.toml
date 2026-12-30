@@ -11,7 +11,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-base64 = "0.22.1"
+base64 = "0.23.1"
 directories = "6.0.0"
 # With the time zones, so that it also works in a container without any.
 jiff = { version = "1.1.1", features = ["serde", "tzdb-bundle-always"] }
@@ -38,7 +38,7 @@ zbus-secret-service-keyring-store = { version = "2.0.0", features = ["crypto-rus
 
 [dev-dependencies]
 axum = "=0.8.9"
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 keyring-core = "=1.1.1"
 secrecy = "=0.10.3"
 tempfile = "=3.27.0"
