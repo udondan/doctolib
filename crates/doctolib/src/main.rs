@@ -8,6 +8,7 @@ mod firefox;
 mod logging;
 mod mcp;
 mod output;
+mod settings;
 mod text;
 #[cfg(target_os = "macos")]
 mod window;
@@ -23,6 +24,7 @@ use doctolib_core::{
 use jiff::civil::Date;
 
 use crate::output::Format;
+use crate::settings::{ConfigCommand, Given, Settings};
 
 /// CLI and MCP server for Doctolib (unofficial).
 ///
@@ -46,15 +48,18 @@ struct Global {
     /// printed in the same format on stderr.
     #[arg(short, long, global = true, value_enum, env = "DOCTOLIB_OUTPUT")]
     output: Option<Format>,
-    /// The country: de, fr or it.
+    /// The country: de, fr or it. Default: the one of `config`, else de.
     ///
     /// The address of a profile names its country itself.
     #[arg(
-        long, global = true, env = "DOCTOLIB_COUNTRY", default_value = "de",
+        long, global = true, env = "DOCTOLIB_COUNTRY",
         value_parser = PossibleValuesParser::new(Country::ALL.map(Country::code))
             .map(|code| Country::from_code(&code).unwrap_or_default())
     )]
-    country: Country,
+    country: Option<Country>,
+    /// Ignore the settings of `doctolib config`.
+    #[arg(long, global = true)]
+    no_config: bool,
     /// Log the requests to stderr: -v, -vv.
     ///
     /// `DOCTOLIB_LOG` sets the level instead, like `debug`, and
@@ -109,6 +114,10 @@ enum Command {
     Earliest {
         #[command(flatten)]
         search: SearchArgs,
+        /// Only what can be booked with this kind of insurance, in Germany.
+        /// Takes about twice as long.
+        #[arg(long, value_enum)]
+        insurance: Option<Insurance>,
         /// How many practitioners to check, 1 to 50.
         #[arg(long, default_value_t = 10)]
         check: usize,
@@ -138,6 +147,15 @@ enum Command {
     },
     /// Remove the sign-in from the keychain. Your browser stays signed in.
     Logout,
+    /// Show and change your settings, like your country and insurance.
+    ///
+    /// They apply when a command does not say otherwise, also to the MCP
+    /// server: country, insurance (public, private), languages (like en,tr),
+    /// place, sectors (in France) and output (text, json, yaml).
+    Config {
+        #[command(subcommand)]
+        command: Option<ConfigCommand>,
+    },
     /// Serve the same functions as an MCP server, on stdin and stdout.
     Mcp,
     /// Print the completion script for a shell.
@@ -158,8 +176,8 @@ struct SearchArgs {
     /// The speciality in the language of the country, like `Zahnarzt`, or its
     /// slug from `keywords`.
     speciality: String,
-    /// A town, a postal code or an address.
-    place: String,
+    /// A town, a postal code or an address. Default: the place of `config`.
+    place: Option<String>,
     /// Only who speaks this language, a code like `en`. Can be repeated.
     #[arg(long = "language", value_name = "CODE")]
     languages: Vec<String>,
@@ -176,15 +194,46 @@ struct SearchArgs {
 }
 
 impl SearchArgs {
-    fn query(self, page: u32) -> SearchQuery {
-        SearchQuery {
-            speciality: self.speciality,
+    /// The search, with the settings where the command says nothing, and the
+    /// names of those used.
+    fn query(
+        self,
+        page: u32,
+        context: &Context,
+    ) -> anyhow::Result<(SearchQuery, Vec<&'static str>)> {
+        let given = |list: Vec<String>| Some(list).filter(|list| !list.is_empty());
+        let filters = Given {
             place: self.place,
-            languages: self.languages,
+            languages: given(self.languages),
+            sectors: given(self.sectors),
+        };
+        let mut query = SearchQuery {
+            speciality: self.speciality,
             telehealth: self.telehealth,
-            sectors: self.sectors,
             within: self.within,
             page,
+            ..SearchQuery::default()
+        };
+        let Context { settings, country } = context;
+        let used = settings.search(filters, *country, &mut query)?;
+        Ok((query, used))
+    }
+}
+
+/// What applies to all commands.
+#[derive(Debug)]
+struct Context {
+    settings: Settings,
+    country: Country,
+}
+
+impl Context {
+    /// Names the settings that a command uses, for people only: scripts read
+    /// stderr too.
+    fn note(&self, used: &[&str], format: Format) {
+        let text = format == Format::Text;
+        if let Some(note) = self.settings.note(used).filter(|_| text) {
+            eprintln!("{note}");
         }
     }
 }
@@ -215,12 +264,21 @@ impl From<Insurance> for doctolib_core::Insurance {
 async fn main() -> ExitCode {
     completion::complete(Cli::command);
     let cli = Cli::parse();
-    let format = cli
-        .global
-        .output
-        .unwrap_or_else(|| Format::for_terminal(io::stdout().is_terminal()));
-    let result = match logging::init(cli.global.verbose) {
-        Ok(()) => run(cli.command, cli.global.country, format).await,
+    let usual = Format::for_terminal(io::stdout().is_terminal());
+    let settings = match &cli.command {
+        // It reads the file itself, and says where it is if it is broken.
+        Command::Config { .. } => Ok(Settings::load(&env).unwrap_or_default()),
+        _ if cli.global.no_config => Ok(Settings::default()),
+        _ => Settings::load(&env),
+    };
+    let stored = settings.as_ref().ok().and_then(|settings| settings.output);
+    let format = cli.global.output.or(stored).unwrap_or(usual);
+    let start = logging::init(cli.global.verbose).and(settings);
+    let result = match start {
+        Ok(settings) => {
+            let country = settings.country(cli.global.country);
+            run(cli.command, Context { settings, country }, format).await
+        }
         Err(error) => Err(error),
     };
     match result {
@@ -261,15 +319,18 @@ fn account_config(country: Country) -> anyhow::Result<Config> {
     Ok(config(country))
 }
 
-async fn run(command: Command, country: Country, format: Format) -> anyhow::Result<()> {
+async fn run(command: Command, context: Context, format: Format) -> anyhow::Result<()> {
     let out = &mut io::stdout();
+    let country = context.country;
     match command {
         Command::Keywords { text } => {
             let result = client(country)?.keywords(&text).await?;
             output::show(&result, format, out, text::keywords)
         }
         Command::Search { search, page } => {
-            let result = client(country)?.search(&search.query(page)).await?;
+            let (query, used) = search.query(page, &context)?;
+            context.note(&used, format);
+            let result = client(country)?.search(&query).await?;
             output::show(&result, format, out, text::search)
         }
         Command::Slots {
@@ -279,24 +340,33 @@ async fn run(command: Command, country: Country, format: Format) -> anyhow::Resu
             from,
             days,
         } => {
-            let client = client_of(&url, country)?;
+            let country = Country::of_url(&url).unwrap_or(country);
+            let mut used = Vec::new();
+            let insurance = insurance.map(Into::into);
+            let insurance = context.settings.insurance(insurance, country, &mut used);
+            context.note(&used, format);
             let query = SlotsQuery {
                 url,
                 reason,
-                insurance: insurance.map(Into::into),
+                insurance,
                 from,
                 days,
             };
-            let result = client.slots(&query).await?;
+            let result = client(country)?.slots(&query).await?;
             output::show(&result, format, out, text::slots)
         }
         Command::Earliest {
             search,
+            insurance,
             check,
             from,
         } => {
-            let query = search.query(1);
-            let result = client(country)?.earliest(&query, check, from).await?;
+            let (query, mut used) = search.query(1, &context)?;
+            let insurance = insurance.map(Into::into);
+            let insurance = context.settings.insurance(insurance, country, &mut used);
+            context.note(&used, format);
+            let client = client(country)?;
+            let result = client.earliest(&query, check, from, insurance).await?;
             output::show(&result, format, out, text::earliest)
         }
         Command::Profile { url } => {
@@ -333,7 +403,10 @@ async fn run(command: Command, country: Country, format: Format) -> anyhow::Resu
             let config = config(Country::Germany);
             let german = Client::new(&config)?;
             let account = Account::new(&german, &config, Login::from_env(&env))?;
-            mcp::serve(german.for_country(country)?, account).await
+            mcp::serve(german, account, context).await
+        }
+        Command::Config { command } => {
+            settings::run(command.unwrap_or(ConfigCommand::Show), &env, format, out)
         }
         Command::Completion { shell } => Ok(completion::script(shell, out)?),
     }

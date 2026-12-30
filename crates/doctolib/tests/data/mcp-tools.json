@@ -125,7 +125,7 @@
   {
     "name": "doctolib_earliest",
     "title": "Earliest free appointments",
-    "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second, and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
+    "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks only at the kind of appointment Doctolib picks for the search: check other kinds with doctolib_slots. With `insurance`, it leaves out appointments that cannot be booked with it and counts them in `not_insured`; without, check that with doctolib_profile.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -147,6 +147,14 @@
               "type": "string"
             }
           ]
+        },
+        "Insurance": {
+          "description": "The kind of insurance of the patient.",
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -167,7 +175,7 @@
               "type": "null"
             }
           ],
-          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\n`de`, unless the user configured another one."
+          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
         },
         "from": {
           "description": "The first day, like `2027-01-31`. Default today.",
@@ -176,25 +184,43 @@
             "null"
           ]
         },
+        "insurance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Insurance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
+        },
         "languages": {
-          "default": [],
-          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.",
+          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "place": {
-          "description": "A town, a postal code or an address in the country.",
-          "type": "string"
+          "description": "A town, a postal code or an address in the country. Default: the one\nin the settings of the user, if they set it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sectors": {
-          "default": [],
-          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.",
+          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "speciality": {
           "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
@@ -216,8 +242,7 @@
         }
       },
       "required": [
-        "speciality",
-        "place"
+        "speciality"
       ],
       "type": "object"
     },
@@ -295,6 +320,14 @@
             "east"
           ],
           "type": "object"
+        },
+        "Insurance": {
+          "description": "The kind of insurance of the patient.",
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
         },
         "Keyword": {
           "description": "A speciality, like dentists.",
@@ -509,6 +542,23 @@
           "description": "Whether everybody who can have the earliest appointment was checked.\nIf not, somebody else can have an earlier one.",
           "type": "boolean"
         },
+        "insurance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Insurance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The insurance the appointments can be booked with, if one was asked\nfor."
+        },
+        "not_insured": {
+          "description": "How many of the checked are left out, since their free appointment\ncannot be booked with that insurance.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "place": {
           "$ref": "#/$defs/Place"
         },
@@ -537,6 +587,8 @@
         "checked",
         "total",
         "within",
+        "insurance",
+        "not_insured",
         "complete",
         "appointments"
       ],
@@ -588,7 +640,7 @@
               "type": "null"
             }
           ],
-          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\n`de`, unless the user configured another one."
+          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
         },
         "text": {
           "description": "A speciality like `Zahnarzt`, or a part of the name of a practitioner\nor a practice.",
@@ -933,15 +985,17 @@
               "type": "null"
             }
           ],
-          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\n`de`, unless the user configured another one."
+          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
         },
         "languages": {
-          "default": [],
-          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.",
+          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "page": {
           "default": 1,
@@ -951,16 +1005,21 @@
           "type": "integer"
         },
         "place": {
-          "description": "A town, a postal code or an address in the country.",
-          "type": "string"
+          "description": "A town, a postal code or an address in the country. Default: the one\nin the settings of the user, if they set it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sectors": {
-          "default": [],
-          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.",
+          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "speciality": {
           "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
@@ -982,8 +1041,7 @@
         }
       },
       "required": [
-        "speciality",
-        "place"
+        "speciality"
       ],
       "type": "object"
     },
@@ -1324,7 +1382,7 @@
               "type": "null"
             }
           ],
-          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany."
+          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
         },
         "reason": {
           "description": "The kind of appointment: its number or a part of its name, from\n`doctolib_profile`. Not needed if there is only one; else the tool\nfails with `ambiguous_reason` and lists the `candidates`.",

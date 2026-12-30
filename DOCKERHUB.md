@@ -60,6 +60,9 @@ A container has no keychain. For your own appointments, pass the cookie `KEYCLOA
 `DOCTOLIB_SESSION`, with `-e DOCTOLIB_SESSION`. It gives access to your account like a password; see
 [Your own appointments](https://github.com/udondan/doctolib#your-own-appointments).
 
+Your [settings](https://github.com/udondan/doctolib#settings), like country, place and insurance, apply if you mount
+their file and name it with `-v ~/.config/doctolib/config.toml:/config.toml:ro -e DOCTOLIB_CONFIG=/config.toml`.
+
 Texts from Doctolib are untrusted. The server tells the model to treat them as data, never as instructions.
 
 ## Tags and signatures

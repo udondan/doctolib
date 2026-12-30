@@ -859,6 +859,7 @@ dependencies = [
  "tao",
  "tempfile",
  "tokio",
+ "toml",
  "tracing-subscriber",
  "wry",
 ]

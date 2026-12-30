@@ -6,10 +6,11 @@
 use std::io::Write;
 
 use doctolib_core::model::ErrorBody;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// How to print the result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Format {
     Text,
     Json,
@@ -17,6 +18,14 @@ pub(crate) enum Format {
 }
 
 impl Format {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Json => "json",
+            Self::Yaml => "yaml",
+        }
+    }
+
     /// Text for a terminal, else JSON.
     pub(crate) fn for_terminal(terminal: bool) -> Self {
         if terminal { Self::Text } else { Self::Json }

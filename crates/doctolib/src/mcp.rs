@@ -19,6 +19,9 @@ use rmcp::schemars::{self, JsonSchema};
 use rmcp::{ServerHandler, ServiceExt as _, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 
+use crate::Context;
+use crate::settings::Given;
+
 /// What the model learns about the server when it connects.
 const INSTRUCTIONS: &str = "Finds practitioners and practices on Doctolib in Germany, France and \
 Italy and their free appointments, and lists the appointments of the user if they ran `doctolib login`. Read \
@@ -28,13 +31,20 @@ practice, use doctolib_search, then doctolib_profile for its kinds of appointmen
 doctolib_slots for the free times. Times are local to the practice. Requests are limited to one \
 per second, so ask only for what is needed. After blocked or limit_reached, do not try again \
 before retry_after. After login_required, ask the user to do in a terminal what the error \
-says; never ask for a password or a cookie.";
+says; never ask for a password or a cookie. The user can have settings, like the country, the \
+place, languages and the insurance: they apply when a call does not say otherwise, and the \
+result names those that did. They change them in a terminal with `doctolib config`.";
 
 /// Serves the tools until the client disconnects.
-pub(crate) async fn serve(client: Client, account: Account) -> anyhow::Result<()> {
+pub(crate) async fn serve(
+    client: Client,
+    account: Account,
+    context: Context,
+) -> anyhow::Result<()> {
     let server = Server {
         client: Arc::new(client),
         account: Arc::new(account),
+        context: Arc::new(context),
         tool_router: Server::tool_router(),
     };
     let server = server.serve(rmcp::transport::stdio()).await;
@@ -47,6 +57,7 @@ pub(crate) async fn serve(client: Client, account: Account) -> anyhow::Result<()
 struct Server {
     client: Arc<Client>,
     account: Arc<Account>,
+    context: Arc<Context>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -54,7 +65,7 @@ struct Server {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct KeywordsParams {
     /// The country: `de` (Germany), `fr` (France) or `it` (Italy). Default
-    /// `de`, unless the user configured another one.
+    /// the one in the settings of the user, else `de`.
     country: Option<Country>,
     /// A speciality like `Zahnarzt`, or a part of the name of a practitioner
     /// or a practice.
@@ -65,24 +76,25 @@ struct KeywordsParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct SearchParams {
     /// The country: `de` (Germany), `fr` (France) or `it` (Italy). Default
-    /// `de`, unless the user configured another one.
+    /// the one in the settings of the user, else `de`.
     country: Option<Country>,
     /// The speciality in the language of the country, like `Zahnarzt`,
     /// `dentiste` or `dentista`, or its slug from `doctolib_keywords`.
     speciality: String,
-    /// A town, a postal code or an address in the country.
-    place: String,
+    /// A town, a postal code or an address in the country. Default: the one
+    /// in the settings of the user, if they set it.
+    place: Option<String>,
     /// Only who speaks one of these languages: ISO 639-1 codes like `en`.
-    #[serde(default)]
-    languages: Vec<String>,
+    /// Default: those in the settings of the user. `[]` for any.
+    languages: Option<Vec<String>>,
     /// Only who offers video consultations.
     #[serde(default)]
     telehealth: bool,
     /// Only in France: only who is in one of these sectors of the health
     /// insurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,
     /// `non_contracted` (secteur 3), or for dentists and others `contracted`.
-    #[serde(default)]
-    sectors: Vec<String>,
+    /// Default: those in the settings of the user. `[]` for any.
+    sectors: Option<Vec<String>>,
     /// Only who has a free appointment within this many days, 1 to 60.
     within: Option<u32>,
     /// The page of 20 results, from 1.
@@ -108,7 +120,8 @@ struct SlotsParams {
     /// fails with `ambiguous_reason` and lists the `candidates`.
     reason: Option<String>,
     /// Only what can be booked with the insurance of the patient: `public`
-    /// (gesetzlich) or `private` (privat). Only in Germany.
+    /// (gesetzlich) or `private` (privat). Only in Germany. Default: the one
+    /// in the settings of the user.
     insurance: Option<Insurance>,
     /// The first day, like `2027-01-31`. Default today.
     from: Option<String>,
@@ -121,26 +134,31 @@ struct SlotsParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct EarliestParams {
     /// The country: `de` (Germany), `fr` (France) or `it` (Italy). Default
-    /// `de`, unless the user configured another one.
+    /// the one in the settings of the user, else `de`.
     country: Option<Country>,
     /// The speciality in the language of the country, like `Zahnarzt`,
     /// `dentiste` or `dentista`, or its slug from `doctolib_keywords`.
     speciality: String,
-    /// A town, a postal code or an address in the country.
-    place: String,
+    /// A town, a postal code or an address in the country. Default: the one
+    /// in the settings of the user, if they set it.
+    place: Option<String>,
     /// Only who speaks one of these languages: ISO 639-1 codes like `en`.
-    #[serde(default)]
-    languages: Vec<String>,
+    /// Default: those in the settings of the user. `[]` for any.
+    languages: Option<Vec<String>>,
     /// Only who offers video consultations.
     #[serde(default)]
     telehealth: bool,
     /// Only in France: only who is in one of these sectors of the health
     /// insurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,
     /// `non_contracted` (secteur 3), or for dentists and others `contracted`.
-    #[serde(default)]
-    sectors: Vec<String>,
+    /// Default: those in the settings of the user. `[]` for any.
+    sectors: Option<Vec<String>>,
     /// Only who has a free appointment within this many days, 1 to 60.
     within: Option<u32>,
+    /// Only what can be booked with the insurance of the patient: `public`
+    /// (gesetzlich) or `private` (privat). Only in Germany. Default: the one
+    /// in the settings of the user.
+    insurance: Option<Insurance>,
     /// How many practitioners to check, 1 to 50. Each takes a second.
     #[serde(default = "ten")]
     check: usize,
@@ -170,62 +188,93 @@ fn day(text: Option<&str>) -> Result<Option<Date>, Error> {
 }
 
 impl Server {
-    /// The client for a country, or the one the server started with.
-    fn client(&self, country: Option<Country>) -> Result<Arc<Client>, Error> {
-        match country {
-            None => Ok(Arc::clone(&self.client)),
-            Some(country) => self.client.for_country(country).map(Arc::new),
-        }
+    /// The client for a country.
+    fn client(&self, country: Country) -> Result<Client, Error> {
+        self.client.for_country(country)
+    }
+
+    /// The country of a call, or the one of the user.
+    fn country(&self, country: Option<Country>) -> Country {
+        country.unwrap_or(self.context.country)
     }
 
     async fn find_keywords(&self, params: KeywordsParams) -> Result<Keywords, Error> {
-        self.client(params.country)?.keywords(&params.text).await
+        let client = self.client(self.country(params.country))?;
+        client.keywords(&params.text).await
     }
 
     async fn find_profile(&self, url: &str) -> Result<ProfileDetails, Error> {
-        self.client(Country::of_url(url))?.profile(url).await
+        let client = self.client(self.country(Country::of_url(url)))?;
+        client.profile(url).await
     }
 
-    async fn find(&self, params: SearchParams) -> Result<Search, Error> {
-        let query = SearchQuery {
+    async fn find(&self, params: SearchParams, used: &mut Used) -> Result<Search, Error> {
+        let country = self.country(params.country);
+        let mut query = SearchQuery {
             speciality: params.speciality,
-            place: params.place,
-            languages: params.languages,
             telehealth: params.telehealth,
-            sectors: params.sectors,
             within: params.within,
             page: params.page,
+            ..SearchQuery::default()
         };
-        self.client(params.country)?.search(&query).await
+        let given = Given {
+            place: params.place,
+            languages: params.languages,
+            sectors: params.sectors,
+        };
+        *used = self.context.settings.search(given, country, &mut query)?;
+        self.client(country)?.search(&query).await
     }
 
-    async fn find_slots(&self, params: SlotsParams) -> Result<Slots, Error> {
-        let client = self.client(Country::of_url(&params.url))?;
+    async fn find_slots(&self, params: SlotsParams, used: &mut Used) -> Result<Slots, Error> {
+        let country = self.country(Country::of_url(&params.url));
+        let settings = &self.context.settings;
         let query = SlotsQuery {
             url: params.url,
             reason: params.reason,
-            insurance: params.insurance,
+            insurance: settings.insurance(params.insurance, country, used),
             from: day(params.from.as_deref())?,
             days: params.days,
         };
-        client.slots(&query).await
+        self.client(country)?.slots(&query).await
     }
 
-    async fn find_earliest(&self, params: EarliestParams) -> Result<Earliest, Error> {
+    async fn find_earliest(
+        &self,
+        params: EarliestParams,
+        used: &mut Used,
+    ) -> Result<Earliest, Error> {
         let from = day(params.from.as_deref())?;
-        let query = SearchQuery {
+        let country = self.country(params.country);
+        let mut query = SearchQuery {
             speciality: params.speciality,
-            place: params.place,
-            languages: params.languages,
             telehealth: params.telehealth,
-            sectors: params.sectors,
             within: params.within,
             page: 1,
+            ..SearchQuery::default()
         };
-        let client = self.client(params.country)?;
-        client.earliest(&query, params.check, from).await
+        let given = Given {
+            place: params.place,
+            languages: params.languages,
+            sectors: params.sectors,
+        };
+        let settings = &self.context.settings;
+        *used = settings.search(given, country, &mut query)?;
+        let insurance = settings.insurance(params.insurance, country, used);
+        let client = self.client(country)?;
+        client.earliest(&query, params.check, from, insurance).await
+    }
+
+    /// Adds which settings of the user a call used, also to an error.
+    fn note(&self, used: &Used, mut result: CallToolResult) -> CallToolResult {
+        let note = self.context.settings.note(used);
+        result.content.extend(note.map(ContentBlock::text));
+        result
     }
 }
+
+/// The names of the settings that a call used.
+type Used = Vec<&'static str>;
 
 #[tool_router]
 impl Server {
@@ -267,11 +316,13 @@ impl Server {
         &self,
         Parameters(params): Parameters<SearchParams>,
     ) -> CallToolResult {
-        respond(self.find(params).await, |found| {
+        let mut used = Used::new();
+        let result = respond(self.find(params, &mut used).await, |found| {
             let (total, page) = (found.total, found.page);
             let (speciality, place) = (&found.speciality.name, &found.place.name);
             format!("{speciality}, {place}: {total} results, page {page}")
-        })
+        });
+        self.note(&used, result)
     }
 
     #[tool(
@@ -309,15 +360,17 @@ impl Server {
         output_schema = schema_for_output::<Slots>()
     )]
     async fn doctolib_slots(&self, Parameters(params): Parameters<SlotsParams>) -> CallToolResult {
-        respond(self.find_slots(params).await, |found| {
+        let mut used = Used::new();
+        let result = respond(self.find_slots(params, &mut used).await, |found| {
             let (free, reason) = (found.slots.len(), &found.visit_reason.name);
             format!("{}, {reason}: {free} free times", found.name)
-        })
+        });
+        self.note(&used, result)
     }
 
     #[tool(
         title = "Earliest free appointments",
-        description = "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second, and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
+        description = "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks only at the kind of appointment Doctolib picks for the search: check other kinds with doctolib_slots. With `insurance`, it leaves out appointments that cannot be booked with it and counts them in `not_insured`; without, check that with doctolib_profile.",
         annotations(
             title = "Earliest free appointments",
             read_only_hint = true,
@@ -331,13 +384,15 @@ impl Server {
         &self,
         Parameters(params): Parameters<EarliestParams>,
     ) -> CallToolResult {
-        respond(self.find_earliest(params).await, |found| {
+        let mut used = Used::new();
+        let result = respond(self.find_earliest(params, &mut used).await, |found| {
             let first = found.appointments.first();
             let first = first.map_or("none free", |first| &first.time);
             let others = ", others can be earlier";
             let rest = if found.complete { "" } else { others };
             format!("checked {}, earliest: {first}{rest}", found.checked)
-        })
+        });
+        self.note(&used, result)
     }
 
     #[tool(
