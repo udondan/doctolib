@@ -195,7 +195,7 @@ struct SlotsParams {
     new_patient: bool,
     /// The first day, like `2027-01-31`. Default today.
     from: Option<String>,
-    /// The number of days, 1 to 15.
+    /// The number of days, 1 to 180. Each 15 days take about a second.
     #[serde(default = "week")]
     days: u32,
 }
@@ -507,7 +507,7 @@ impl Server {
 
     #[tool(
         title = "Free appointments of a profile",
-        description = "Lists the free times of one kind of appointment of a profile, for up to 15 days from today or a given day. `next_slot` is the first free time after these days, if Doctolib names one; `not_yet_open` means that the practice has not opened the days for booking, not that they are full. To compare several practitioners, use doctolib_earliest.",
+        description = "Lists the free times of one kind of appointment of a profile, for up to 180 days from today or a given day. `next_slot` is the first free time after these days, if Doctolib names one; `not_yet_open` means that the practice has not opened the days for booking, not that they are full. To compare several practitioners, use doctolib_earliest.",
         annotations(
             title = "Free appointments of a profile",
             read_only_hint = true,

@@ -31,4 +31,4 @@ pub use error::Error;
 pub use profile::profile_slug;
 pub use search::{Gender, MAX_RADIUS, MAX_WITHIN, SECTORS, SearchQuery};
 pub use secrets::{Credentials, Keychain};
-pub use slots::{Insurance, SlotsQuery, Wanted};
+pub use slots::{Insurance, MAX_DAYS, SlotsQuery, Wanted};

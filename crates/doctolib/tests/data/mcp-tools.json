@@ -2275,7 +2275,7 @@
   {
     "name": "doctolib_slots",
     "title": "Free appointments of a profile",
-    "description": "Lists the free times of one kind of appointment of a profile, for up to 15 days from today or a given day. `next_slot` is the first free time after these days, if Doctolib names one; `not_yet_open` means that the practice has not opened the days for booking, not that they are full. To compare several practitioners, use doctolib_earliest.",
+    "description": "Lists the free times of one kind of appointment of a profile, for up to 180 days from today or a given day. `next_slot` is the first free time after these days, if Doctolib names one; `not_yet_open` means that the practice has not opened the days for booking, not that they are full. To compare several practitioners, use doctolib_earliest.",
     "inputSchema": {
       "$defs": {
         "Insurance": {
@@ -2291,7 +2291,7 @@
       "properties": {
         "days": {
           "default": 7,
-          "description": "The number of days, 1 to 15.",
+          "description": "The number of days, 1 to 180. Each 15 days take about a second.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

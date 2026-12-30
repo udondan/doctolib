@@ -94,7 +94,8 @@ Many consultations are closed to new patients: `--new` leaves those out, also fo
 `slots`, and `profile` shows them.
 `--within 7` keeps only practitioners with an appointment in the next
 7 days, also for `search`.
-Times are in the local time of the practice.
+`slots` lists 7 days, or up to 180 with `--days`, which takes about a second for each
+15 days. Times are in the local time of the practice.
 
 ## Blocklist
 

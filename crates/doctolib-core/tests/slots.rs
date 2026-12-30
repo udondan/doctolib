@@ -578,11 +578,65 @@ async fn knows_the_insurances_of_germany_only() {
     assert!(profile.ends_with("&locale=it"), "{profile}");
 }
 
+/// A practice that is free on the first day, then on the 41st and on the 45th,
+/// and opens no further days.
+fn over_months(parts: &Parts, _: &str) -> Response {
+    let query = parts.uri.query().unwrap_or_default();
+    if parts.uri.path() != "/availabilities.json" {
+        return Json(profile()).into_response();
+    }
+    let start = query.split("start_date=").nth(1).unwrap();
+    let start: Date = start[..10].parse().unwrap();
+    let limit = query.split("limit=").nth(1).unwrap();
+    let limit: i32 = limit.split('&').next().unwrap().parse().unwrap();
+    let free = [0, 40, 44].map(|days| DAY.checked_add(jiff::Span::new().days(days)).unwrap());
+    let time = |day: &Date| format!("{day}T09:00:00.000+01:00");
+    let end = start.checked_add(jiff::Span::new().days(limit)).unwrap();
+    let mut days: Vec<Value> = Vec::new();
+    for day in start
+        .series(jiff::Span::new().days(1))
+        .take_while(|day| *day < end)
+    {
+        let slots: Vec<String> = free.iter().filter(|free| **free == day).map(time).collect();
+        days.push(json!({ "date": day.to_string(), "slots": slots }));
+    }
+    let empty = !free.iter().any(|day| (start..end).contains(day));
+    let next = free.iter().find(|day| **day >= end).filter(|_| empty);
+    let reason = (empty && next.is_none()).then_some("not_opened_availability");
+    Json(json!({ "availabilities": days, "next_slot": next.map(time), "reason": reason }))
+        .into_response()
+}
+
+#[tokio::test]
+async fn lists_months_and_skips_empty_weeks() {
+    let server = Server::start(over_months).await;
+    let list = async |days| {
+        let mut query = slots("/x/erika-muster", Some("Kontrolle"));
+        query.days = days;
+        let before = server.count();
+        let found = server.client().slots(&query).await.unwrap();
+        let free = found.slots.iter().map(|time| time[..10].to_owned());
+        let next = found.next_slot.map(|time| time[..10].to_owned());
+        // The first request is for the profile.
+        let requests = server.count() - before - 1;
+        (free.collect::<Vec<_>>(), next, found.not_yet_open, requests)
+    };
+    let (first, second, third) = ("2027-01-20", "2027-03-01", "2027-03-05");
+    let days = |days: &[&str]| days.iter().map(ToString::to_string).collect::<Vec<_>>();
+    // The second request is for days 16 to 30, which name the next one.
+    let next = Some(second.to_owned());
+    assert_eq!(list(30).await, (days(&[first]), next, false, 2));
+    assert_eq!(list(41).await, (days(&[first, second]), None, false, 3));
+    // The days after the last one are not open, so nobody asks further.
+    let all = days(&[first, second, third]);
+    assert_eq!(list(180).await, (all, None, false, 4));
+}
+
 #[tokio::test]
 async fn refuses_numbers_out_of_range() {
     let server = Server::start(answer).await;
     let client = server.client();
-    for days in [0, 16] {
+    for days in [0, 181] {
         let mut query = slots("/x/erika-muster", None);
         query.days = days;
         let error = client.slots(&query).await.unwrap_err();

@@ -111,7 +111,7 @@ enum Command {
         /// First day, e.g. 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
-        /// Number of days, 1 to 15.
+        /// Number of days, 1 to 180. Takes about a second for each 15 days.
         #[arg(long, default_value_t = 7)]
         days: u32,
     },
