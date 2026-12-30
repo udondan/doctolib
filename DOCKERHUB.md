@@ -55,6 +55,7 @@ For Claude Desktop, add the server to `claude_desktop_config.json`:
 | `doctolib_slots` | The free times of a profile |
 | `doctolib_keywords` | Specialities, practitioners and practices that fit a text |
 | `doctolib_appointments` | Your own appointments, with a login |
+| `doctolib_login` | Signs in again, on macOS only and not in a container |
 
 A container has no keychain. For your own appointments, pass the cookie `KEYCLOAK_IDENTITY` of your browser in
 `DOCTOLIB_SESSION`, with `-e DOCTOLIB_SESSION`. It gives access to your account like a password; see

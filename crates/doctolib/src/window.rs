@@ -8,13 +8,16 @@
 //! cookies by which Doctolib recognizes a device.
 
 mod device;
+mod exchange;
+mod progress;
 
 use std::cell::Cell;
+use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Context as _;
-use doctolib_core::{Credentials, Keychain};
+use doctolib_core::{Account, Client, Config, Credentials, Error, Keychain, dirs};
 use muda::{Menu, PredefinedMenuItem, Submenu};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -24,7 +27,9 @@ use tao::platform::run_return::EventLoopExtRunReturn as _;
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
-use crate::terminal;
+use crate::{agent, terminal};
+use exchange::Exchange;
+use progress::Progress;
 
 /// The cookie that keeps a browser signed in.
 const IDENTITY: &str = "KEYCLOAK_IDENTITY";
@@ -77,11 +82,6 @@ fn signed_in(page: &WebView, host: &str) -> Option<SignIn> {
 
 /// The script for the page to sign in.
 const SCRIPT: &str = include_str!("window.js");
-/// How long the page can take to answer to a code.
-const PATIENCE: Duration = Duration::from_secs(8);
-/// The most codes to ask for, so that nobody gets locked out.
-const CODES: usize = 3;
-
 /// What happens in the window.
 enum Message {
     /// Time to look at the page again.
@@ -90,81 +90,6 @@ enum Message {
     Page(String),
     /// Ctrl-C in the terminal.
     Interrupt,
-}
-
-/// What was filled in so far.
-#[derive(Default)]
-struct Progress {
-    /// The steps that are done, each once.
-    steps: Vec<&'static str>,
-    /// When the last code was sent, and how many were.
-    code: Option<Instant>,
-    codes: usize,
-    asked: bool,
-    /// Whether Doctolib refused the email or the password.
-    refused: bool,
-}
-
-impl Progress {
-    /// The step to do now with its text, if there is one.
-    fn next(&mut self, page: &str, with: &Credentials) -> Option<(&'static str, String)> {
-        let (page, refused) = match page.strip_suffix(" refused") {
-            Some(page) => (page, true),
-            None => (page, false),
-        };
-        match page {
-            "choice" => self.once("choice", String::new),
-            "username" if !refused => self.once("username", || with.email.clone()),
-            "password" if !refused => self.once("password", || with.password().to_owned()),
-            "username" | "password" if !self.refused => {
-                self.refused = true;
-                eprintln!(
-                    "Doctolib rejected the email or password. Please continue in the window."
-                );
-                None
-            }
-            "code" => self.code(),
-            _ => None,
-        }
-    }
-
-    fn once(
-        &mut self,
-        step: &'static str,
-        text: impl Fn() -> String,
-    ) -> Option<(&'static str, String)> {
-        let new = !self.steps.contains(&step);
-        new.then(|| {
-            self.steps.push(step);
-            (step, text())
-        })
-    }
-
-    /// Asks for a code in the terminal, without waiting for it: the user can
-    /// also type it into the window.
-    fn code(&mut self) -> Option<(&'static str, String)> {
-        let waiting = self.code.is_some_and(|sent| sent.elapsed() < PATIENCE);
-        if waiting || self.codes >= CODES {
-            return None;
-        }
-        if !self.asked {
-            self.asked = true;
-            if self.codes > 0 {
-                eprintln!("That code was not accepted.");
-            }
-            eprint!("Enter the code Doctolib just sent you: ");
-            // Lines from before the question are no codes.
-            while terminal::line().is_some() {}
-        }
-        let code: String = terminal::line()?.split_whitespace().collect();
-        self.asked = false;
-        if code.is_empty() {
-            return None;
-        }
-        self.code = Some(Instant::now());
-        self.codes += 1;
-        Some(("code", code))
-    }
 }
 
 /// The email and password to use, and whether they are new.
@@ -220,6 +145,54 @@ pub(crate) async fn sign_in(base_url: &str, keychain: &Keychain) -> anyhow::Resu
     Ok(identity)
 }
 
+/// Signs in for an agent, in a window that nobody sees unless it needs the
+/// user, and tells it over a socket what happens.
+pub(crate) async fn serve(
+    config: &Config,
+    keychain: Result<Keychain, Error>,
+) -> anyhow::Result<()> {
+    let dir = dirs::state().context("the home directory is unknown")?;
+    let Some(agent) = Exchange::listen(&dir.join(agent::SOCKET))? else {
+        return Ok(());
+    };
+    let done = sign_in_for(config, keychain, &agent).await;
+    let stay = match &done {
+        // For an agent that asks again after the user completed it.
+        Ok(()) => 30,
+        Err(_) => 2,
+    };
+    agent.tell(&done.map_or_else(
+        |error| format!("{error:#}"),
+        |()| agent::SIGNED_IN.to_owned(),
+    ));
+    thread::sleep(Duration::from_secs(stay));
+    agent.end();
+    Ok(())
+}
+
+async fn sign_in_for(
+    config: &Config,
+    keychain: Result<Keychain, Error>,
+    agent: &Arc<Exchange>,
+) -> anyhow::Result<()> {
+    let keychain = keychain?;
+    let with = keychain.credentials()?.context(
+        "no email and password are saved: the user has to run `doctolib login` in a terminal \
+         and save them",
+    )?;
+    let mut progress = Progress::for_agent(Arc::clone(agent));
+    let known = noted(keychain.device()).unwrap_or_default();
+    let done = open(&config.base_url, &known, Some(&with), &mut progress);
+    agent.work();
+    if progress.refused {
+        noted(keychain.delete_credentials());
+    }
+    let SignIn { identity, device } = done?;
+    noted(keychain.set_device(&device));
+    Account::login(&Client::new(config)?, config, &keychain, &identity).await?;
+    Ok(())
+}
+
 /// The page in the window.
 struct Page {
     view: WebView,
@@ -248,11 +221,13 @@ impl Page {
 fn window(
     base_url: &str,
     known: &str,
+    visible: bool,
     events: &EventLoop<Message>,
 ) -> anyhow::Result<(Window, Page)> {
     let window = WindowBuilder::new()
         .with_title("Sign in to Doctolib")
         .with_inner_size(LogicalSize::new(520.0, 780.0))
+        .with_visible(visible)
         .build(events)
         .context("cannot open a window")?;
     let sign_in = format!("{base_url}/authn/");
@@ -273,13 +248,34 @@ fn window(
         view.set_cookie(&cookie)?;
     }
     view.load_url(&format!("{base_url}/account/appointments"))?;
-    window.set_focus();
+    if visible {
+        window.set_focus();
+    }
     let page = Page {
         view,
         sign_in,
         host,
     };
     Ok((window, page))
+}
+
+/// Looks what the page wants, if there is something to fill in, and shows the
+/// window of an agent if it needs the user.
+fn look(window: &Window, page: &Page, progress: &Progress, fills: bool) {
+    if fills {
+        page.run(None);
+    }
+    if !progress.stuck() || window.is_visible() {
+        return;
+    }
+    window.set_visible(true);
+    window.set_focus();
+    if let Some(agent) = &progress.agent {
+        agent.tell(
+            "Doctolib asks for something else: the user has to complete the sign-in in the \
+             window that just opened, then try again",
+        );
+    }
 }
 
 /// Sends what does not come from the window: the ticks and Ctrl-C.
@@ -314,10 +310,15 @@ fn open(
     progress: &mut Progress,
 ) -> anyhow::Result<SignIn> {
     let mut events: EventLoop<Message> = EventLoopBuilder::with_user_event().build();
-    events.set_activation_policy(ActivationPolicy::Regular);
+    let visible = progress.agent.is_none();
+    events.set_activation_policy(if visible {
+        ActivationPolicy::Regular
+    } else {
+        ActivationPolicy::Accessory
+    });
     let menu = menu().context("cannot create the menu of the window")?;
     menu.init_for_nsapp();
-    let (window, page) = window(base_url, known, &events)?;
+    let (window, page) = window(base_url, known, visible, &events)?;
     eprintln!(
         "{}",
         match with {
@@ -355,11 +356,9 @@ fn open(
             }
             Event::UserEvent(Message::Tick) => {
                 let found = signed_in(&page.view, &page.host);
-                done = found.is_some();
+                done = found.is_some() || progress.failed().is_some();
                 cookie.set(found);
-                if with.is_some() {
-                    page.run(None);
-                }
+                look(&window, &page, progress, with.is_some());
             }
             Event::UserEvent(Message::Page(asks)) => {
                 if let Some(step) = with.and_then(|with| progress.next(&asks, with)) {
@@ -373,7 +372,9 @@ fn open(
         }
     });
     anyhow::ensure!(!interrupted.get(), "interrupted");
-    cookie
-        .into_inner()
-        .context("the window was closed before the sign-in was complete")
+    let cookie = cookie.into_inner();
+    if let (None, Some(reason)) = (&cookie, progress.failed()) {
+        anyhow::bail!(reason);
+    }
+    cookie.context("the window was closed before the sign-in was complete")
 }

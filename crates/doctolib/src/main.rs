@@ -3,6 +3,7 @@
 //! Unofficial, not affiliated with Doctolib.
 
 mod account;
+mod agent;
 mod booking;
 mod completion;
 mod firefox;
@@ -171,11 +172,7 @@ enum Command {
     /// or with piped input, it reads a browser cookie from stdin. The session
     /// is stored in the system keychain.
     #[command(after_help = account::HOW)]
-    Login {
-        /// Use the session from this browser, which must be running.
-        #[arg(long, value_enum, value_name = "BROWSER")]
-        from: Option<Browser>,
-    },
+    Login(LoginArgs),
     /// Sign out of doctolib. Your browser stays signed in.
     Logout {
         /// Also remove the saved email and password, and make Doctolib see a
@@ -187,7 +184,8 @@ enum Command {
     ///
     /// Settings are the defaults for all commands and the MCP server: country,
     /// insurance (public, private), languages (e.g. en,tr), place, sectors
-    /// (France only) and output (text, json, yaml).
+    /// (France only) and output (text, json, yaml). `agent_login on` lets
+    /// agents sign in with the saved email and password.
     Config {
         #[command(subcommand)]
         command: Option<ConfigCommand>,
@@ -205,6 +203,24 @@ enum Command {
         #[arg(value_parser = completion::ShellParser, env = "SHELL", hide_env_values = true, allow_hyphen_values = true)]
         shell: completion::Shell,
     },
+}
+
+/// How to sign in.
+#[derive(Debug, Args)]
+struct LoginArgs {
+    /// Use the session from this browser, which must be running.
+    #[arg(long, value_enum, value_name = "BROWSER")]
+    from: Option<Browser>,
+    /// Sign in without a terminal, for agents (macOS only). Uses the saved
+    /// email and password. Allow it with `doctolib config set agent_login on`.
+    #[arg(long, conflicts_with = "from")]
+    agent: bool,
+    /// Continue a sign-in started with `--agent`, with the code from Doctolib.
+    #[arg(long, conflicts_with_all = ["from", "agent"])]
+    code: Option<String>,
+    /// The process with the window, which `--agent` starts.
+    #[arg(long, hide = true, conflicts_with_all = ["from", "agent", "code"])]
+    window: bool,
 }
 
 #[derive(Debug, Args)]
@@ -438,9 +454,23 @@ fn account(country: Country) -> anyhow::Result<(Client, Account)> {
     Ok((client, account))
 }
 
-async fn login(country: Country, format: Format) -> anyhow::Result<()> {
+async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Result<()> {
     let out = &mut io::stdout();
     let config = account_config(country)?;
+    if args.agent || args.code.is_some() {
+        let result = agent::sign_in(&env, args.code).await?;
+        return output::show(&result, format, out, text::signed_in);
+    }
+    if args.window {
+        agent::allowed(&env)?;
+        #[cfg(target_os = "macos")]
+        window::serve(&config, Keychain::open(&env)).await?;
+        return Ok(());
+    }
+    if let Some(Browser::Firefox) = args.from {
+        let cookie = firefox::sign_in(&env)?;
+        return account::login(&config, Keychain::open(&env), &cookie, format, out).await;
+    }
     let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
     #[cfg(target_os = "macos")]
     if let Ok(keychain) = &keychain
@@ -604,14 +634,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         Command::Appointments { past, person } => {
             appointments(past, person.as_deref(), country, format).await
         }
-        Command::Login {
-            from: Some(Browser::Firefox),
-        } => {
-            let config = account_config(country)?;
-            let cookie = firefox::sign_in(&env)?;
-            account::login(&config, Keychain::open(&env), &cookie, format, out).await
-        }
-        Command::Login { from: None } => login(country, format).await,
+        Command::Login(args) => login(args, country, format).await,
         Command::Logout { all } => account::logout(Keychain::open(&env), all, format, out),
         Command::Book(args) => book(args, &context, format).await,
         Command::Cancel(args) => cancel(args, country, format).await,
@@ -623,7 +646,9 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             mcp::serve(german, account, context).await
         }
         Command::Config { command } => {
-            settings::run(command.unwrap_or(ConfigCommand::Show), &env, format, out)
+            let command = command.unwrap_or(ConfigCommand::Show);
+            settings::check(&command, io::stdin().is_terminal())?;
+            settings::run(command, &env, format, out)
         }
         Command::Completion { shell } => Ok(completion::script(shell, out)?),
     }

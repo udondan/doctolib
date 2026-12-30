@@ -20,6 +20,18 @@ pub enum Error {
     /// The keychain of the operating system failed.
     #[error("cannot access the keychain: {0}")]
     Keychain(#[from] keyring_core::Error),
+    /// Doctolib sent a code by email, which has to be passed on.
+    #[error(
+        "{}Doctolib sent the user a code by email: pass it on with the tool doctolib_login or `doctolib login --code <code>`",
+        if *.refused { "that code was not accepted. " } else { "" }
+    )]
+    CodeRequired { refused: bool },
+    /// A sign-in without the user did not work.
+    #[error("the sign-in failed: {0}")]
+    SignInFailed(String),
+    /// The user did not allow it to agents.
+    #[error("{0}")]
+    NotEnabled(String),
     /// Several kinds of appointments fit.
     #[error("several appointment types match")]
     AmbiguousReason { candidates: Vec<String> },
@@ -91,6 +103,9 @@ impl Error {
             Self::InvalidInput(_) => "invalid_input",
             Self::LoginRequired => "login_required",
             Self::Keychain(_) => "keychain_error",
+            Self::CodeRequired { .. } => "code_required",
+            Self::SignInFailed(_) => "sign_in_failed",
+            Self::NotEnabled(_) => "not_enabled",
             Self::AmbiguousReason { .. } => "ambiguous_reason",
             Self::UnknownReason { .. } => "unknown_reason",
             Self::SlotTaken { .. } => "slot_taken",
@@ -182,6 +197,17 @@ mod tests {
                 "keychain_error",
                 "cannot access the keychain: No matching credential found",
             ),
+            (
+                Error::CodeRequired { refused: true },
+                "code_required",
+                "that code was not accepted. Doctolib sent the user a code by email: pass it on with the tool doctolib_login or `doctolib login --code <code>`",
+            ),
+            (
+                Error::SignInFailed("x".into()),
+                "sign_in_failed",
+                "the sign-in failed: x",
+            ),
+            (Error::NotEnabled("x".into()), "not_enabled", "x"),
             (
                 Error::InvalidInput("empty".into()),
                 "invalid_input",

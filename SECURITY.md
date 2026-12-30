@@ -23,11 +23,18 @@ password:
   session. Only the window gets them back. `doctolib logout --all` removes them.
 - `doctolib` keeps your email and password only if you say so, and only in the
   keychain. They go to the page of Doctolib and nowhere else, are never logged, and
-  the MCP server has no access to them. If Doctolib refuses them, they are removed.
+  no agent gets to see them. If Doctolib refuses them, they are removed.
   `doctolib logout --all` removes them as well. Doctolib may not ask a device that it
   knows for a code. So with them in the keychain, somebody who can use your computer
   and its keychain can sign in to your account: save them only on a computer that
   nobody else uses.
+- Agents cannot sign in unless you allow it with `doctolib config set agent_login on`.
+  `doctolib` refuses to set this without a terminal. That keeps an agent from doing it
+  by accident, but an agent that can run any program or change your files can get
+  around it. After that, an agent can start a sign-in in a hidden window of `doctolib`,
+  which uses the saved email and password. The agent learns only whether it worked. A
+  code from Doctolib can pass through the agent and its model; it works once and for a
+  short time. It reaches the window over a socket that only your user can open.
 - With `--from firefox`, `doctolib` reads the file with which Firefox restores
   its windows, and takes only this cookie from it. It never reads files of a
   browser without this option.

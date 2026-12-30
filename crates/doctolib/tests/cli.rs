@@ -119,7 +119,7 @@ fn keeps_settings() {
     doctolib(&["config", "set", "insurance", "private"]);
     doctolib(&["config", "set", "output", "text"]);
     let (shown, _) = doctolib(&["config"]);
-    assert!(shown.starts_with("country    fr  (file)\n"), "{shown}");
+    assert!(shown.starts_with("country      fr  (file)\n"), "{shown}");
 
     // Germany has insurances, and the option for the country wins.
     let slots = ["--country", "de", "slots", "/x/erika-muster"];
