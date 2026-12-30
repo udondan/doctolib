@@ -31,6 +31,7 @@ fn answer() -> Value {
             "matchedVisitMotive": { "visitMotiveId": 1, "name": "Kontrolle", "agendaIds": [2] },
         }],
         "data": {
+            "confirmed": [{ "start_date": "2027-01-21T13:30:00.000+01:00" }],
             "profile": { "name_with_title": "Dr. Erika Muster" }, "places": [],
             "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
             "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
@@ -41,7 +42,13 @@ fn answer() -> Value {
 
 impl Session {
     async fn start() -> Self {
-        let app = axum::Router::new().fallback(|| async { axum::Json(answer()) });
+        Self::with_login("").await
+    }
+
+    async fn with_login(cookie: &str) -> Self {
+        let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
+        let app =
+            axum::Router::new().fallback(move || async move { (session, axum::Json(answer())) });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -65,7 +72,9 @@ impl Session {
             .arg("mcp")
             .env("XDG_STATE_HOME", state.path())
             .env("DOCTOLIB_BASE_URL", &url)
-            .env("DOCTOLIB_GEOCODER_URL", &url);
+            .env("DOCTOLIB_GEOCODER_URL", &url)
+            .env("DOCTOLIB_NO_KEYCHAIN", "1")
+            .env("DOCTOLIB_SESSION", cookie);
         let transport = TokioChildProcess::new(command).unwrap();
         Self {
             client: ().serve(transport).await.unwrap(),
@@ -99,14 +108,21 @@ async fn describes_tools_that_only_read() {
     let mut tools = session.client.list_all_tools().await.unwrap();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     let names: Vec<&str> = tools.iter().map(|tool| &*tool.name).collect();
-    let expected = ["earliest", "keywords", "profile", "search", "slots"];
+    let expected = [
+        "appointments",
+        "earliest",
+        "keywords",
+        "profile",
+        "search",
+        "slots",
+    ];
     assert_eq!(names, expected.map(|name| format!("doctolib_{name}")));
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
         assert_eq!(hints.read_only_hint, Some(true), "{}", tool.name);
         assert!(tool.output_schema.is_some(), "{}", tool.name);
         let input = serde_json::to_value(&tool.input_schema).unwrap();
-        for (name, property) in input["properties"].as_object().unwrap() {
+        for (name, property) in input["properties"].as_object().into_iter().flatten() {
             assert!(property["description"].is_string(), "{} {name}", tool.name);
         }
     }
@@ -119,6 +135,24 @@ async fn describes_tools_that_only_read() {
     assert_eq!(
         list, golden,
         "the tool list changed, check it and rerun with DOCTOLIB_UPDATE_GOLDEN=1"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_own_appointments_with_a_sign_in() {
+    let session = Session::with_login("eyJhbGci.x.sig").await;
+    let (summary, found) = session.call("doctolib_appointments", json!({})).await;
+    assert_eq!(summary, "1 confirmed, 0 pending");
+    assert_eq!(
+        found["confirmed"][0]["start"],
+        "2027-01-21T13:30:00.000+01:00"
+    );
+
+    let session = Session::start().await;
+    let (summary, error) = session.call("doctolib_appointments", json!({})).await;
+    assert_eq!(
+        (&*summary, &error["status"]),
+        ("error", &json!("login_required"))
     );
 }
 

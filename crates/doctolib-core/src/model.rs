@@ -194,6 +194,47 @@ pub struct Appointment {
     pub practitioner: SearchResult,
 }
 
+/// The appointments of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Appointments {
+    /// Confirmed, the next ones.
+    pub confirmed: Vec<OwnAppointment>,
+    /// Requested, but not confirmed by the practice yet.
+    pub pending: Vec<OwnAppointment>,
+    /// In the past. Doctolib lists only the last ones.
+    pub past: Vec<OwnAppointment>,
+    /// Whether Doctolib has more appointments than these.
+    pub more: bool,
+}
+
+/// An appointment of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct OwnAppointment {
+    /// In the local time of the practice.
+    pub start: String,
+    pub end: Option<String>,
+    /// The name of the practitioner or the practice.
+    pub practitioner: String,
+    pub speciality: Option<String>,
+    /// Who stands in for the practitioner.
+    pub substitute: Option<String>,
+    /// The kind of appointment, if Doctolib says.
+    pub visit_reason: Option<String>,
+    /// Whom the appointment is for.
+    pub patient: Option<String>,
+    pub canceled: bool,
+    /// The page of the practitioner on Doctolib.
+    pub url: Option<String>,
+}
+
+/// A successful sign-in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SignedIn {
+    /// When it ends unless Doctolib extends it, if it says so.
+    #[schemars(with = "Option<String>")]
+    pub until: Option<Timestamp>,
+}
+
 /// An error for machines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ErrorBody {

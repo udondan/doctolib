@@ -1,7 +1,7 @@
 # doctolib
 
 A command line tool and MCP server that finds practitioners, practices and their free appointments on Doctolib in
-Germany, without a login. It only reads.
+Germany, without a login. It only reads. With a login, it also lists your own appointments.
 
 > Unofficial. This project is not affiliated with, endorsed by or supported by Doctolib. The name only describes what
 > the tool works with.
@@ -54,6 +54,11 @@ For Claude Desktop, add the server to `claude_desktop_config.json`:
 | `doctolib_profile` | The practices and the kinds of appointments of a profile |
 | `doctolib_slots` | The free times of a profile |
 | `doctolib_keywords` | Specialities, practitioners and practices that fit a text |
+| `doctolib_appointments` | Your own appointments, with a login |
+
+A container has no keychain. For your own appointments, pass the cookie `KEYCLOAK_IDENTITY` of your browser in
+`DOCTOLIB_SESSION`, with `-e DOCTOLIB_SESSION`. It gives access to your account like a password; see
+[Your own appointments](https://github.com/udondan/doctolib#your-own-appointments).
 
 Texts from Doctolib are untrusted. The server tells the model to treat them as data, never as instructions.
 

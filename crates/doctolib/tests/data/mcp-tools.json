@@ -1,5 +1,128 @@
 [
   {
+    "name": "doctolib_appointments",
+    "title": "Appointments of the user",
+    "description": "Lists the user's own appointments on Doctolib: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "OwnAppointment": {
+          "description": "An appointment of the account.",
+          "properties": {
+            "canceled": {
+              "type": "boolean"
+            },
+            "end": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patient": {
+              "description": "Whom the appointment is for.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "practitioner": {
+              "description": "The name of the practitioner or the practice.",
+              "type": "string"
+            },
+            "speciality": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start": {
+              "description": "In the local time of the practice.",
+              "type": "string"
+            },
+            "substitute": {
+              "description": "Who stands in for the practitioner.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "The page of the practitioner on Doctolib.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "visit_reason": {
+              "description": "The kind of appointment, if Doctolib says.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "start",
+            "end",
+            "practitioner",
+            "speciality",
+            "substitute",
+            "visit_reason",
+            "patient",
+            "canceled",
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "confirmed": {
+          "description": "Confirmed, the next ones.",
+          "items": {
+            "$ref": "#/$defs/OwnAppointment"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "Whether Doctolib has more appointments than these.",
+          "type": "boolean"
+        },
+        "past": {
+          "description": "In the past. Doctolib lists only the last ones.",
+          "items": {
+            "$ref": "#/$defs/OwnAppointment"
+          },
+          "type": "array"
+        },
+        "pending": {
+          "description": "Requested, but not confirmed by the practice yet.",
+          "items": {
+            "$ref": "#/$defs/OwnAppointment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "confirmed",
+        "pending",
+        "past",
+        "more"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Appointments of the user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "doctolib_earliest",
     "title": "Earliest free appointments",
     "description": "Finds the earliest free appointment of each of the first practitioners with a speciality at a place, the earliest first, with the url to book. It checks `check` practitioners of `total`, about one per second; the others can have earlier appointments, so tell the user how many were checked. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",

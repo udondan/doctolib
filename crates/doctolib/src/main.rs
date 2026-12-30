@@ -2,6 +2,7 @@
 //!
 //! Unofficial, not affiliated with Doctolib.
 
+mod account;
 mod completion;
 mod logging;
 mod mcp;
@@ -12,15 +13,15 @@ use std::io::{self, IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
-use doctolib_core::{Client, Config, Country, SearchQuery, SlotsQuery};
+use doctolib_core::{Account, Client, Config, Country, Keychain, Login, SearchQuery, SlotsQuery};
 use jiff::civil::Date;
 
 use crate::output::Format;
 
 /// CLI and MCP server for Doctolib (unofficial).
 ///
-/// Reads <https://www.doctolib.de> without a login. All processes together
-/// send at most one request per second, 600 per hour and 2000 per day.
+/// Reads <https://www.doctolib.de>, without a login except for your own
+/// appointments. All processes together send at most one request per second, 600 per hour and 2000 per day.
 #[derive(Debug, Parser)]
 #[command(name = "doctolib", version, about)]
 struct Cli {
@@ -103,6 +104,16 @@ enum Command {
         /// The address of the profile, as printed by `search`.
         url: String,
     },
+    /// List your own appointments, after `doctolib login`.
+    Appointments,
+    /// Sign in with a cookie of your browser, read from stdin.
+    ///
+    /// Stores the cookie in the keychain of the system, if Doctolib accepts
+    /// it. Without input, shows how to copy it.
+    #[command(after_help = account::HOW)]
+    Login,
+    /// Remove the sign-in from the keychain. Your browser stays signed in.
+    Logout,
     /// Serve the same functions as an MCP server, on stdin and stdout.
     Mcp,
     /// Print the completion script for a shell.
@@ -183,9 +194,17 @@ async fn main() -> ExitCode {
     }
 }
 
+/// The environment variables.
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn config() -> Config {
+    Config::new(Country::default(), &env)
+}
+
 fn client() -> anyhow::Result<Client> {
-    let config = Config::new(Country::default(), &|name| std::env::var(name).ok());
-    Ok(Client::new(&config)?)
+    Ok(Client::new(&config())?)
 }
 
 async fn run(command: Command, format: Format) -> anyhow::Result<()> {
@@ -229,7 +248,21 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             let result = client()?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
-        Command::Mcp => mcp::serve(client()?).await,
+        Command::Appointments => {
+            let account = Account::new(&client()?, &config(), Login::from_env(&env))?;
+            let result = account.appointments().await?;
+            output::show(&result, format, out, text::appointments)
+        }
+        Command::Login => {
+            let text = account::input(io::stdin().is_terminal(), io::stdin())?;
+            account::login(&config(), Keychain::open(&env), &text, format, out).await
+        }
+        Command::Logout => account::logout(Keychain::open(&env), format, out),
+        Command::Mcp => {
+            let client = client()?;
+            let account = Account::new(&client, &config(), Login::from_env(&env))?;
+            mcp::serve(client, account).await
+        }
         Command::Completion { shell } => Ok(completion::script(shell, out)?),
     }
 }

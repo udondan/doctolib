@@ -14,9 +14,8 @@ Unofficial CLI and MCP server for Doctolib.
 > The name only describes what the tool works with.
 
 `doctolib` finds practitioners and practices and their free appointments,
-without a login. It only reads. Your own appointments, with an optional login,
-are planned next. Until booking is supported, results link to the booking page
-of the practice.
+without a login, and lists your own appointments, with one. It only reads. Until
+booking is supported, results link to the booking page of the practice.
 
 ## Installation
 
@@ -68,7 +67,8 @@ The output is text on a terminal and JSON otherwise; `-o text`, `-o json` and
 one request per second, 600 per hour and 2000 per day. When Doctolib refuses a
 request, `doctolib` sends nothing for at least an hour. The times of the
 requests are stored in `~/.local/state/doctolib` (`%LOCALAPPDATA%` on Windows).
-Requests carry the User-Agent of a desktop browser and no cookies.
+Requests carry the User-Agent of a desktop browser, and no cookies except for
+your own appointments.
 
 Places are looked up with [Nominatim](https://nominatim.openstreetmap.org) of
 OpenStreetMap, which gets only the text of the place. The places are stored next
@@ -80,11 +80,36 @@ to the times of the requests, so each is looked up once. Map data ©
 `doctolib completion --help` shows how to install the completion for bash, zsh,
 fish, elvish and PowerShell.
 
+## Your own appointments
+
+```sh
+pbpaste | doctolib login   # with the cookie in the clipboard, see below
+doctolib appointments
+doctolib logout
+```
+
+Doctolib does not let programs sign in with a password. `doctolib` uses the
+cookie `KEYCLOAK_IDENTITY` instead, which keeps your browser signed in.
+`doctolib login --help` shows how to copy it in Safari, Chrome and Firefox. With
+it, `doctolib` starts its own sessions, without a browser. The cookie lasts about
+30 days, and Doctolib usually replaces it when it is used. When it has ended,
+commands fail with the status `login_required`: sign in again.
+
+The cookie gives access to your account like a password. `doctolib` stores it in
+the keychain of the system and sends it only to the identity service of
+Doctolib. `doctolib logout` removes it from the keychain; your browser stays
+signed in. To end the sign-in everywhere, sign out in the browser.
+
+Without a keychain, like in a container, pass the cookie in `DOCTOLIB_SESSION`.
+`DOCTOLIB_NO_KEYCHAIN=1` turns the keychain off.
+
 ## MCP server
 
 `doctolib mcp` serves the same functions as MCP tools on stdin and stdout:
-`doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots` and
-`doctolib_keywords`. For Claude Code:
+`doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots`,
+`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments`. Your
+appointments are health data: the tool passes them to the model you use. For
+Claude Code:
 
 ```sh
 claude mcp add doctolib -- doctolib mcp

@@ -22,7 +22,9 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
         .env_remove("COMPLETE")
         .env("XDG_STATE_HOME", state)
         .env("DOCTOLIB_BASE_URL", url)
-        .env("DOCTOLIB_GEOCODER_URL", url);
+        .env("DOCTOLIB_GEOCODER_URL", url)
+        // Tests never touch the keychain of the machine.
+        .env("DOCTOLIB_NO_KEYCHAIN", "1");
     command
 }
 
@@ -238,4 +240,47 @@ async fn lists_free_times() {
             "{printed}"
         );
     }
+}
+
+#[test]
+fn needs_a_sign_in_for_own_appointments() {
+    for (args, status) in [
+        (["appointments"], "login_required"),
+        (["logout"], "keychain_error"),
+        (["login"], "invalid_input"),
+    ] {
+        let output = offline(&args);
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["status"], status, "{args:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_own_appointments() {
+    let state = tempfile::tempdir().unwrap();
+    let answer = json!({ "data": { "confirmed": [{
+        "start_date": "2027-01-21T13:30:00.000+01:00",
+        "profile": { "name_with_title": "Dr. Erika Muster" },
+    }] } });
+    let app = axum::Router::new().fallback(move || async move {
+        let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
+        (session, axum::Json(answer))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let mut command = command(state.path(), &url, &["-v", "-o", "text", "appointments"]);
+    command.env("DOCTOLIB_SESSION", "eyJhbGci.Geheim.sig");
+    let output = run(command).await;
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        printed.contains("2027-01-21 13:30\n  Dr. Erika Muster\n"),
+        "{printed}"
+    );
+    let log = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        log.contains("/auth/patient_de") && !log.contains("Geheim"),
+        "{log}"
+    );
 }
