@@ -2,7 +2,7 @@
   {
     "name": "doctolib_appointments",
     "title": "Appointments of the user",
-    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), or with `past` only the past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
+    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), or with `past` only the past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Without a sign-in it fails with login_required: call doctolib_login, or the user runs `doctolib login` in a terminal.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -835,6 +835,48 @@
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_login",
+    "title": "Sign in to Doctolib",
+    "description": "Signs the user in to Doctolib in Germany with the email and password that they saved, which you never see. Use it when doctolib_appointments fails with login_required, not before. Often it just works. If Doctolib sends a code by email, the client asks the user for it, or the tool fails with code_required: get the code from the user, or from their email if you have access, and call the tool again with `code`. Never ask for a password. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_login on`, and with sign_in_failed if the user has to do something: tell them the error, and do not try again by yourself. Works on macOS only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "ask_user": {
+          "default": true,
+          "description": "Whether to ask the user for the code, if the client can. Default: true.\nUse `false` if you can read the email of the user, and pass the code.",
+          "type": "boolean"
+        },
+        "code": {
+          "description": "The code that Doctolib sent the user by email. Only after the tool\nfailed with `code_required`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "signed_in": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "signed_in"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Sign in to Doctolib",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
       "openWorldHint": true
     }
   },

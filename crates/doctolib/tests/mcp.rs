@@ -125,7 +125,7 @@ impl Session {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn describes_tools_that_only_read() {
+async fn describes_the_tools() {
     let session = Session::start().await;
     let info = session.client.peer_info().unwrap();
     let instructions = info.instructions.as_deref().unwrap();
@@ -138,6 +138,7 @@ async fn describes_tools_that_only_read() {
         "appointments",
         "earliest",
         "keywords",
+        "login",
         "profile",
         "search",
         "slots",
@@ -145,7 +146,9 @@ async fn describes_tools_that_only_read() {
     assert_eq!(names, expected.map(|name| format!("doctolib_{name}")));
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
-        assert_eq!(hints.read_only_hint, Some(true), "{}", tool.name);
+        let reads = tool.name != "doctolib_login";
+        assert_eq!(hints.read_only_hint, Some(reads), "{}", tool.name);
+        assert_eq!(hints.destructive_hint, Some(false), "{}", tool.name);
         assert!(tool.output_schema.is_some(), "{}", tool.name);
         let input = serde_json::to_value(&tool.input_schema).unwrap();
         for (name, property) in input["properties"].as_object().into_iter().flatten() {

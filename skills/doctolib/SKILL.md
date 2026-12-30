@@ -78,7 +78,12 @@ Errors are JSON on stderr with a stable `status`. After `blocked` or
 `limit_reached`, nothing is sent until `retry_after`: tell the user, and do not
 try again before. Never work around the limit.
 
-After `login_required`, ask the user to run `doctolib login` in a
+After `login_required`, run `doctolib login --agent` (macOS only) and repeat the
+command. If it fails with `code_required`, Doctolib sent the user a code by email: get it
+from the user, or from their email if you have access, and run
+`doctolib login --code <code>` within a few minutes. After `not_enabled` or
+`sign_in_failed`, tell the user what the error says and do not try again by yourself.
+Elsewhere, ask the user to run `doctolib login` in a
 terminal, or to replace `DOCTOLIB_SESSION` if they set it. Doctolib ends the sign-in
 after less than an hour without use, so this is normal. Never ask for a password or a cookie in the chat.
 

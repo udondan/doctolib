@@ -112,6 +112,7 @@ doctolib earliest Zahnarzt               # uses them
 | `place`     | a town, postal code, address | `search` and `earliest` without a place  |
 | `sectors`   | like `contracted_1`          | `search` and `earliest`, in France       |
 | `output`    | `text`, `json`, `yaml`       | the output of all commands               |
+| `agent_login` | `on`, `off`                | [sign-in by agents](#let-agents-sign-in), on macOS |
 
 An option wins over an environment variable, and that over the settings.
 `--no-config` ignores them for one command. `place` applies only in the country of
@@ -170,7 +171,8 @@ the keychain, without those of the session.
 Doctolib ends the sign-in when it is not used for a while, which can be less than
 an hour, also in a browser. On macOS, `appointments`, `book` and `cancel` then sign
 in again by themselves and go on, if you run them in a terminal. Elsewhere, and for
-the MCP server, they fail with the status `login_required`: run `doctolib login`.
+the MCP server, they fail with the status `login_required`: run `doctolib login`, or
+[let agents sign in](#let-agents-sign-in).
 
 On Linux and Windows, `doctolib login --from firefox` takes over the sign-in of
 Firefox, which has to be open and signed in to Doctolib for half a minute. It
@@ -188,6 +190,28 @@ Without a keychain, like in a container, pass the cookie in `DOCTOLIB_SESSION`.
 It wins over the keychain, so when it has ended, replace or unset it, and restart
 an MCP server that has it.
 `DOCTOLIB_NO_KEYCHAIN=1` turns the keychain off.
+
+### Let agents sign in
+
+On macOS, an agent can sign in by itself when the session has expired. Run
+`doctolib login` once and save the email and password, then allow it in a terminal:
+
+```sh
+doctolib config set agent_login on
+```
+
+The MCP server then signs in with the tool `doctolib_login`. An agent that uses the CLI
+runs these commands:
+
+```sh
+doctolib login --agent          # signs in, or fails with the status code_required
+doctolib login --code 123456    # goes on with the code from the email
+```
+
+The window stays hidden, unless Doctolib asks for something that only you can do, like
+a captcha. The agent never sees the password. If Doctolib sends a code, the MCP client
+asks you for it if it can; otherwise the agent asks you, or reads it from your email if
+you gave it access to that.
 
 ### Book and cancel
 
@@ -217,8 +241,9 @@ your appointments before you try again.
 
 `doctolib mcp` serves the same functions as MCP tools on stdin and stdout:
 `doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots`,
-`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments`. The tools
-only read: they cannot book or cancel. Your
+`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments`.
+`doctolib_login` signs in again if you [allow it](#let-agents-sign-in). The tools
+cannot book or cancel. Your
 appointments are health data: the tool passes them to the model you use. For
 Claude Code:
 
