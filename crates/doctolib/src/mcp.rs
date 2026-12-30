@@ -376,7 +376,7 @@ impl Server {
 
     async fn find_profile(&self, url: &str) -> Result<ProfileDetails, Error> {
         let client = self.client(self.country(Country::of_url(url)))?;
-        client.profile(url).await
+        client.profile_page(url).await
     }
 
     async fn find(&self, params: SearchParams, used: &mut Used) -> Result<Search, Error> {
@@ -567,7 +567,7 @@ impl Server {
 
     #[tool(
         title = "Practices and kinds of appointments",
-        description = "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+        description = "Returns the practices of a profile with address, phone, opening hours, stations and access, its languages and how it describes itself, if it says so, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
         annotations(
             title = "Practices and kinds of appointments",
             read_only_hint = true,

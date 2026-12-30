@@ -227,11 +227,24 @@ Dr. Erika Muster, Zahnärztin
 kind of appointment, for which insurance and age, the price if Doctolib names one, and
 whether it is closed to new patients.
 
+If the practice says so on its page, `profile` also shows opening hours, stations, access,
+means of payment, languages and how it describes itself.
+
 ```console
 $ doctolib profile https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
 Dr. Erika Muster, Zahnärztin
   https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
   Musterweg 1, 12345 Musterstadt, 069 0000000
+    mon  08:00-12:00, 14:00-18:00
+    tue  08:00-12:00, 14:00-18:00
+    wed  08:00-13:00
+    thu  10:00-19:00
+    fri  08:00-13:00
+    stations: Marktplatz (U1, 12)
+    access: Barrierefrei, 1. OG mit Aufzug
+  languages: de, en
+  website: https://www.example.org/
+  about: Willkommen in unserer Praxis. Wir nehmen uns Zeit für Sie, auch für Kinder und Angstpatienten.
 
 bookable online:
   101  Kontrolluntersuchung [private, public]

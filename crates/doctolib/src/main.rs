@@ -138,6 +138,8 @@ enum Command {
         from: Option<Date>,
     },
     /// Show a profile with its practices and bookable appointment types.
+    ///
+    /// Also shows opening hours, languages and other details, if given.
     Profile {
         /// URL of the profile, as shown by `search`.
         url: String,
@@ -915,7 +917,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         }
         Command::Profile { url } => {
             note_blocked(&url, format);
-            let result = client_of(&url, country)?.profile(&url).await?;
+            let result = client_of(&url, country)?.profile_page(&url).await?;
             output::show(&result, format, out, text::profile)
         }
         Command::Appointments {

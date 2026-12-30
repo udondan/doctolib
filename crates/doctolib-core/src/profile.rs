@@ -1,5 +1,7 @@
 //! The practices and the kinds of appointments of a profile.
 
+mod about;
+
 use serde::Deserialize;
 
 use crate::age::{AgeLimit, Refused};
@@ -151,6 +153,10 @@ impl Place {
                 city: self.city,
             },
             phone: self.landline_number,
+            payment: Vec::new(),
+            opening_hours: Vec::new(),
+            stations: Vec::new(),
+            access: Vec::new(),
         }
     }
 }
@@ -259,6 +265,9 @@ impl Client {
             speciality: data.profile.speciality.and_then(|s| s.name),
             on_request: data.profile.bookable_on_request_enabled != Some(false),
             url: page.into(),
+            languages: Vec::new(),
+            website: None,
+            description: None,
             practices: data.places.into_iter().map(Place::practice).collect(),
             visit_reasons: reasons
                 .filter_map(|motive| motive.reason(&data.agendas, &data.fees))

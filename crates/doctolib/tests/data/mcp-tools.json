@@ -2057,7 +2057,7 @@
   {
     "name": "doctolib_profile",
     "title": "Practices and kinds of appointments",
-    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+    "description": "Returns the practices of a profile with address, phone, opening hours, stations and access, its languages and how it describes itself, if it says so, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -2171,8 +2171,35 @@
           ],
           "type": "object"
         },
+        "Opening": {
+          "description": "When a practice is open on a day.",
+          "properties": {
+            "day": {
+              "$ref": "#/$defs/Weekday"
+            },
+            "ranges": {
+              "description": "Like `08:00-12:00`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "day",
+            "ranges"
+          ],
+          "type": "object"
+        },
         "Practice": {
           "properties": {
+            "access": {
+              "description": "Hints like the floor, parking and access without barriers, in the\nlanguage of the country.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "address": {
               "$ref": "#/$defs/Address"
             },
@@ -2190,18 +2217,43 @@
                 "null"
               ]
             },
+            "opening_hours": {
+              "description": "The days on which it is open. Appointments can be at other times.",
+              "items": {
+                "$ref": "#/$defs/Opening"
+              },
+              "type": "array"
+            },
+            "payment": {
+              "description": "The ways to pay that it names. Few practices do.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "phone": {
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "stations": {
+              "description": "Stations nearby with their lines.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
             "ids",
             "name",
             "address",
-            "phone"
+            "phone",
+            "payment",
+            "opening_hours",
+            "stations",
+            "access"
           ],
           "type": "object"
         },
@@ -2308,10 +2360,30 @@
             "ages"
           ],
           "type": "object"
+        },
+        "Weekday": {
+          "description": "A day of the week.",
+          "enum": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "description": {
+          "description": "How they describe themselves, in their own words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "Its number on Doctolib.",
           "format": "uint64",
@@ -2320,6 +2392,13 @@
             "integer",
             "null"
           ]
+        },
+        "languages": {
+          "description": "The languages they speak, codes like `de`. Empty if they do not say.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "name": {
           "description": "The name, with the title.",
@@ -2346,6 +2425,12 @@
             "$ref": "#/$defs/VisitReason"
           },
           "type": "array"
+        },
+        "website": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2353,6 +2438,9 @@
         "name",
         "speciality",
         "url",
+        "languages",
+        "website",
+        "description",
         "practices",
         "visit_reasons"
       ],

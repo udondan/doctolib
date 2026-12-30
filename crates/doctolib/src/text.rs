@@ -262,6 +262,26 @@ fn ages_with(reason: &VisitReason, insurance: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// A line with a label, if there is something to say.
+fn labeled(label: &str, text: &str, indent: &str, out: &mut impl Write) -> anyhow::Result<()> {
+    if !text.is_empty() {
+        writeln!(out, "{indent}{label}: {}", clean(text))?;
+    }
+    Ok(())
+}
+
+/// The start of a long text, in one line.
+fn shortened(text: &str) -> String {
+    const LENGTH: usize = 300;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= LENGTH {
+        return line;
+    }
+    let start: String = line.chars().take(LENGTH).collect();
+    let words = start.rsplit_once(' ').map_or(&*start, |(words, _)| words);
+    format!("{words} … (all of it with -o json)")
+}
+
 pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::Result<()> {
     let title = join(&[Some(&result.name), result.speciality.as_deref()]);
     writeln!(out, "{title}\n  {}", result.url)?;
@@ -273,7 +293,19 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
             practice.phone.as_deref(),
         ];
         writeln!(out, "  {}", join(&details))?;
+        for opening in &practice.opening_hours {
+            let (day, ranges) = (opening.day.name(), opening.ranges.join(", "));
+            writeln!(out, "    {day}  {}", clean(&ranges))?;
+        }
+        labeled("payment", &practice.payment.join(", "), "    ", out)?;
+        labeled("stations", &practice.stations.join("; "), "    ", out)?;
+        labeled("access", &practice.access.join(", "), "    ", out)?;
     }
+    labeled("languages", &result.languages.join(", "), "  ", out)?;
+    let website = result.website.as_deref().unwrap_or_default();
+    labeled("website", website, "  ", out)?;
+    let description = result.description.as_deref().unwrap_or_default();
+    labeled("about", &shortened(description), "  ", out)?;
     writeln!(out, "\nbookable online:")?;
     for reason in &result.visit_reasons {
         let insurances = Some(reason.insurances.join(", ")).filter(|list| !list.is_empty());
@@ -550,7 +582,17 @@ mod tests {
                 name: Some("Praxis Muster".into()),
                 address: street(),
                 phone: None,
+                payment: vec!["card".into()],
+                opening_hours: vec![doctolib_core::model::Opening {
+                    day: doctolib_core::Weekday::Mon,
+                    ranges: vec!["08:00-12:00".into(), "14:00-18:00".into()],
+                }],
+                stations: vec!["U Musterplatz (U6)".into()],
+                access: vec!["Erdgeschoss".into(), "Barrierefreier Zugang".into()],
             }],
+            languages: vec!["de".into(), "en".into()],
+            website: None,
+            description: Some("Wort ".repeat(80)),
             visit_reasons: vec![
                 VisitReason {
                     id: 1,
@@ -584,9 +626,15 @@ mod tests {
         };
         assert_eq!(
             printed(|out| profile(&result, out)),
-            "Dr. Erika Muster, Zahnärztin\n  https://www.doctolib.de/x\n  \
-             Praxis Muster, Musterweg 1, 12345 Musterstadt\n\
-             \nbookable online:\n  1  Kontrolle [private, public], from 35 years, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung\n"
+            format!(
+                "Dr. Erika Muster, Zahnärztin\n  https://www.doctolib.de/x\n  \
+             Praxis Muster, Musterweg 1, 12345 Musterstadt\n    mon  08:00-12:00, 14:00-18:00\n    \
+             payment: card\n    stations: U Musterplatz (U6)\n    \
+             access: Erdgeschoss, Barrierefreier Zugang\n  languages: de, en\n  \
+             about: Wort {}… (all of it with -o json)\n\
+             \nbookable online:\n  1  Kontrolle [private, public], from 35 years, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung\n",
+                "Wort ".repeat(59)
+            )
         );
     }
 
