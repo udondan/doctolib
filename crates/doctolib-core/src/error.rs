@@ -13,7 +13,9 @@ pub enum Error {
     #[error("{0}")]
     InvalidInput(String),
     /// Nobody is signed in, or the sign-in has ended.
-    #[error("not signed in to Doctolib, or no longer: run `doctolib login`")]
+    #[error(
+        "not signed in to Doctolib, or no longer: run `doctolib login`, or replace DOCTOLIB_SESSION if it is set"
+    )]
     LoginRequired,
     /// The keychain of the operating system failed.
     #[error("the keychain failed: {0}")]
@@ -146,7 +148,7 @@ mod tests {
             (
                 Error::LoginRequired,
                 "login_required",
-                "not signed in to Doctolib, or no longer: run `doctolib login`",
+                "not signed in to Doctolib, or no longer: run `doctolib login`, or replace DOCTOLIB_SESSION if it is set",
             ),
             (
                 Error::Keychain(keyring_core::Error::NoEntry),

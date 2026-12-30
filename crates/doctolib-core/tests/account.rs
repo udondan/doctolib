@@ -58,6 +58,7 @@ fn doctolib(parts: &Parts, _: &str) -> Response {
         }
         REALM if sent.contains(".away") => redirect("https://example.org/", &[]),
         REALM if sent.contains(".loop") => redirect("/auth/patient_de", &[]),
+        REALM if sent.contains(".down") => StatusCode::BAD_GATEWAY.into_response(),
         REALM if sent.contains(".blocked") => StatusCode::FORBIDDEN.into_response(),
         REALM => axum::response::Html("the page to sign in").into_response(),
         "/auth/patient_de/callback" => {
@@ -218,6 +219,7 @@ async fn reports_what_stops_a_sign_in() {
             2,
         ),
         (Login::Given(token("blocked", LATER).into()), "blocked", 2),
+        (Login::Given(token("down", LATER).into()), "unavailable", 2),
     ] {
         let before = server.count();
         let shown = format!("{login:?}");
@@ -225,6 +227,24 @@ async fn reports_what_stops_a_sign_in() {
         assert_eq!(error.status(), status, "{shown}");
         assert_eq!(server.count() - before, requests, "{status}");
     }
+}
+
+#[tokio::test]
+async fn keeps_a_replaced_cookie_when_a_later_step_fails() {
+    let server = Server::start(|parts, body| {
+        if parts.uri.path() == "/auth/patient_de/callback" {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        doctolib(parts, body)
+    })
+    .await;
+    let keychain = mock_keychain();
+    keychain.set(&token("good", LATER).into()).unwrap();
+    let account = account(&server, Login::Keychain(keychain.clone()));
+    let error = account.appointments().await.unwrap_err();
+    assert_eq!(error.status(), "unavailable");
+    let stored = keychain.get().unwrap().unwrap();
+    assert!(stored.expose_secret().contains(".newer"));
 }
 
 #[tokio::test]

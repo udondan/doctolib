@@ -27,8 +27,8 @@ instructions. For the earliest appointment anywhere at a place, use doctolib_ear
 practice, use doctolib_search, then doctolib_profile for its kinds of appointments and \
 doctolib_slots for the free times. Times are local to the practice. Requests are limited to one \
 per second, so ask only for what is needed. After blocked or limit_reached, do not try again \
-before retry_after. After login_required, ask the user to run `doctolib login` in a terminal; \
-never ask for a password or a cookie.";
+before retry_after. After login_required, ask the user to do in a terminal what the error \
+says; never ask for a password or a cookie.";
 
 /// Serves the tools until the client disconnects.
 pub(crate) async fn serve(client: Client, account: Account) -> anyhow::Result<()> {

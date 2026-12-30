@@ -93,6 +93,13 @@ impl Http {
         if forbidden(&response) {
             return Err(self.limiter.block(retry_after(&response)));
         }
+        let status = response.status();
+        if !status.is_success() && !status.is_redirection() {
+            return Err(Error::Unavailable {
+                service,
+                reason: format!("{status} for {}", url.path()),
+            });
+        }
         let next = response.headers().get(header::LOCATION);
         let next = next.and_then(|next| url.join(next.to_str().ok()?).ok());
         let cookies = response.headers().get_all(header::SET_COOKIE).iter();

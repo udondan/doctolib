@@ -216,19 +216,21 @@ impl Account {
             return Err(Error::InvalidInput(message));
         };
         let account = Self::new(client, config, Login::Given(given.clone()))?;
-        let newest = account.renew(None).await?.unwrap_or(given);
+        let mut newest = None;
+        account.renew(&mut newest).await?;
+        let newest = newest.unwrap_or(given);
         keychain.set(&newest)?;
         Ok(SignedIn {
             until: end(&newest),
         })
     }
 
-    /// Starts a new session, with `newest` instead of a given cookie. Returns
-    /// the cookie that replaces the used one, if there is one.
-    async fn renew(&self, newest: Option<&SecretString>) -> Result<Option<SecretString>, Error> {
+    /// Starts a new session, with `newest` instead of a given cookie. Puts
+    /// the cookie that replaces the used one there, also if a later step fails.
+    async fn renew(&self, newest: &mut Option<SecretString>) -> Result<(), Error> {
         let identity = match &self.login {
             Login::Keychain(keychain) => keychain.get()?,
-            Login::Given(cookie) => Some(newest.unwrap_or(cookie).clone()),
+            Login::Given(cookie) => Some(newest.as_ref().unwrap_or(cookie).clone()),
             Login::None => None,
         };
         let identity = identity.ok_or(Error::LoginRequired)?;
@@ -240,19 +242,18 @@ impl Account {
 
         let mut url = self.http.url("/auth/patient_de");
         url.set_query(Some("origin=%2Faccount%2Fappointments"));
-        let mut newest = None;
         for _ in 0..STEPS {
             let step = self.http.step(url.clone()).await?;
             let mut signed_in = false;
             for (name, value) in step.cookies {
                 if name == IDENTITY && !value.is_empty() {
-                    newest = Some(SecretString::from(value));
+                    *newest = Some(value.into());
                 } else if name == TOKEN && !value.is_empty() {
                     signed_in = true;
                 }
             }
             if signed_in {
-                return Ok(newest);
+                return Ok(());
             }
             // Without a redirect, it is the page to sign in.
             let next = step.next.ok_or(Error::LoginRequired)?;
@@ -263,12 +264,13 @@ impl Account {
 
     /// Starts a new session and keeps the replaced cookie.
     async fn start(&self, session: &mut Session) -> Result<(), Error> {
-        if let Some(newest) = self.renew(session.newest.as_ref()).await? {
-            match &self.login {
-                Login::Keychain(keychain) => keychain.set(&newest)?,
-                _ => session.newest = Some(newest),
-            }
+        let mut newest = session.newest.clone();
+        let renewed = self.renew(&mut newest).await;
+        match (&self.login, newest) {
+            (Login::Keychain(keychain), Some(newest)) => keychain.set(&newest)?,
+            (_, newest) => session.newest = newest,
         }
+        renewed?;
         session.start = Some(Instant::now());
         Ok(())
     }

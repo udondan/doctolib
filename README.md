@@ -101,6 +101,8 @@ Doctolib. `doctolib logout` removes it from the keychain; your browser stays
 signed in. To end the sign-in everywhere, sign out in the browser.
 
 Without a keychain, like in a container, pass the cookie in `DOCTOLIB_SESSION`.
+It wins over the keychain, so when it has ended, replace or unset it, and restart
+an MCP server that has it.
 `DOCTOLIB_NO_KEYCHAIN=1` turns the keychain off.
 
 ## MCP server
