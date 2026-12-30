@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/udondan/doctolib/compare/doctolib-core-v0.1.0...doctolib-core-v0.1.1) (2026-12-30)
+
+
+### Features
+
+* list your own appointments with the sign-in of your browser ([#15](https://github.com/udondan/doctolib/issues/15)) ([15c4d93](https://github.com/udondan/doctolib/commit/15c4d93e866ee05c6f498b7a41ed89972f3fd355))
+
 ## 0.1.0 (2026-12-29)
 
 
