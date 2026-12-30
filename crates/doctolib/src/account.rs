@@ -12,8 +12,11 @@ use crate::text;
 pub(crate) const HOW: &str = "\
 On macOS, `doctolib login` opens a window to sign in, and nothing else is needed.
 
-Elsewhere, and in a remote shell, use the cookie that keeps your browser signed
-in, since Doctolib does not let programs sign in with a password:
+If you use Firefox, sign in at https://www.doctolib.de there, keep it open, wait
+half a minute, and run `doctolib login --from firefox`.
+
+Else, and in a remote shell, use the cookie that keeps your browser signed in,
+since Doctolib does not let programs sign in with a password:
 
 1. Sign in at https://www.doctolib.de in your browser, then open this page,
    which only shows technical text:

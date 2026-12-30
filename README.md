@@ -95,8 +95,11 @@ starts its own sessions with the cookie that keeps a browser signed in. The
 cookie lasts about 30 days, and Doctolib usually replaces it when it is used.
 When it has ended, commands fail with the status `login_required`: sign in again.
 
-On Linux and Windows, or in a remote shell, copy the cookie from your browser and
-pass it on stdin. `doctolib login --help` shows how. Doctolib does not let
+On Linux and Windows, `doctolib login --from firefox` takes over the sign-in of
+Firefox, which has to be open and signed in to Doctolib for half a minute. It
+also works on macOS. With another browser, or in a remote shell, copy the cookie
+and pass it on stdin; `doctolib login --help` shows how. Safari does not write
+this cookie to the disk, and Chrome encrypts its cookies. Doctolib does not let
 programs sign in with a password.
 
 The cookie gives access to your account like a password. `doctolib` stores it in

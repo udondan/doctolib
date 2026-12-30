@@ -15,7 +15,10 @@ password:
 - On macOS, you sign in on the page of Doctolib in a window of `doctolib`. It
   uses the web engine of the system. `doctolib` does not read what you type
   there, takes only this cookie, and the window leaves nothing on the disk.
-  Elsewhere, you copy the cookie from your browser.
+- With `--from firefox`, `doctolib` reads the file with which Firefox restores
+  its windows, and takes only this cookie from it. It never reads files of a
+  browser without this option.
+- Elsewhere, you copy the cookie from your browser.
 
 - It is stored in the keychain of the operating system (macOS Keychain, Windows
   Credential Manager, Secret Service on Linux), never in a file.
