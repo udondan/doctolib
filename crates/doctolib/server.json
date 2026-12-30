@@ -3,7 +3,7 @@
   "name": "io.github.udondan/doctolib",
   "title": "Doctolib (unofficial)",
   "description": "Finds practitioners and their free appointments on Doctolib in Germany. Read only.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "repository": {
     "url": "https://github.com/udondan/doctolib",
     "source": "github"

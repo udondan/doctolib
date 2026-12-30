@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1](https://github.com/udondan/doctolib/compare/doctolib-v0.1.0...doctolib-v0.1.1) (2026-12-30)
+
+
+### Features
+
+* list your own appointments with the sign-in of your browser ([#15](https://github.com/udondan/doctolib/issues/15)) ([15c4d93](https://github.com/udondan/doctolib/commit/15c4d93e866ee05c6f498b7a41ed89972f3fd355))
+* sign in in a window on macOS ([#18](https://github.com/udondan/doctolib/issues/18)) ([db9b45a](https://github.com/udondan/doctolib/commit/db9b45a624e7bfcf8a8a6021dceb5c87f839b734))
+* take over the sign-in of Firefox ([#19](https://github.com/udondan/doctolib/issues/19)) ([1653298](https://github.com/udondan/doctolib/commit/165329806b40db6c12663b03b355c7e294e36dee))
+
 ## 0.1.0 (2026-12-29)
 
 
