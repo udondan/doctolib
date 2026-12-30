@@ -21,6 +21,13 @@
                 "null"
               ]
             },
+            "id": {
+              "description": "Its number, to cancel it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "patient": {
               "description": "Whom the appointment is for.",
               "type": [
@@ -65,6 +72,7 @@
             }
           },
           "required": [
+            "id",
             "start",
             "end",
             "practitioner",
@@ -954,6 +962,15 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "id": {
+          "description": "Its number on Doctolib.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "The name, with the title.",
           "type": "string"
@@ -982,6 +999,7 @@
         }
       },
       "required": [
+        "id",
         "name",
         "speciality",
         "url",

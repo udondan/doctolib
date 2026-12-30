@@ -3,6 +3,7 @@
 //! Unofficial, not affiliated with Doctolib.
 
 mod account;
+mod booking;
 mod completion;
 mod firefox;
 mod logging;
@@ -19,7 +20,8 @@ use std::process::ExitCode;
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::{
-    Account, Client, Config, Country, Error, Keychain, Login, SECTORS, SearchQuery, SlotsQuery,
+    Account, CANCEL_REASONS, Client, Config, Country, Error, Keychain, Login, Order, SECTORS,
+    SearchQuery, SlotsQuery,
 };
 use jiff::civil::Date;
 
@@ -132,6 +134,16 @@ enum Command {
     },
     /// List your own appointments, after `doctolib login`.
     Appointments,
+    /// Book a free appointment, after `doctolib login`.
+    ///
+    /// Reserves it, shows what would be booked, and asks. Without a yes, it
+    /// gives the appointment back. What needs more than your data, like
+    /// questions of the practice or a referral, is left to the website.
+    Book(BookArgs),
+    /// Cancel one of your appointments, after `doctolib login`.
+    ///
+    /// Shows the appointment and asks.
+    Cancel(CancelArgs),
     /// Sign in to Doctolib, for your own appointments.
     ///
     /// On macOS, opens a small window with the page of Doctolib to sign in.
@@ -223,6 +235,48 @@ impl SearchArgs {
         let used = settings.search(filters, *country, &mut query)?;
         Ok((query, used))
     }
+}
+
+/// What to book.
+#[derive(Debug, Args)]
+struct BookArgs {
+    /// The address of the profile, as printed by `search`.
+    url: String,
+    /// The time, as printed by `slots`, like "2027-01-31 09:00".
+    time: String,
+    /// The kind of appointment: its number or a part of its name. Not
+    /// needed if there is only one.
+    #[arg(long)]
+    reason: Option<String>,
+    /// Your kind of insurance.
+    #[arg(long, value_enum)]
+    insurance: Option<Insurance>,
+    /// The patient was at this practice before.
+    #[arg(long)]
+    known: bool,
+    /// Whom it is for: the name of a person in your account. Default:
+    /// you.
+    #[arg(long = "for", value_name = "NAME")]
+    person: Option<String>,
+    /// Book without asking.
+    #[arg(long)]
+    yes: bool,
+}
+
+/// What to cancel.
+#[derive(Debug, Args)]
+struct CancelArgs {
+    /// The number of the appointment, as printed by `appointments`.
+    id: String,
+    /// Why, for the practice.
+    #[arg(long, default_value = CANCEL_REASONS[0], value_parser = CANCEL_REASONS)]
+    reason: String,
+    /// A message to the practice.
+    #[arg(long, default_value = "", hide_default_value = true)]
+    message: String,
+    /// Cancel without asking.
+    #[arg(long)]
+    yes: bool,
 }
 
 /// What applies to all commands.
@@ -340,6 +394,47 @@ fn account_config(country: Country) -> anyhow::Result<Config> {
     Ok(config(country))
 }
 
+/// The account of the user, and a client for the same Doctolib.
+fn account(country: Country) -> anyhow::Result<(Client, Account)> {
+    let config = account_config(country)?;
+    let client = Client::new(&config)?;
+    let account = Account::new(&client, &config, Login::from_env(&env))?;
+    Ok((client, account))
+}
+
+async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Result<()> {
+    let country = Country::of_url(&args.url).unwrap_or(context.country);
+    let (client, account) = account(country)?;
+    let mut used = Vec::new();
+    let insurance = args.insurance.map(Into::into);
+    let insurance = context.settings.insurance(insurance, country, &mut used);
+    context.note(&used, format);
+    let order = Order {
+        url: args.url,
+        start: args.time,
+        reason: args.reason,
+        insurance,
+        known: args.known,
+        person: args.person,
+    };
+    let booked = booking::book(&account, &client, &order, args.yes).await?;
+    let Some(booked) = booked else {
+        // Something can still wait for the answer.
+        std::process::exit(1);
+    };
+    output::show(&booked, format, &mut io::stdout(), text::booked)
+}
+
+async fn cancel(args: CancelArgs, country: Country, format: Format) -> anyhow::Result<()> {
+    let (_, account) = account(country)?;
+    let (id, reason, message) = (&args.id, &args.reason, &args.message);
+    let canceled = booking::cancel(&account, id, reason, message, args.yes).await?;
+    let Some(canceled) = canceled else {
+        std::process::exit(1);
+    };
+    output::show(&canceled, format, &mut io::stdout(), text::canceled)
+}
+
 async fn run(command: Command, context: Context, format: Format) -> anyhow::Result<()> {
     let out = &mut io::stdout();
     let country = context.country;
@@ -395,8 +490,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             output::show(&result, format, out, text::profile)
         }
         Command::Appointments => {
-            let config = account_config(country)?;
-            let account = Account::new(&Client::new(&config)?, &config, Login::from_env(&env))?;
+            let (_, account) = account(country)?;
             let result = account.appointments().await?;
             output::show(&result, format, out, text::appointments)
         }
@@ -419,6 +513,8 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             account::login(&config, keychain, &text, format, out).await
         }
         Command::Logout => account::logout(Keychain::open(&env), format, out),
+        Command::Book(args) => book(args, &context, format).await,
+        Command::Cancel(args) => cancel(args, country, format).await,
         Command::Mcp => {
             // The account is in Germany, whatever the country of the searches.
             let config = config(Country::Germany);

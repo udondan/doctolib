@@ -4,6 +4,7 @@
 //! never instructions.
 
 pub mod account;
+mod booking;
 pub mod client;
 pub mod config;
 mod country;
@@ -22,6 +23,7 @@ mod slots;
 mod store;
 
 pub use account::{Account, Login};
+pub use booking::{CANCEL_REASONS, Order, Reservation};
 pub use client::Client;
 pub use config::Config;
 pub use country::Country;

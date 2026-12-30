@@ -26,6 +26,20 @@ pub enum Error {
     /// No kind of appointment fits.
     #[error("no such kind of appointment can be booked online, there are: {}", candidates.join("; "))]
     UnknownReason { candidates: Vec<String> },
+    /// The time cannot be booked, or not any more.
+    #[error("that time is not free{}", if candidates.is_empty() { String::new() } else { format!(", but these are: {}", candidates.join("; ")) })]
+    SlotTaken { candidates: Vec<String> },
+    /// Only the website can finish the booking. Nothing is booked.
+    #[error("nothing is booked: {reason}. Book it on the website: {url}")]
+    NeedsWebsite { reason: String, url: String },
+    /// Doctolib still holds a reserved appointment, which ends by itself.
+    #[error("nothing is booked, but the reservation is still open: discard it on doctolib.de")]
+    NotReleased,
+    #[error("Doctolib did not cancel the appointment")]
+    NotCanceled,
+    /// The answer to a booking or a cancellation got lost.
+    #[error("it is unknown whether that worked: check your appointments before you try it again")]
+    OutcomeUnknown,
     /// The service refused a request, now or earlier, so nothing is sent for
     /// a while.
     #[error("{service} refuses requests from here, the next one is allowed after {until}")]
@@ -72,6 +86,11 @@ impl Error {
             Self::Keychain(_) => "keychain_error",
             Self::AmbiguousReason { .. } => "ambiguous_reason",
             Self::UnknownReason { .. } => "unknown_reason",
+            Self::SlotTaken { .. } => "slot_taken",
+            Self::NeedsWebsite { .. } => "needs_website",
+            Self::NotReleased => "not_released",
+            Self::NotCanceled => "not_canceled",
+            Self::OutcomeUnknown => "outcome_unknown",
             Self::Blocked { .. } => "blocked",
             Self::LimitReached { .. } => "limit_reached",
             Self::State(_) => "state_error",

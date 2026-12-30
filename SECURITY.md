@@ -33,6 +33,13 @@ password:
 - `doctolib logout` removes it from the keychain. If it got into wrong hands,
   sign out of Doctolib in the browser and change your password.
 
+## Booking and cancelling
+
+`doctolib book` and `doctolib cancel` change your appointments only after a yes or
+with `--yes`. The tools of the MCP server cannot do either. For a booking,
+`doctolib` sends Doctolib the details of the patient that Doctolib itself filled in,
+and does not store or log them.
+
 ## Settings
 
 `doctolib config` keeps your settings, like your place and your kind of

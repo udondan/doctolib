@@ -135,6 +135,8 @@ pub struct Price {
 /// The practices and the kinds of appointments of a profile.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct ProfileDetails {
+    /// Its number on Doctolib.
+    pub id: Option<u64>,
     /// The name, with the title.
     pub name: String,
     pub speciality: Option<String>,
@@ -250,6 +252,8 @@ pub struct Appointments {
 /// An appointment of the account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct OwnAppointment {
+    /// Its number, to cancel it.
+    pub id: Option<String>,
     /// In the local time of the practice.
     pub start: String,
     pub end: Option<String>,
@@ -265,6 +269,26 @@ pub struct OwnAppointment {
     pub canceled: bool,
     /// The page of the practitioner on Doctolib.
     pub url: Option<String>,
+}
+
+/// An appointment that Doctolib holds for the user, before it is booked.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct BookingPlan {
+    /// In the local time of the practice.
+    pub start: String,
+    /// The name of the practitioner or the practice.
+    pub name: String,
+    pub address: Address,
+    pub visit_reason: ReasonName,
+    /// Whom the appointment is for.
+    pub patient: String,
+    pub new_patient: bool,
+    pub insurance: Option<Insurance>,
+    pub price: Option<Price>,
+    /// What the practice wants the patient to know.
+    pub notices: Vec<String>,
+    /// The page on Doctolib.
+    pub url: String,
 }
 
 /// A successful sign-in.

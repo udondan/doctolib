@@ -1,13 +1,13 @@
 ---
 name: doctolib
-description: Find doctors, dentists, therapists and practices on Doctolib in Germany, France and Italy and their free appointments with the doctolib CLI - by speciality and place, languages or video consultation, the earliest free appointment, what a practice offers online and for which insurance - and list the user's own Doctolib appointments. Use when asked for a doctor or an appointment in Germany, like "find me a dentist in Frankfurt" or "wann ist der nächste freie Termin beim Hautarzt".
+description: Find doctors, dentists, therapists and practices on Doctolib in Germany, France and Italy and their free appointments with the doctolib CLI - by speciality and place, languages or video consultation, the earliest free appointment, what a practice offers online and for which insurance - and list, book or cancel the user's own Doctolib appointments. Use when asked for a doctor or an appointment in Germany, like "find me a dentist in Frankfurt" or "wann ist der nächste freie Termin beim Hautarzt".
 ---
 
 # doctolib
 
 `doctolib` reads Doctolib, without a login except for the user's own
-appointments. It cannot book or cancel: give the user the
-`url` of the result, where they book themselves.
+appointments, which it can also book and cancel. Without a login, give the user
+the `url` of the result, where they book themselves.
 
 ## Commands
 
@@ -21,6 +21,8 @@ Always pass `-o json` for results you parse.
 | When is one free?                                | `doctolib slots <url> --reason <kind>`        |
 | What is a speciality called, where is Dr. X?     | `doctolib keywords <text>`                    |
 | Which appointments does the user have?           | `doctolib appointments`                       |
+| Book one of the free times                       | `doctolib book <url> "<time>" --yes`          |
+| Cancel an appointment                            | `doctolib cancel <id> --yes`                  |
 
 - `--country fr` or `--country it` for France or Italy; urls name their country
   themselves. Own appointments work in Germany only.
@@ -47,6 +49,12 @@ Always pass `-o json` for results you parse.
 - `not_yet_open` means that the days are not open for booking yet, not that
   they are full.
 
+- `book` and `cancel` change real appointments. Show the user the practice, time,
+  kind, patient and insurance first, and run them only after they agreed to
+  exactly that. `book` also takes `--reason`, `--insurance`, `--known` (the patient
+  was there before) and `--for <name>`.
+- After `outcome_unknown`, never book or cancel again: check `appointments`, and
+  tell the user. After `needs_website`, give the user the url.
 - `appointments` shows health data: call it only when the user asks about their
   appointments.
 

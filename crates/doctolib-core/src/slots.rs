@@ -139,7 +139,7 @@ fn fitting<'a>(reasons: &[&'a VisitReason], query: &str) -> Vec<&'a VisitReason>
 }
 
 /// The kind of appointment to list: the only one that fits the query.
-fn choose<'a>(
+pub(crate) fn choose<'a>(
     profile: &'a ProfileDetails,
     query: &SlotsQuery,
     practice: Option<u64>,
@@ -173,7 +173,7 @@ fn choose<'a>(
 }
 
 /// The time of an appointment, to compare it.
-fn instant(time: &str) -> Result<Timestamp, Error> {
+pub(crate) fn instant(time: &str) -> Result<Timestamp, Error> {
     time.parse().map_err(|_| Error::UnexpectedAnswer {
         path: PATH.to_owned(),
         reason: "a time that is none".to_owned(),
@@ -181,7 +181,7 @@ fn instant(time: &str) -> Result<Timestamp, Error> {
 }
 
 /// The number of the practice in the address of a search result.
-fn practice_in(url: &str) -> Option<u64> {
+pub(crate) fn practice_in(url: &str) -> Option<u64> {
     let (_, id) = url.split_once("pid=practice-")?;
     let end = id.find(|c: char| !c.is_ascii_digit()).unwrap_or(id.len());
     id[..end].parse().ok()
@@ -252,6 +252,17 @@ impl Client {
         let profile = self.profile(&query.url).await?;
         let practice = practice_in(&query.url);
         let reason = choose(&profile, query, practice)?;
+        self.free(&profile, reason, query, practice).await
+    }
+
+    /// The free appointments of one kind, in one practice or in all.
+    pub(crate) async fn free(
+        &self,
+        profile: &ProfileDetails,
+        reason: &VisitReason,
+        query: &SlotsQuery,
+        practice: Option<u64>,
+    ) -> Result<Slots, Error> {
         let calendars = Calendars {
             reason: reason.id,
             agendas: &reason.agenda_ids,
@@ -273,13 +284,13 @@ impl Client {
                 id: reason.id,
                 name: reason.name.clone(),
             },
-            name: profile.name,
+            name: profile.name.clone(),
             from,
             days: query.days,
             slots,
             next_slot: later.or(answer.next_slot),
             not_yet_open: answer.reason.as_deref() == Some("not_opened_availability"),
-            url: profile.url,
+            url: profile.url.clone(),
         })
     }
 

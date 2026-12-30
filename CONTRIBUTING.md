@@ -44,8 +44,10 @@ and run them with `DOCTOLIB_UPDATE_GOLDEN=1`.
 
 ## Project rules
 
-- For now, the tool only reads. Don't add code that books, changes or cancels
-  an appointment without agreeing on the design in an issue first.
+- Only `doctolib book` and `doctolib cancel` change appointments, and only after
+  a yes. The MCP tools only read. Agree on the design in an issue before you add
+  other code that changes something.
+- Never send a booking twice, and never guess an answer the practice asks for.
 - Never log or print secrets: passwords, codes, cookies.
 - The cookies of the login go to Doctolib only, never to another host, and never
   with a search.

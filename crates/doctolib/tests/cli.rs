@@ -4,12 +4,14 @@
 //! directory from the system instead, so the tests do not run there.
 #![cfg(not(windows))]
 
+use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use axum::response::IntoResponse as _;
 use serde_json::{Value, json};
 
 fn command(state: &Path, url: &str, args: &[&str]) -> Command {
@@ -386,4 +388,159 @@ async fn reads_other_countries() {
         offline(&["--country", "at", "keywords", "x"]).status.code(),
         Some(2)
     );
+}
+
+/// A server with one free appointment, which can be booked and canceled. It
+/// counts the confirmations and whether a reservation is left.
+async fn practice() -> (String, Arc<Mutex<(usize, bool, bool)>>) {
+    let state = Arc::new(Mutex::new((0, false, false)));
+    let shared = Arc::clone(&state);
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| async move {
+        let (confirmed, held, booked) = &mut *shared.lock().unwrap();
+        let path = request.uri().path().to_owned();
+        let discard = request.method() == axum::http::Method::DELETE;
+        let own = json!({ "id": 7, "start_date": "2099-01-20T09:00:00.000+01:00" });
+        let body = match &*path {
+            "/account/appointments" => return axum::response::Html("").into_response(),
+            "/account/appointments.json" => {
+                let list = if *booked { vec![own] } else { vec![] };
+                json!({ "data": { "confirmed": list } })
+            }
+            "/account/appointments/7" => {
+                *booked = false;
+                json!({})
+            }
+            "/account/master_patients.json" => {
+                json!([{ "uuid": "u", "kind": "main", "first_name": "Erika" }])
+            }
+            "/online_booking/draft.json" => {
+                *held &= !discard;
+                json!({ "draft": held.then_some(1) })
+            }
+            "/availabilities.json" => {
+                json!({ "availabilities": [{ "slots": ["2099-01-20T09:00:00.000+01:00"] }] })
+            }
+            path if path.ends_with("select_slot") => {
+                *held = true;
+                json!({ "draft_rules": [] })
+            }
+            path if path.ends_with("patient_form") => json!({
+                "draft": {}, "patient": { "uuid": "u", "is_complete": true },
+                "profile": { "id": 9 },
+            }),
+            path if path.ends_with("patient_confirm") => {
+                *confirmed += 1;
+                (*held, *booked) = (false, true);
+                json!({ "final_step": true })
+            }
+            _ => json!({ "data": {
+                "profile": { "id": 9, "name_with_title": "Praxis Muster" }, "places": [],
+                "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
+                "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
+            } }),
+        };
+        let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
+        (session, axum::Json(body)).into_response()
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, state)
+}
+
+/// Runs a command with a sign-in, and answers its question, or interrupts it.
+async fn answered(url: &str, args: &[&str], answer: Option<&str>) -> Output {
+    let state = tempfile::tempdir().unwrap();
+    let mut command = command(state.path(), url, args);
+    command.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    command.stderr(Stdio::piped());
+    let answer = answer.map(str::to_owned);
+    let run = move || {
+        let mut child = command.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut errors = child.stderr.take().unwrap();
+        let mut seen = Vec::new();
+        while !seen.ends_with(b"[y/N] ") {
+            let mut byte = [0];
+            errors.read_exact(&mut byte).unwrap();
+            seen.push(byte[0]);
+        }
+        if let Some(answer) = answer {
+            stdin.write_all(answer.as_bytes()).unwrap();
+        } else {
+            // It listens for the signal right after the question.
+            std::thread::sleep(Duration::from_millis(500));
+            let id = child.id().to_string();
+            Command::new("kill").args(["-INT", &id]).status().unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        errors.read_to_end(&mut seen).unwrap();
+        drop((stdin, state));
+        Output {
+            stderr: seen,
+            ..output
+        }
+    };
+    tokio::task::spawn_blocking(run).await.unwrap()
+}
+
+const BOOK: [&str; 5] = ["-o", "text", "book", "/x/praxis-muster", "2099-01-20 09:00"];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn books_only_after_a_yes() {
+    let no = async {
+        let (url, state) = practice().await;
+        let output = answered(&url, &BOOK, Some("n\n")).await;
+        assert_eq!(output.status.code(), Some(1));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("Praxis Muster"), "{text}");
+        assert!(text.contains("nothing is booked"), "{text}");
+        assert_eq!(*state.lock().unwrap(), (0, false, false));
+    };
+    let interrupted = async {
+        let (url, state) = practice().await;
+        let output = answered(&url, &BOOK, None).await;
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(*state.lock().unwrap(), (0, false, false));
+    };
+    let yes = async {
+        let (url, state) = practice().await;
+        let output = answered(&url, &BOOK, Some("y\n")).await;
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.starts_with("booked:\n\n  2099-01-20 09:00\n"),
+            "{text}"
+        );
+        assert_eq!(*state.lock().unwrap(), (1, false, true));
+
+        let cancel = ["-o", "text", "cancel", "7"];
+        let output = answered(&url, &cancel, Some("\n")).await;
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(*state.lock().unwrap(), (1, false, true));
+
+        let home = tempfile::tempdir().unwrap();
+        let mut cancel = command(home.path(), &url, &["-o", "text", "cancel", "7", "--yes"]);
+        cancel.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
+        let output = run(cancel).await;
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.starts_with("canceled 2099-01-20 09:00"), "{text}");
+        assert_eq!(*state.lock().unwrap(), (1, false, false));
+    };
+    tokio::join!(no, interrupted, yes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn warns_before_a_late_cancellation() {
+    let soon = jiff::Timestamp::now() + Duration::from_hours(3);
+    let own = json!({ "id": 7, "start_date": soon.to_string() });
+    let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
+    let body = json!({ "data": { "confirmed": [own] } });
+    let app = axum::Router::new().fallback(move || async move { (session, axum::Json(body)) });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let output = answered(&url, &["cancel", "7"], Some("n\n")).await;
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("less than 48 hours"), "{text}");
 }
