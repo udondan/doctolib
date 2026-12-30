@@ -10,8 +10,10 @@ use crate::text;
 
 /// How to copy the cookie, for the help.
 pub(crate) const HOW: &str = "\
-Doctolib does not let programs sign in with a password. doctolib uses the
-cookie that keeps your browser signed in:
+On macOS, `doctolib login` opens a window to sign in, and nothing else is needed.
+
+Elsewhere, and in a remote shell, use the cookie that keeps your browser signed
+in, since Doctolib does not let programs sign in with a password:
 
 1. Sign in at https://www.doctolib.de in your browser, then open this page,
    which only shows technical text:

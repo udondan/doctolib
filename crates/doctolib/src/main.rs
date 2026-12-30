@@ -8,6 +8,8 @@ mod logging;
 mod mcp;
 mod output;
 mod text;
+#[cfg(target_os = "macos")]
+mod window;
 
 use std::io::{self, IsTerminal as _, Write as _};
 use std::process::ExitCode;
@@ -106,10 +108,12 @@ enum Command {
     },
     /// List your own appointments, after `doctolib login`.
     Appointments,
-    /// Sign in with a cookie of your browser, read from stdin.
+    /// Sign in to Doctolib, for your own appointments.
     ///
-    /// Stores the cookie in the keychain of the system, if Doctolib accepts
-    /// it. Without input, shows how to copy it.
+    /// On macOS, opens a small window with the page of Doctolib to sign in.
+    /// Elsewhere, or with a pipe, reads a cookie of your browser from stdin.
+    /// Stores the sign-in in the keychain of the system, if Doctolib accepts
+    /// it.
     #[command(after_help = account::HOW)]
     Login,
     /// Remove the sign-in from the keychain. Your browser stays signed in.
@@ -254,8 +258,14 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             output::show(&result, format, out, text::appointments)
         }
         Command::Login => {
-            let text = account::input(io::stdin().is_terminal(), io::stdin())?;
-            account::login(&config(), Keychain::open(&env), &text, format, out).await
+            let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
+            #[cfg(target_os = "macos")]
+            if terminal && keychain.is_ok() && window::possible(&env) {
+                let cookie = window::sign_in(&config().base_url)?;
+                return account::login(&config(), keychain, &cookie, format, out).await;
+            }
+            let text = account::input(terminal, io::stdin())?;
+            account::login(&config(), keychain, &text, format, out).await
         }
         Command::Logout => account::logout(Keychain::open(&env), format, out),
         Command::Mcp => {

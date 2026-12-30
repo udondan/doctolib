@@ -83,22 +83,26 @@ fish, elvish and PowerShell.
 ## Your own appointments
 
 ```sh
-pbpaste | doctolib login   # with the cookie in the clipboard, see below
+doctolib login
 doctolib appointments
 doctolib logout
 ```
 
-Doctolib does not let programs sign in with a password. `doctolib` uses the
-cookie `KEYCLOAK_IDENTITY` instead, which keeps your browser signed in.
-`doctolib login --help` shows how to copy it in Safari, Chrome and Firefox. With
-it, `doctolib` starts its own sessions, without a browser. The cookie lasts about
-30 days, and Doctolib usually replaces it when it is used. When it has ended,
-commands fail with the status `login_required`: sign in again.
+On macOS, `doctolib login` opens a small window with the page of Doctolib, where
+you sign in as usual. It uses the web engine of macOS, so no browser is needed.
+The window closes by itself, and from then on `doctolib` works without it: it
+starts its own sessions with the cookie that keeps a browser signed in. The
+cookie lasts about 30 days, and Doctolib usually replaces it when it is used.
+When it has ended, commands fail with the status `login_required`: sign in again.
+
+On Linux and Windows, or in a remote shell, copy the cookie from your browser and
+pass it on stdin. `doctolib login --help` shows how. Doctolib does not let
+programs sign in with a password.
 
 The cookie gives access to your account like a password. `doctolib` stores it in
 the keychain of the system and sends it only to the identity service of
-Doctolib. `doctolib logout` removes it from the keychain; your browser stays
-signed in. To end the sign-in everywhere, sign out in the browser.
+Doctolib. `doctolib logout` removes it from the keychain, but does not end the
+sign-in at Doctolib, which ends by itself.
 
 Without a keychain, like in a container, pass the cookie in `DOCTOLIB_SESSION`.
 It wins over the keychain, so when it has ended, replace or unset it, and restart

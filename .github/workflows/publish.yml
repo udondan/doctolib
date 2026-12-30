@@ -98,6 +98,9 @@ jobs:
               - .github/scripts/**
               - Dockerfile
               - release-please-config.json
+              # Only built on macOS, which no other check does.
+              - crates/doctolib/src/window.rs
+              - crates/doctolib/Cargo.toml
 
   # crates.io accepts the crates from this workflow in the environment
   # crates-io (Trusted Publishing), so no token is stored in the repository.

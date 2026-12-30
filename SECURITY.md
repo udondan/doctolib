@@ -8,16 +8,21 @@ not in a public issue.
 
 ## Your sign-in
 
-Searches need no login and send no cookies. `doctolib login` stores one cookie
-of your browser, `KEYCLOAK_IDENTITY`, which gives access to your account at
-Doctolib like a password:
+Searches need no login and send no cookies. `doctolib login` stores one cookie,
+`KEYCLOAK_IDENTITY`, which gives access to your account at Doctolib like a
+password:
+
+- On macOS, you sign in on the page of Doctolib in a window of `doctolib`. It
+  uses the web engine of the system. `doctolib` does not read what you type
+  there, takes only this cookie, and the window leaves nothing on the disk.
+  Elsewhere, you copy the cookie from your browser.
 
 - It is stored in the keychain of the operating system (macOS Keychain, Windows
   Credential Manager, Secret Service on Linux), never in a file.
 - It is sent only to the identity service of Doctolib, over HTTPS. Without HTTPS,
   `doctolib` refuses to send cookies. Redirects to other sites are not followed.
-- It is read from stdin, never from the command line, and is not logged. Neither
-  are the cookies of the sessions it starts, which stay in memory.
+- A copied cookie is read from stdin, never from the command line. No cookie is
+  logged. Those of the sessions that `doctolib` starts stay in memory.
 - `DOCTOLIB_SESSION` passes it in the environment instead, where other programs
   of the same user can read it. Prefer the keychain.
 - `doctolib logout` removes it from the keychain. If it got into wrong hands,
