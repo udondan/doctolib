@@ -29,9 +29,11 @@ async fn ask(question: &str, yes: bool) -> anyhow::Result<bool> {
     }
     eprint!("\n{question} [y/N] ");
     io::stderr().flush()?;
-    let answer = tokio::task::spawn_blocking(|| {
+    // Not a task of the runtime, which would wait for it at the end.
+    let (send, answer) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
         let mut answer = String::new();
-        io::stdin().read_line(&mut answer).map(|_| answer)
+        let _ = send.send(io::stdin().read_line(&mut answer).map(|_| answer));
     });
     tokio::select! {
         answer = answer => Ok(is_yes(&answer??)),

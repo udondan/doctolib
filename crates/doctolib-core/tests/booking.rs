@@ -395,6 +395,14 @@ async fn never_confirms_another_reservation() {
     assert_eq!(error.status(), "invalid_input");
     // The newer one is still there.
     assert_eq!(doctolib.state(), (true, false, 0));
+
+    // Nor one of another account.
+    let elsewhere = Doctolib::start(Case::Fine).await;
+    let client = elsewhere.server.client();
+    let foreign = elsewhere.account().reserve(&client, &order()).await;
+    let error = account.confirm(foreign.unwrap()).await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+    assert_eq!(doctolib.state(), (true, false, 0));
     account.confirm(second).await.unwrap();
 }
 

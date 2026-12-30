@@ -392,7 +392,7 @@ async fn reads_other_countries() {
 
 /// A server with one free appointment, which can be booked and canceled. It
 /// counts the confirmations and whether a reservation is left.
-async fn practice() -> (String, Arc<Mutex<(usize, bool, bool)>>) {
+async fn practice(stuck: bool) -> (String, Arc<Mutex<(usize, bool, bool)>>) {
     let state = Arc::new(Mutex::new((0, false, false)));
     let shared = Arc::clone(&state);
     let app = axum::Router::new().fallback(move |request: axum::extract::Request| async move {
@@ -412,6 +412,9 @@ async fn practice() -> (String, Arc<Mutex<(usize, bool, bool)>>) {
             }
             "/account/master_patients.json" => {
                 json!([{ "uuid": "u", "kind": "main", "first_name": "Erika" }])
+            }
+            "/online_booking/draft.json" if discard && stuck => {
+                return StatusCode::BAD_REQUEST.into_response();
             }
             "/online_booking/draft.json" => {
                 *held &= !discard;
@@ -490,7 +493,7 @@ const BOOK: [&str; 5] = ["-o", "text", "book", "/x/praxis-muster", "2099-01-20 0
 #[tokio::test(flavor = "multi_thread")]
 async fn books_only_after_a_yes() {
     let no = async {
-        let (url, state) = practice().await;
+        let (url, state) = practice(false).await;
         let output = answered(&url, &BOOK, Some("n\n")).await;
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8(output.stderr).unwrap();
@@ -499,13 +502,13 @@ async fn books_only_after_a_yes() {
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
     let interrupted = async {
-        let (url, state) = practice().await;
+        let (url, state) = practice(false).await;
         let output = answered(&url, &BOOK, None).await;
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
     let yes = async {
-        let (url, state) = practice().await;
+        let (url, state) = practice(false).await;
         let output = answered(&url, &BOOK, Some("y\n")).await;
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(
@@ -527,7 +530,16 @@ async fn books_only_after_a_yes() {
         assert!(text.starts_with("canceled 2099-01-20 09:00"), "{text}");
         assert_eq!(*state.lock().unwrap(), (1, false, false));
     };
-    tokio::join!(no, interrupted, yes);
+    // It ends also if the reservation cannot be given back.
+    let stuck = async {
+        let (url, state) = practice(true).await;
+        let output = answered(&url, &BOOK, None).await;
+        assert_eq!(output.status.code(), Some(1));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("still open"), "{text}");
+        assert_eq!(*state.lock().unwrap(), (0, true, false));
+    };
+    tokio::join!(no, interrupted, yes, stuck);
 }
 
 #[tokio::test(flavor = "multi_thread")]

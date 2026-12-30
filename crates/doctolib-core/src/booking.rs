@@ -8,6 +8,8 @@
 
 mod form;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use jiff::Timestamp;
 use reqwest::Method;
 use serde::Deserialize;
@@ -26,6 +28,9 @@ const PATIENTS: &str = "/account/master_patients.json";
 const SELECT: &str = "/online_booking/api/slot_selection_funnel/v1/select_slot";
 const FORM: &str = "/online_booking/api/checkout/v1/patient_form";
 const CONFIRM: &str = "/online_booking/api/checkout/v1/patient_confirm";
+
+/// The number of the next reservation, of any account.
+static RESERVATIONS: AtomicU64 = AtomicU64::new(0);
 
 /// How often to look for a new appointment, which can take a moment.
 const LOOKS: usize = 3;
@@ -261,8 +266,8 @@ impl Account {
         };
         let mut places = profile.practices.iter();
         let place = places.find(|place| place.ids.contains(&practice));
-        session.count += 1;
-        session.held = Some(session.count);
+        let number = RESERVATIONS.fetch_add(1, Ordering::Relaxed);
+        session.held = Some(number);
         let body = confirmation(&form, !order.known);
         Ok(Reservation {
             plan: BookingPlan {
@@ -280,7 +285,7 @@ impl Account {
                 notices,
                 url: profile.url.clone(),
             },
-            number: session.count,
+            number,
             start,
             body,
         })
