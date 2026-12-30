@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use crate::keywords::full_name;
-use crate::model::{Address, Practice, Price, ProfileDetails, VisitReason};
+use crate::model::{Address, ClosedToNew, Practice, Price, ProfileDetails, VisitReason};
 use crate::{Client, Error};
 
 const PATH: &str = "/online_booking/api/slot_selection_funnel/v1/info.json";
@@ -49,6 +49,15 @@ struct Motive {
     id: u64,
     name: Option<String>,
     configurations: Option<Vec<Configuration>>,
+    #[serde(default)]
+    new_patient_restrictions: Vec<Restriction>,
+}
+
+/// Calendars that take no new patients. Without numbers, it is all.
+#[derive(Deserialize)]
+struct Restriction {
+    insurance_sector: Option<String>,
+    agenda_ids: Option<Vec<u64>>,
 }
 
 #[derive(Deserialize)]
@@ -133,7 +142,17 @@ impl Motive {
             .collect();
         insurances.sort_unstable();
         insurances.dedup();
+        let closed = self.new_patient_restrictions.into_iter();
+        let closed = closed.map(|closed| {
+            let ids = closed.agenda_ids.filter(|ids| !ids.is_empty());
+            ClosedToNew {
+                insurance: closed.insurance_sector,
+                agenda_ids: ids.unwrap_or_else(|| agenda_ids.clone()),
+            }
+        });
+        let closed_to_new = closed.collect();
         bookable.then(|| VisitReason {
+            closed_to_new,
             id: self.id,
             name: full_name(&[self.name]),
             insurances,

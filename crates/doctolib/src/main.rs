@@ -98,6 +98,9 @@ enum Command {
         /// Only what can be booked with this kind of insurance, in Germany.
         #[arg(long, value_enum)]
         insurance: Option<Insurance>,
+        /// Only what you can book as a new patient of the practice.
+        #[arg(long = "new")]
+        new_patient: bool,
         /// The first day, like 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
@@ -118,6 +121,9 @@ enum Command {
         /// Takes about twice as long.
         #[arg(long, value_enum)]
         insurance: Option<Insurance>,
+        /// Only what you can book as a new patient of the practice.
+        #[arg(long = "new")]
+        new_patient: bool,
         /// How many practitioners to check, 1 to 50.
         #[arg(long, default_value_t = 10)]
         check: usize,
@@ -358,6 +364,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             url,
             reason,
             insurance,
+            new_patient,
             from,
             days,
         } => {
@@ -370,6 +377,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
                 url,
                 reason,
                 insurance,
+                new_patient,
                 from,
                 days,
             };
@@ -379,6 +387,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         Command::Earliest {
             search,
             insurance,
+            new_patient,
             check,
             from,
         } => {
@@ -387,7 +396,8 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let insurance = context.settings.insurance(insurance, country, &mut used);
             context.note(&used, format);
             let client = client(country)?;
-            let result = client.earliest(&query, check, from, insurance).await?;
+            let result = client.earliest(&query, check, from, insurance, new_patient);
+            let result = result.await?;
             output::show(&result, format, out, text::earliest)
         }
         Command::Profile { url } => {
