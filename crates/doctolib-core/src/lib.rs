@@ -28,4 +28,4 @@ pub use country::Country;
 pub use error::Error;
 pub use search::{Gender, MAX_WITHIN, SECTORS, SearchQuery};
 pub use secrets::Keychain;
-pub use slots::{Insurance, SlotsQuery};
+pub use slots::{Insurance, SlotsQuery, Wanted};

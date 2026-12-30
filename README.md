@@ -77,7 +77,14 @@ insurance; `profile` shows it for each kind of appointment.
 most 50. It starts with everybody who has an appointment until tomorrow, then
 those within 3 and 14 days, then the others, and says whether somebody it did not
 check can have an earlier one. It looks at the kind of appointment that Doctolib
-picks for the search; `slots` lists the others. In Germany, `--insurance public`
+picks for the search, which is often a special one. `--reason Sprechstunde` looks at
+the kinds with that word in their name instead, and can be repeated:
+
+```sh
+doctolib earliest Hautarzt "Frankfurt am Main" --reason Sprechstunde --reason Neupatient --new
+```
+
+In Germany, `--insurance public`
 or `--insurance private` leaves out appointments that cannot be booked with that
 insurance, which takes another request for each practitioner with a free one.
 Many consultations are closed to new patients: `--new` leaves those out, also for

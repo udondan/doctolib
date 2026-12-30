@@ -153,9 +153,15 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
             .map(|insurance| format!("{} insurance", insurance.name())),
     ];
     let who: Vec<String> = who.into_iter().flatten().collect();
-    if !who.is_empty() {
-        let (who, count) = (who.join(" with "), result.left_out);
-        writeln!(out, "only for {who}: {count} left out")?;
+    let only = [
+        clean(&result.reasons.join(" or ")),
+        Some(who.join(" with "))
+            .filter(|who| !who.is_empty())
+            .map_or(String::new(), |who| format!("for {who}")),
+    ];
+    let only = join(&only.each_ref().map(|part| Some(&**part)));
+    if !only.is_empty() {
+        writeln!(out, "only {only}: {} left out", result.left_out)?;
     }
     if !result.complete {
         let hint = "others can have earlier appointments, check more with --check";
@@ -466,6 +472,7 @@ mod tests {
             gender: None,
             insurance: None,
             new_patient: false,
+            reasons: Vec::new(),
             left_out: 0,
             complete: false,
             appointments: vec![Appointment {
@@ -491,6 +498,12 @@ mod tests {
                         only male, out of these\n\
                         only for new patients with public insurance: 2 left out\nno free appointments\n";
         assert!(text.ends_with(expected), "{text}");
+        result.insurance = None;
+        result.new_patient = false;
+        result.reasons = vec!["Sprechstunde".into()];
+        let text = printed(|out| earliest(&result, out));
+        let expected = "\nonly Sprechstunde: 2 left out\n";
+        assert!(text.contains(expected), "{text}");
     }
 
     #[test]

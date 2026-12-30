@@ -248,8 +248,11 @@ pub struct Earliest {
     pub insurance: Option<Insurance>,
     /// Whether the appointments are only those that new patients can book.
     pub new_patient: bool,
-    /// How many of the checked are left out, since their free appointment
-    /// cannot be booked with that insurance or by new patients.
+    /// The names of the kinds of appointments that were asked for. Empty if
+    /// it is the kind that Doctolib picks for the search.
+    pub reasons: Vec<String>,
+    /// How many of the checked are left out, since they have no such kind of
+    /// appointment, or none for that insurance or for new patients.
     pub left_out: usize,
     /// Whether everybody who can have the earliest appointment was checked.
     /// If not, somebody else can have an earlier one.
