@@ -5,6 +5,7 @@
 //! as the CLI, and a short summary before it. Names and other texts come from
 //! Doctolib and are data, which the instructions tell the model.
 
+mod blocklist;
 mod booking;
 
 use std::sync::Arc;
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Context;
 use crate::agent;
+use crate::blocklist::{Blocklist, note as blocklist_note};
 use crate::settings::Given;
 
 /// What the model learns about the server when it connects.
@@ -55,7 +57,7 @@ pub(crate) async fn serve(
         account: Arc::clone(&account),
         context: Arc::new(context),
         changes: Arc::default(),
-        tool_router: Server::tool_router() + Server::booking_router(),
+        tool_router: Server::tool_router() + Server::booking_router() + Server::blocklist_router(),
     };
     let server = server.serve(rmcp::transport::stdio()).await;
     let server = server.context("cannot start the MCP server")?;
@@ -116,6 +118,10 @@ struct SearchParams {
     /// practices, and whom Doctolib names no gender for. Use it only if the
     /// user asks for it.
     gender: Option<Gender>,
+    /// Whether to include the profiles on the blocklist of the user. Default:
+    /// false, and `blocked` in the result says how many are left out.
+    #[serde(default)]
+    include_blocked: bool,
     /// The page of 20 results, from 1.
     #[serde(default = "first_page")]
     page: u32,
@@ -220,6 +226,10 @@ struct EarliestParams {
     /// practices, and whom Doctolib names no gender for. Use it only if the
     /// user asks for it.
     gender: Option<Gender>,
+    /// Whether to include the profiles on the blocklist of the user. Default:
+    /// false, and `blocked` in the result says how many are left out.
+    #[serde(default)]
+    include_blocked: bool,
     /// Only kinds of appointments with one of these in their name, as whole
     /// words, like `Sprechstunde` or `Neupatient`. Without it, the tool looks
     /// at the kind that Doctolib picks, which is often a special one, like
@@ -252,6 +262,28 @@ fn week() -> u32 {
 
 fn ten() -> usize {
     10
+}
+
+/// The error as one that the model gets.
+fn plain(error: anyhow::Error) -> Error {
+    let other = |error| Error::InvalidInput(format!("{error:#}"));
+    error.downcast().unwrap_or_else(other)
+}
+
+/// Adds that the user has blocked the profile of a call, if so.
+fn note_blocked(url: &str, mut result: CallToolResult) -> CallToolResult {
+    let note = blocklist_note(url);
+    result.content.extend(note.map(ContentBlock::text));
+    result
+}
+
+/// The profiles that a search leaves out.
+fn blocked(include: bool, country: Country) -> Result<Vec<String>, Error> {
+    if include {
+        return Ok(Vec::new());
+    }
+    let list = Blocklist::load().map_err(plain)?;
+    Ok(list.slugs(country))
 }
 
 /// Parses a day, like `2027-01-31`.
@@ -300,6 +332,7 @@ impl Server {
             sectors: params.sectors,
         };
         *used = self.context.settings.search(given, country, &mut query)?;
+        query.blocked = blocked(params.include_blocked, country)?;
         self.client(country)?.search(&query).await
     }
 
@@ -339,6 +372,7 @@ impl Server {
         };
         let settings = &self.context.settings;
         *used = settings.search(given, country, &mut query)?;
+        query.blocked = blocked(params.include_blocked, country)?;
         let insurance = settings.insurance(params.insurance, country, used);
         let client = self.client(country)?;
         let wanted = Wanted {
@@ -456,10 +490,11 @@ impl Server {
         &self,
         Parameters(params): Parameters<ProfileParams>,
     ) -> CallToolResult {
-        respond(self.find_profile(&params.url).await, |found| {
+        let result = respond(self.find_profile(&params.url).await, |found| {
             let kinds = found.visit_reasons.len();
             format!("{}: {kinds} kinds of appointments", found.name)
-        })
+        });
+        note_blocked(&params.url, result)
     }
 
     #[tool(
@@ -476,11 +511,12 @@ impl Server {
     )]
     async fn doctolib_slots(&self, Parameters(params): Parameters<SlotsParams>) -> CallToolResult {
         let mut used = Used::new();
+        let url = params.url.clone();
         let result = respond(self.find_slots(params, &mut used).await, |found| {
             let (free, reason) = (found.slots.len(), &found.visit_reason.name);
             format!("{}, {reason}: {free} free times", found.name)
         });
-        self.note(&used, result)
+        note_blocked(&url, self.note(&used, result))
     }
 
     #[tool(

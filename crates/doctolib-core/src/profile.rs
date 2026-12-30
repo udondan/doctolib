@@ -209,6 +209,14 @@ impl Motive {
     }
 }
 
+/// What names a profile in its address, whatever comes before and after it:
+/// the last part of the path.
+pub fn profile_slug(url: &str) -> Option<String> {
+    let path = url.trim().split(['?', '#']).next()?;
+    let slug = path.rsplit('/').find(|part| !part.is_empty())?;
+    Some(slug.to_lowercase())
+}
+
 impl Client {
     /// The profile with the address `url`, or a path on Doctolib.
     pub async fn profile(&self, url: &str) -> Result<ProfileDetails, Error> {

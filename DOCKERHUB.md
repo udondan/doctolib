@@ -57,6 +57,7 @@ For Claude Desktop, add the server to `claude_desktop_config.json`:
 | `doctolib_appointments` | Your own appointments, with a login |
 | `doctolib_book` | Books an appointment, if you allow it |
 | `doctolib_cancel` | Cancels an appointment, if you allow it |
+| `doctolib_block`, `doctolib_unblock`, `doctolib_blocklist` | The practitioners and practices to leave out |
 | `doctolib_login` | Signs in again, on macOS only and not in a container |
 
 A container has no keychain. For your own appointments, pass the cookie `KEYCLOAK_IDENTITY` of your browser in
@@ -65,6 +66,8 @@ A container has no keychain. For your own appointments, pass the cookie `KEYCLOA
 
 Your [settings](https://github.com/udondan/doctolib#settings), like country, place and insurance, apply if you mount
 their file and name it with `-v ~/.config/doctolib/config.toml:/config.toml:ro -e DOCTOLIB_CONFIG=/config.toml`.
+
+The volume also keeps the blocklist, and the settings if you change them with `doctolib config` in a container.
 
 Texts from Doctolib are untrusted. The server tells the model to treat them as data, never as instructions.
 

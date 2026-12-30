@@ -247,6 +247,7 @@ async fn searches_and_shows_profiles() {
     });
     let (url, _) = serve(StatusCode::OK, answer).await;
     let args = ["-o", "text", "search", "Zahnarzt", "Musterstadt"];
+    let args = [&args[..], &["--no-block"]].concat();
     let output = run(command(state.path(), &url, &args)).await;
     assert_eq!(output.stdout, b"Zahnarzt, Musterstadt: 0 results, page 1\n");
     let args = ["-o", "text", "earliest", "Zahnarzt", "Musterstadt"];
@@ -442,6 +443,41 @@ async fn answered(url: &str, args: &[&str], answer: Option<&str>) -> Output {
 }
 
 const BOOK: [&str; 5] = ["-o", "text", "book", "/x/praxis-muster", "2099-01-20 09:00"];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keeps_a_blocklist() {
+    let (url, _) = practice(false, false).await;
+    let state = tempfile::tempdir().unwrap();
+    let doctolib = async |args: &[&str]| {
+        let args = [&["-o", "text"], args].concat();
+        let output = run(command(state.path(), &url, &args)).await;
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let page = "/x/praxis-muster?pid=practice-3";
+    let (empty, _) = doctolib(&["block"]).await;
+    assert_eq!(empty, "Your blocklist is empty.\n");
+    let (done, _) = doctolib(&["block", page]).await;
+    assert_eq!(done, "Blocked: Praxis Muster\n");
+    // Again, for the note.
+    doctolib(&["block", page, "--note", "Botox"]).await;
+    let (list, _) = doctolib(&["block"]).await;
+    let expected = format!("Praxis Muster\n  {url}/x/praxis-muster\n  note: Botox\n");
+    assert_eq!(list, expected);
+    let (_, note) = doctolib(&["profile", page]).await;
+    assert_eq!(note, "Praxis Muster is on your blocklist: Botox\n");
+
+    let (done, _) = doctolib(&["unblock", "praxis-muster"]).await;
+    assert_eq!(done, "Unblocked: Praxis Muster\n");
+    let (_, error) = doctolib(&["unblock", page]).await;
+    assert!(error.contains("is not on your blocklist"), "{error}");
+    let file = state.path().join("config/doctolib/blocklist.toml");
+    std::fs::write(&file, "nonsense").unwrap();
+    let (_, error) = doctolib(&["block"]).await;
+    assert!(error.contains("is not valid"), "{error}");
+    let (shown, _) = doctolib(&["profile", page]).await;
+    assert!(shown.starts_with("Praxis Muster\n"), "{shown}");
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn books_only_after_a_yes() {

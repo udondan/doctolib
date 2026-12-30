@@ -1,5 +1,6 @@
 //! The earliest free appointments at a place.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -24,6 +25,8 @@ struct Candidates {
     speciality: Keyword,
     place: Place,
     practitioners: Vec<SearchResult>,
+    /// How many the user does not want to see.
+    blocked: usize,
     /// How many there are in the last window.
     total: u64,
     within: Option<u32>,
@@ -163,6 +166,7 @@ impl Client {
             new_patient: wanted.new_patient,
             reasons: wanted.reasons.clone(),
             left_out,
+            blocked: candidates.blocked,
             complete: candidates.complete && confirmed,
             appointments: found.into_iter().map(|(_, found)| found).collect(),
         })
@@ -183,13 +187,13 @@ impl Client {
         };
         let mut page = self.search_everybody(&query).await?;
         let (speciality, place) = (page.speciality.clone(), page.place.clone());
-        let mut practitioners = Vec::new();
+        let (mut practitioners, mut blocked) = (Vec::new(), HashSet::new());
         let mut first = None;
         let mut windows = windows[1..].iter();
         loop {
             let total = page.total;
-            let all = self.collect(page, &mut query, check, &mut practitioners);
-            let all = all.await?;
+            let found = (&mut practitioners, &mut blocked);
+            let all = self.collect(page, &mut query, check, found).await?;
             // The first window with anybody has the earliest appointment.
             if first.is_none() && !(all && practitioners.is_empty()) {
                 first = Some((query.within, all && practitioners.len() <= check));
@@ -202,6 +206,7 @@ impl Client {
                     speciality,
                     place,
                     practitioners,
+                    blocked: blocked.len(),
                     total,
                     within: query.within,
                     first,
@@ -216,13 +221,14 @@ impl Client {
     }
 
     /// Adds the practitioners of `page` and the pages after it, until there
-    /// are `check`. Returns whether these were all pages.
+    /// are `check`, and the addresses of blocked ones. Returns whether these
+    /// were all pages.
     async fn collect(
         &self,
         mut page: Search,
         query: &mut SearchQuery,
         check: usize,
-        practitioners: &mut Vec<SearchResult>,
+        (practitioners, blocked): (&mut Vec<SearchResult>, &mut HashSet<Option<String>>),
     ) -> Result<bool, Error> {
         let mut read = 0;
         loop {
@@ -231,7 +237,12 @@ impl Client {
             for result in page.results {
                 // Somebody of an earlier window comes again in a later one.
                 let new = !practitioners.iter().any(|known| same(known, &result));
-                if new && query.fits(&result) {
+                if !new || !query.fits(&result) {
+                    continue;
+                }
+                if query.blocks(&result) {
+                    blocked.insert(result.url);
+                } else {
                     practitioners.push(result);
                 }
             }

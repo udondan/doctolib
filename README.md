@@ -92,6 +92,26 @@ Many consultations are closed to new patients: `--new` leaves those out, also fo
 7 days, also for `search`.
 Times are in the local time of the practice.
 
+## Blocklist
+
+Some practices come up in every search and never fit, like those that offer nothing for
+your insurance. Hide them:
+
+```sh
+doctolib block https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --note "self-payers only"
+doctolib block                  # lists them
+doctolib unblock https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+```
+
+`search` and `earliest` then leave the profile out in all its practices, and say how
+many they hide. `earliest` spends no requests on it. `--no-block` includes blocked ones
+for one command, and `profile`, `slots` and `book` still work for them. Blocking a
+practice does not block the profiles of the practitioners who work there. The list is
+the file `blocklist.toml` in `~/.config/doctolib`, or below `$XDG_CONFIG_HOME` or
+`%APPDATA%`, and the MCP server uses it
+too: its tools `doctolib_block`, `doctolib_unblock` and `doctolib_blocklist` change and
+show it.
+
 ## Settings
 
 Set once what you would otherwise repeat for every search:
@@ -283,7 +303,8 @@ For agents that use the CLI instead, there is a
 ## Docker
 
 The image runs `doctolib`; without a command it starts the MCP server. The
-volume keeps the times of the requests, so that all containers share the limits:
+volume keeps the blocklist and the times of the requests, so that all containers share
+them and the limits:
 
 ```sh
 docker run --rm -i -v doctolib:/state udondan/doctolib

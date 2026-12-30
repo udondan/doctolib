@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::keywords::full_name;
 use crate::model::{Address, Keyword, MatchedReason, Place, Price, Search, SearchResult};
+use crate::profile::profile_slug;
 use crate::{Client, Country, Error, language};
 
 const PATH: &str = "/patient-health-search/api/v1/hcp/search";
@@ -69,6 +70,8 @@ pub struct SearchQuery {
     /// Only practitioners of this gender. Leaves out practices, and whom
     /// Doctolib names no gender for.
     pub gender: Option<Gender>,
+    /// Leaves out these profiles, by [`crate::profile_slug`].
+    pub blocked: Vec<String>,
     /// The page, from 1.
     pub page: u32,
 }
@@ -77,6 +80,12 @@ impl SearchQuery {
     /// Whether a result has the gender that is asked for.
     pub(crate) fn fits(&self, result: &SearchResult) -> bool {
         self.gender.is_none() || result.gender == self.gender
+    }
+
+    /// Whether the user does not want to see a result.
+    pub(crate) fn blocks(&self, result: &SearchResult) -> bool {
+        let slug = result.url.as_deref().and_then(profile_slug);
+        slug.is_some_and(|slug| self.blocked.contains(&slug))
     }
 }
 
@@ -267,6 +276,9 @@ impl Client {
     pub async fn search(&self, query: &SearchQuery) -> Result<Search, Error> {
         let mut page = self.search_everybody(query).await?;
         page.results.retain(|result| query.fits(result));
+        let all = page.results.len();
+        page.results.retain(|result| !query.blocks(result));
+        page.blocked = all - page.results.len();
         Ok(page)
     }
 
@@ -344,6 +356,7 @@ impl Client {
             total: answer.total,
             page: query.page,
             gender: query.gender,
+            blocked: 0,
             results: results.map(|provider| provider.result(self)).collect(),
         })
     }

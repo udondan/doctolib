@@ -73,6 +73,19 @@ fn list(value: &str) -> Vec<String> {
     parts.filter(|part| !part.is_empty()).collect()
 }
 
+/// Replaces a file at once, so that a failure leaves the old one.
+pub(crate) fn replace(path: &Path, text: &str) -> anyhow::Result<()> {
+    // A link stays one, for those who keep the file elsewhere.
+    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let temporary = path.with_extension("tmp");
+    let write = || {
+        fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
+        fs::write(&temporary, text)?;
+        fs::rename(&temporary, path)
+    };
+    write().with_context(|| format!("cannot write {}", path.display()))
+}
+
 impl Settings {
     /// The file: the one [`ENV_FILE`] names, else `config.toml` in the
     /// directory of the configuration.
@@ -105,18 +118,8 @@ impl Settings {
         Ok(checked)
     }
 
-    /// Replaces the file at once, so that a failure leaves the old one.
     fn write(&self, path: &Path) -> anyhow::Result<()> {
-        let text = toml::to_string(self)?;
-        // A link stays one, for those who keep the file elsewhere.
-        let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        let temporary = path.with_extension("tmp");
-        let write = || {
-            fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
-            fs::write(&temporary, text)?;
-            fs::rename(&temporary, path)
-        };
-        write().with_context(|| format!("cannot write {}", path.display()))
+        replace(path, &toml::to_string(self)?)
     }
 
     /// The value of a setting as text, if it is set.

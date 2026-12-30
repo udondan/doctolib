@@ -18,7 +18,7 @@ const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/mcp-tools.
 /// `doctolib mcp` with its own state, and a client.
 struct Session {
     client: RunningService<RoleClient, ()>,
-    _state: tempfile::TempDir,
+    state: tempfile::TempDir,
 }
 
 /// One answer for every request, which has what each of them reads.
@@ -27,7 +27,7 @@ fn answer() -> Value {
         "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt" }], "profiles": [],
         "total": 1,
         "healthcareProviders": [{
-            "name": "Praxis Muster",
+            "name": "Praxis Muster", "link": "/x/praxis-muster",
             "matchedVisitMotive": { "visitMotiveId": 1, "name": "Kontrolle", "agendaIds": [2] },
         }],
         "data": {
@@ -92,7 +92,7 @@ impl Session {
         let transport = TokioChildProcess::new(command).unwrap();
         Self {
             client: ().serve(transport).await.unwrap(),
-            _state: state,
+            state,
         }
     }
 
@@ -136,6 +136,8 @@ async fn describes_the_tools() {
     let names: Vec<&str> = tools.iter().map(|tool| &*tool.name).collect();
     let expected = [
         "appointments",
+        "block",
+        "blocklist",
         "book",
         "cancel",
         "earliest",
@@ -144,12 +146,13 @@ async fn describes_the_tools() {
         "profile",
         "search",
         "slots",
+        "unblock",
     ];
     assert_eq!(names, expected.map(|name| format!("doctolib_{name}")));
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
         let name = tool.name.trim_start_matches("doctolib_");
-        let reads = !["login", "book", "cancel"].contains(&name);
+        let reads = !["login", "book", "cancel", "block", "unblock"].contains(&name);
         assert_eq!(hints.read_only_hint, Some(reads), "{}", tool.name);
         let destroys = name == "cancel";
         assert_eq!(hints.destructive_hint, Some(destroys), "{}", tool.name);
@@ -274,4 +277,52 @@ async fn applies_the_settings_of_the_user() {
         note.as_deref(),
         Some("from your settings: insurance public")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hides_what_the_user_blocked() {
+    let session = Session::start().await;
+    let page = json!({ "url": "/x/praxis-muster", "note": "Botox" });
+    let (summary, entry) = session.call("doctolib_block", page.clone()).await;
+    assert_eq!(summary, "blocked: Dr. Erika Muster");
+    assert_eq!(entry["note"], "Botox");
+    let (summary, _) = session.call("doctolib_blocklist", json!({})).await;
+    assert_eq!(summary, "1 blocked");
+
+    let query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    let (_, found) = session.call("doctolib_search", query.clone()).await;
+    assert_eq!(
+        (&found["results"], &found["blocked"]),
+        (&json!([]), &json!(1))
+    );
+    let mut all = query;
+    all["include_blocked"] = json!(true);
+    let (_, found) = session.call("doctolib_search", all).await;
+    assert_eq!(found["results"][0]["name"], "Praxis Muster");
+    let page = json!({ "url": "/x/praxis-muster" });
+    let (_, _, note) = session.call_noted("doctolib_profile", page.clone()).await;
+    let expected = "Dr. Erika Muster is on your blocklist: Botox";
+    assert_eq!(note.as_deref(), Some(expected));
+
+    let (summary, _) = session.call("doctolib_unblock", page.clone()).await;
+    assert_eq!(summary, "unblocked: Dr. Erika Muster");
+    let (_, error) = session.call("doctolib_unblock", page).await;
+    assert_eq!(error["status"], "not_found");
+
+    // A broken list is no reason to show what it hides.
+    let file = session.state.path().join("doctolib/blocklist.toml");
+    std::fs::write(file, "nonsense").unwrap();
+    let mut query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    for tool in ["doctolib_blocklist", "doctolib_search", "doctolib_earliest"] {
+        let input = if tool == "doctolib_blocklist" {
+            json!({})
+        } else {
+            query.clone()
+        };
+        let (_, error) = session.call(tool, input).await;
+        assert_eq!(error["status"], "invalid_input", "{tool}");
+    }
+    query["include_blocked"] = json!(true);
+    let (_, found) = session.call("doctolib_search", query).await;
+    assert_eq!(found["results"][0]["name"], "Praxis Muster");
 }
