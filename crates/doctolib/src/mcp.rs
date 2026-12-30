@@ -16,8 +16,8 @@ use doctolib_core::model::{
     Appointments, Earliest, Keywords, ProfileDetails, Search, SignedIn, Slots,
 };
 use doctolib_core::{
-    Account, Client, Country, Error, Gender, Hours, Insurance, SearchQuery, SlotsQuery, Wanted,
-    Weekday,
+    Account, Age, Client, Country, Error, Gender, Hours, Insurance, SearchQuery, SlotsQuery,
+    Wanted, Weekday,
 };
 use jiff::civil::Date;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -198,6 +198,9 @@ struct SlotsParams {
     /// insurance, so ask the user if you do not know.
     #[serde(default)]
     new_patient: bool,
+    /// Only what a patient of this age can book: years like `6`, or months like
+    /// `18m`. Many kinds of appointments are only for some ages.
+    age: Option<String>,
     /// The first day, like `2027-01-31`. Default today.
     from: Option<String>,
     /// Only appointments at or after this time of the day, like `17:00`.
@@ -266,6 +269,9 @@ struct EarliestParams {
     /// insurance, so ask the user if you do not know.
     #[serde(default)]
     new_patient: bool,
+    /// Only what a patient of this age can book: years like `6`, or months like
+    /// `18m`. Many kinds of appointments are only for some ages.
+    age: Option<String>,
     /// How many practitioners to check, 1 to 50. Each takes a second.
     #[serde(default = "ten")]
     check: usize,
@@ -293,6 +299,15 @@ fn week() -> u32 {
 
 fn ten() -> usize {
     10
+}
+
+/// Reads an age, like `6` or `18m`.
+fn age(text: Option<&str>) -> Result<Option<Age>, Error> {
+    let read = |text: &str| {
+        let wrong = || Error::InvalidInput(format!("{text:?} is not an age like 6 or 18m"));
+        Age::parse(text).ok_or_else(wrong)
+    };
+    text.map(read).transpose()
 }
 
 /// When the user has time, from the input of a call.
@@ -400,6 +415,7 @@ impl Server {
             insurance: settings.insurance(params.insurance, country, used),
             hours: settings.hours(hours, used),
             new_patient: params.new_patient,
+            age: age(params.age.as_deref())?,
             from: day(params.from.as_deref())?,
             days: params.days,
         };
@@ -441,6 +457,7 @@ impl Server {
             hours: settings.hours(hours, used),
             reasons: params.reasons,
             new_patient: params.new_patient,
+            age: age(params.age.as_deref())?,
         };
         Ok((query, wanted))
     }

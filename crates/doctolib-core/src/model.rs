@@ -5,7 +5,8 @@ use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Gender, Hours, Insurance};
+use crate::age::AgeLimit;
+use crate::{Age, Error, Gender, Hours, Insurance};
 
 /// What a text can be searched with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -200,11 +201,25 @@ pub struct VisitReason {
     pub closed: Vec<Closed>,
     /// Calendars that new patients of the practice cannot book.
     pub closed_to_new: Vec<Closed>,
+    /// Which ages it is for. Calendars without a limit take everybody.
+    pub ages: Vec<AgeLimit>,
 }
 
 impl VisitReason {
     /// The calendars that a patient can book with an insurance, or with any.
-    pub fn calendars(&self, insurance: Option<Insurance>, new_patient: bool) -> Vec<u64> {
+    pub fn calendars(
+        &self,
+        insurance: Option<Insurance>,
+        new_patient: bool,
+        age: Option<Age>,
+    ) -> Vec<u64> {
+        let refused = |id: u64, own: Insurance| {
+            let mut limits = self.ages.iter().filter(|limit| {
+                let sector = limit.insurance.as_deref();
+                sector.is_none_or(|name| name == own.name()) && limit.agenda_ids.contains(&id)
+            });
+            age.is_some_and(|age| limits.any(|limit| limit.excludes(age)))
+        };
         let shut = |list: &[Closed], id: u64, insurance: Insurance| {
             list.iter().any(|closed| {
                 let name = closed.insurance.as_deref();
@@ -220,7 +235,7 @@ impl VisitReason {
         let open = |id: &u64| {
             patients.iter().any(|own| {
                 let new = new_patient && shut(&self.closed_to_new, *id, *own);
-                !new && !shut(&self.closed, *id, *own)
+                !new && !refused(*id, *own) && !shut(&self.closed, *id, *own)
             })
         };
         self.agenda_ids.iter().copied().filter(open).collect()
@@ -301,6 +316,8 @@ pub struct Earliest {
     pub insurance: Option<Insurance>,
     /// Whether the appointments are only those that new patients can book.
     pub new_patient: bool,
+    /// The age that was asked for, like `6 years`.
+    pub age: Option<String>,
     /// The names of the kinds of appointments that were asked for. Empty if
     /// it is the kind that Doctolib picks for the search.
     pub reasons: Vec<String>,

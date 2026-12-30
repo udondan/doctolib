@@ -13,7 +13,7 @@ use crate::model::{
     Appointment, Earliest, Keyword, MatchedReason, Place, Search, SearchResult, VisitReason,
 };
 use crate::search::check_within;
-use crate::{Client, Error, Hours, SearchQuery};
+use crate::{Age, Client, Error, Hours, SearchQuery};
 use first::Look;
 
 /// The most practitioners [`Client::earliest`] checks.
@@ -56,6 +56,8 @@ pub struct Wanted {
     pub insurance: Option<Insurance>,
     /// Only what new patients of the practice can book.
     pub new_patient: bool,
+    /// Only what somebody of this age can book.
+    pub age: Option<Age>,
     /// Only appointments when the user has time. It looks for them on
     /// [`HOURS_DAYS`] days, or as many as the search says.
     pub hours: Hours,
@@ -198,6 +200,7 @@ impl Client {
             radius: query.radius,
             insurance: wanted.insurance,
             new_patient: wanted.new_patient,
+            age: wanted.age.map(Age::text),
             reasons: wanted.reasons.clone(),
             hours: hours.then(|| wanted.hours.clone()),
             until: hours.then(|| look.until.saturating_sub(jiff::Span::new().days(1))),
@@ -300,8 +303,7 @@ impl Client {
     async fn open(
         &self,
         result: &SearchResult,
-        insurance: Option<Insurance>,
-        new_patient: bool,
+        wanted: &Wanted,
     ) -> Result<Option<Vec<u64>>, Error> {
         let (Some(url), Some(matched)) = (&result.url, &result.visit_reason) else {
             return Ok(None);
@@ -311,10 +313,10 @@ impl Client {
             profile => profile?,
         };
         let mut reasons = profile.visit_reasons.iter();
-        let reason =
-            reasons.find(|reason| reason.id == matched.id && covers(result, reason, insurance));
+        let reason = reasons
+            .find(|reason| reason.id == matched.id && covers(result, reason, wanted.insurance));
         Ok(reason.and_then(|reason| {
-            let open = reason.calendars(insurance, new_patient);
+            let open = reason.calendars(wanted.insurance, wanted.new_patient, wanted.age);
             let closed = |id: &u64| reason.agenda_ids.contains(id) && !open.contains(id);
             let mut calendars = matched.agenda_ids.clone();
             calendars.retain(|id| !closed(id));
@@ -332,11 +334,7 @@ impl Client {
         let Some(reason) = &practitioner.visit_reason else {
             return Ok(First::Nothing);
         };
-        let Wanted {
-            insurance,
-            new_patient,
-            ..
-        } = *wanted;
+        let insurance = wanted.insurance;
         let mut calendars = Calendars {
             reason: reason.id,
             agendas: &reason.agenda_ids,
@@ -348,10 +346,10 @@ impl Client {
         let Some(time) = self.first(&calendars, look, &wanted.hours).await? else {
             return Ok(First::Nothing);
         };
-        if insurance.is_none() && !new_patient {
+        if insurance.is_none() && !wanted.new_patient && wanted.age.is_none() {
             return Ok(First::Time(time));
         }
-        let open = self.open(practitioner, insurance, new_patient).await?;
+        let open = self.open(practitioner, wanted).await?;
         let time = match &open {
             None => None,
             Some(open) if open.len() == reason.agenda_ids.len() => Some(time),
@@ -380,7 +378,9 @@ impl Client {
             profile => profile?,
         };
         let practice = practitioner.practice_id;
-        let open = |reason: &VisitReason| reason.calendars(wanted.insurance, wanted.new_patient);
+        let open = |reason: &VisitReason| {
+            reason.calendars(wanted.insurance, wanted.new_patient, wanted.age)
+        };
         let fits = |reason: &VisitReason| {
             let named = wanted
                 .reasons

@@ -7,7 +7,7 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
 use doctolib_core::model::Closed;
-use doctolib_core::{Client, Country, Gender, Insurance, SearchQuery};
+use doctolib_core::{Age, Client, Country, Gender, Insurance, SearchQuery};
 use serde_json::{Value, json};
 
 fn answer(parts: &Parts, body: &str) -> Response {
@@ -100,7 +100,10 @@ fn profile() -> Value {
             "landline_number": "069 0000", "practice_ids": [3],
         }],
         "visit_motives": [
-            { "id": 1, "name": "Kontrolle", "configurations": [
+            { "id": 1, "name": "Kontrolle", "age_referral_restrictions": [
+                { "insurance_sector": "private", "agenda_ids": [21], "age": { "operator": "lt", "age": 6, "unit": "years" } },
+                { "agenda_ids": [20] },
+            ], "configurations": [
                 { "insurance": "public", "disabled": false, "fee_id": 7 },
                 { "insurance": "private", "disabled": false, "fee_id": 8 },
                 { "insurance": "private", "disabled": false },
@@ -393,8 +396,18 @@ async fn reads_a_profile() {
         agenda_ids: vec![21],
     };
     assert_eq!(control.closed, [closed]);
-    assert_eq!(control.calendars(Some(Insurance::Public), false), [20]);
-    assert_eq!(control.calendars(None, false), [20, 21]);
+    assert_eq!(
+        control.calendars(Some(Insurance::Public), false, None),
+        [20]
+    );
+    assert_eq!(control.calendars(None, false, None), [20, 21]);
+    let private = Some(Insurance::Private);
+    assert_eq!(control.calendars(private, false, Age::parse("6")), [20, 21]);
+    assert_eq!(control.calendars(private, false, Age::parse("5")), [20]);
+    assert_eq!(
+        (control.ages.len(), control.ages[0].from_months),
+        (1, Some(72))
+    );
     // Public insurance is allowed in general, but not in its only calendar.
     assert_eq!(consultation.insurances, ["private"]);
     let price = control.price.unwrap();

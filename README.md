@@ -92,6 +92,8 @@ or `--insurance private` leaves out appointments that cannot be booked with that
 insurance, which takes another request for each practitioner with a free one.
 Many consultations are closed to new patients: `--new` leaves those out, also for
 `slots`, and `profile` shows them.
+Many kinds of appointments are only for some ages, which `profile` shows. `--age 6`, or
+`--age 18m` for months, leaves out those that do not fit, for `slots` and `earliest`.
 `--within 7` keeps only practitioners with an appointment in the next
 7 days, also for `search`.
 `--after 17:00`, `--before 12:00` and `--weekday mon,fri` keep only appointments when you

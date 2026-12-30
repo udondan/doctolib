@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use crate::age::{AgeLimit, Refused};
 use crate::keywords::full_name;
 use crate::model::{Address, Closed, Practice, Price, ProfileDetails, VisitReason};
 use crate::{Client, Error};
@@ -53,6 +54,15 @@ struct Motive {
     configurations: Option<Vec<Configuration>>,
     #[serde(default)]
     new_patient_restrictions: Vec<Restriction>,
+    age_referral_restrictions: Option<Vec<AgeRestriction>>,
+}
+
+/// Calendars that refuse some ages.
+#[derive(Deserialize)]
+struct AgeRestriction {
+    #[serde(flatten)]
+    calendars: Restriction,
+    age: Option<Refused>,
 }
 
 /// Calendars that take no new patients. Without numbers, it is all.
@@ -188,18 +198,25 @@ impl Motive {
                 });
             }
         }
-        let restrictions = self.new_patient_restrictions.into_iter();
-        let closed_to_new = restrictions.map(|closed| {
-            let ids = closed.agenda_ids.filter(|ids| !ids.is_empty());
+        let calendars = |restriction: Restriction| {
+            let ids = restriction.agenda_ids.filter(|ids| !ids.is_empty());
             Closed {
-                insurance: closed.insurance_sector,
+                insurance: restriction.insurance_sector.filter(|name| name != "all"),
                 agenda_ids: ids.unwrap_or_else(|| agenda_ids.clone()),
             }
+        };
+        let restrictions = self.new_patient_restrictions.into_iter();
+        let closed_to_new = restrictions.map(calendars).collect();
+        let limits = self.age_referral_restrictions.into_iter().flatten();
+        let ages = limits.filter_map(|limit| {
+            let of = calendars(limit.calendars);
+            AgeLimit::read(of.insurance, of.agenda_ids, &limit.age?)
         });
-        let closed_to_new = closed_to_new.collect();
+        let ages = ages.collect();
         bookable.then(|| VisitReason {
             closed,
             closed_to_new,
+            ages,
             id: self.id,
             name: full_name(&[self.name]),
             insurances,

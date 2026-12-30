@@ -10,7 +10,7 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
 use doctolib_core::{
-    Client, Country, Error, Gender, Hours, Insurance, SearchQuery, SlotsQuery, Wanted, Weekday,
+    Age, Client, Country, Error, Gender, Hours, Insurance, SearchQuery, SlotsQuery, Wanted, Weekday,
 };
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
@@ -97,7 +97,14 @@ fn both(id: u64) -> Value {
 fn two_calendars(id: u64) -> Value {
     json!({ "data": {
         "profile": {}, "places": [],
-        "visit_motives": [{ "id": id, "name": "Zwei Kalender", "new_patient_restrictions": [{ "agenda_ids": [13] }] }],
+        "visit_motives": [{
+            "id": id, "name": "Zwei Kalender",
+            "new_patient_restrictions": [{ "insurance_sector": "all", "agenda_ids": [13] }],
+            "age_referral_restrictions": [{
+                "insurance_sector": "all", "agenda_ids": [12],
+                "age": { "operator": "gt", "age": 18, "unit": "years" },
+            }],
+        }],
         "agendas": [
             { "id": 12, "practice_id": 3, "visit_motive_ids": [id] },
             { "id": 13, "practice_id": 3, "visit_motive_ids": [id] },
@@ -538,6 +545,35 @@ async fn offers_new_patients_only_what_they_can_book() {
     // One is closed, and one has nothing in the open calendar.
     assert_eq!((found.checked, found.left_out), (4, 2));
     assert!(found.new_patient);
+}
+
+#[tokio::test]
+async fn offers_only_what_fits_the_age() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let mut query = slots("/x/praxis-3", None);
+    for (age, calendars) in [("18", "agenda_ids=12-13&"), ("19", "agenda_ids=13&")] {
+        query.age = Age::parse(age);
+        client.slots(&query).await.unwrap();
+        assert!(last(&server).contains(calendars), "{age}");
+    }
+    let mut query = dentists();
+    query.within = Some(8);
+    // Only one of the calendars is for adults.
+    for (age, asks) in [("6", false), ("40", true)] {
+        let wanted = Wanted {
+            age: Age::parse(age),
+            ..Wanted::default()
+        };
+        let found = client.earliest(&query, 5, Some(FAR), &wanted).await;
+        assert_eq!(found.unwrap().age, Some(format!("{age} years")));
+        let requests = server.requests.lock().unwrap();
+        let mut queries = requests.iter().filter_map(|(parts, _)| parts.uri.query());
+        let adults = |query: &str| {
+            query.contains("start_date=2099") && query.contains("visit_motive_ids=3&agenda_ids=13&")
+        };
+        assert_eq!(queries.any(adults), asks, "{age}");
+    }
 }
 
 #[tokio::test]

@@ -1029,6 +1029,13 @@
             "null"
           ]
         },
+        "age": {
+          "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "before": {
           "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
           "type": [
@@ -1535,6 +1542,13 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "age": {
+          "description": "The age that was asked for, like `6 years`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "appointments": {
           "description": "The earliest appointment of each practitioner that has one, the\nearliest first.",
           "items": {
@@ -1656,6 +1670,7 @@
         "radius",
         "insurance",
         "new_patient",
+        "age",
         "reasons",
         "hours",
         "until",
@@ -1900,6 +1915,51 @@
           ],
           "type": "object"
         },
+        "AgeLimit": {
+          "description": "Ages that a practice wants for a kind of appointment in some calendars.",
+          "properties": {
+            "agenda_ids": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "from_months": {
+              "description": "The youngest age in months.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "insurance": {
+              "description": "`public` or `private`, if it is only for patients with this insurance.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "to_months": {
+              "description": "The oldest age in months. 227 is the last month before the 19th\nbirthday.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "insurance",
+            "agenda_ids",
+            "from_months",
+            "to_months"
+          ],
+          "type": "object"
+        },
         "Closed": {
           "description": "Calendars that some patients cannot book.",
           "properties": {
@@ -1993,6 +2053,13 @@
               },
               "type": "array"
             },
+            "ages": {
+              "description": "Which ages it is for. Calendars without a limit take everybody.",
+              "items": {
+                "$ref": "#/$defs/AgeLimit"
+              },
+              "type": "array"
+            },
             "closed": {
               "description": "Calendars that patients with an insurance cannot book, although it is\none of `insurances`, which other calendars accept.",
               "items": {
@@ -2051,7 +2118,8 @@
             "agenda_ids",
             "practice_ids",
             "closed",
-            "closed_to_new"
+            "closed_to_new",
+            "ages"
           ],
           "type": "object"
         }
@@ -2635,6 +2703,13 @@
             "null"
           ]
         },
+        "age": {
+          "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "before": {
           "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
           "type": [
@@ -3020,6 +3095,13 @@
                 "null"
               ]
             },
+            "age": {
+              "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "before": {
               "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
               "type": [
@@ -3181,6 +3263,13 @@
           "properties": {
             "after": {
               "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "age": {
+              "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
               "type": [
                 "string",
                 "null"

@@ -64,6 +64,8 @@ Always pass `-o json` for results you parse.
 - `substitutes` (or `substitute`) says who treats the patient instead of the practitioner:
   tell the user. Times in `requests`, or with `request`, can only be requested on the
   website, and the practice confirms or declines them later.
+- Many kinds of appointments are only for some ages: `ages` in `profile` has the limits in
+  months. For a child, add `--age 6`, or `--age 18m` for months, to `slots` and `earliest`.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
 - `slots` takes `--from` and `--days` (1 to 180, about a second for each 15 days). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are

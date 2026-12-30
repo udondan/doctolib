@@ -314,7 +314,7 @@ async fn lists_free_times() {
     )
     .await;
     assert!(printed.contains("no free appointments"), "{printed}");
-    for wrong in [["--after", "noon"], ["--weekday", "x"]] {
+    for wrong in [["--after", "noon"], ["--weekday", "x"], ["--age", "x"]] {
         let output = offline(&[&args[..], &wrong].concat());
         assert_eq!(output.status.code(), Some(2), "{wrong:?}");
     }
