@@ -21,8 +21,8 @@ Always pass `-o json` for results you parse.
 | When is one free?                                | `doctolib slots <url> --reason <kind>`        |
 | What is a speciality called, where is Dr. X?     | `doctolib keywords <text>`                    |
 | Which appointments does the user have?           | `doctolib appointments`                       |
-| Book one of the free times                       | `doctolib book <url> "<time>" --yes`          |
-| Cancel an appointment                            | `doctolib cancel <id> --yes`                  |
+| Book one of the free times                       | `doctolib book <url> "<time>"`                |
+| Cancel an appointment                            | `doctolib cancel <id>`                        |
 
 - `--country fr` or `--country it` for France or Italy; urls name their country
   themselves. Own appointments work in Germany only.
@@ -49,12 +49,16 @@ Always pass `-o json` for results you parse.
 - `not_yet_open` means that the days are not open for booking yet, not that
   they are full.
 
-- `book` and `cancel` change real appointments. Show the user the practice, time,
-  kind, patient and insurance first, and run them only after they agreed to
-  exactly that. `book` also takes `--reason`, `--insurance`, `--known` (the patient
-  was there before) and `--for <name>`.
-- After `outcome_unknown`, never book or cancel again: check `appointments`, and
-  tell the user. After `needs_website`, give the user the url.
+- `book` and `cancel` change real appointments. Run them first without `--yes` and
+  with `</dev/null`: they show the appointment, the notices of the practice and a
+  warning if it is late to cancel, and change nothing. Show the user all of it,
+  and add `--yes` only after they agreed to exactly that. `book` also takes
+  `--reason`, `--insurance`, `--known` (the patient was there before) and
+  `--for <name>`.
+- After `outcome_unknown`, do not repeat that booking or cancellation until
+  `appointments` or the user says what happened. After `needs_website`, give the
+  user the url. After `not_released`, tell them to discard the open booking on
+  doctolib.de.
 - `appointments` shows health data: call it only when the user asks about their
   appointments.
 

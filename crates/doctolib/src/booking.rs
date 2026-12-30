@@ -56,7 +56,13 @@ pub(crate) async fn book(
     order: &Order,
     yes: bool,
 ) -> anyhow::Result<Option<OwnAppointment>> {
-    let reservation = account.reserve(client, order).await?;
+    let reservation = tokio::select! {
+        reservation = account.reserve(client, order) => reservation?,
+        _ = tokio::signal::ctrl_c() => {
+            account.release().await?;
+            return Ok(None);
+        }
+    };
     // What the user cannot see, they cannot want. So a failure is a no, which
     // gives the appointment back.
     let shown = show(|out| text::plan(&reservation.plan, out)).is_ok();
@@ -76,7 +82,7 @@ pub(crate) async fn cancel(
     message: &str,
     yes: bool,
 ) -> anyhow::Result<Option<Canceled>> {
-    let own = account.appointment(id).await?;
+    let mut own = account.appointment(id).await?;
     show(|out| text::own(&own, out))?;
     let start: jiff::Timestamp = own.start.parse().context("the time is not readable")?;
     if start.duration_since(jiff::Timestamp::now()).as_hours() < 48 {
@@ -87,6 +93,7 @@ pub(crate) async fn cancel(
         return Ok(None);
     }
     account.cancel(id, reason, message).await?;
+    own.canceled = true;
     Ok(Some(Canceled { canceled: own }))
 }
 

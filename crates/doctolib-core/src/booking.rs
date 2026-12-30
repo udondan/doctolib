@@ -19,7 +19,9 @@ use tokio::sync::MutexGuard;
 use self::form::{Patient, blank, confirmation, notices, obstacle};
 use crate::account::{Account, Session};
 use crate::http::Reply;
-use crate::model::{Address, BookingPlan, OwnAppointment, ProfileDetails, ReasonName, VisitReason};
+use crate::model::{
+    Address, Appointments, BookingPlan, OwnAppointment, ProfileDetails, ReasonName, VisitReason,
+};
 use crate::slots::{choose, instant, practice_in};
 use crate::{Client, Country, Error, Insurance, SlotsQuery};
 
@@ -143,6 +145,12 @@ fn unless_unsent(sent: Result<Reply, Error>) -> Result<Option<Reply>, Error> {
         ) => Err(error),
         Err(_) => Ok(None),
     }
+}
+
+/// The appointments that are still to come.
+fn coming(list: Appointments) -> impl Iterator<Item = OwnAppointment> {
+    let all = list.confirmed.into_iter().chain(list.pending);
+    all.filter(|own| !own.canceled)
 }
 
 fn website(why: impl Into<String>, url: &str) -> Error {
@@ -273,12 +281,7 @@ impl Account {
         let held = self.hold(&mut session, &body, person, &patient, &profile.url);
         let (notices, form) = match held.await {
             Ok(held) => held,
-            Err(error) => {
-                // The error matters more than whether there was a draft.
-                let released = self.give_back(&mut session).await;
-                tracing::info!(released = released.is_ok(), "gave up the reservation");
-                return Err(error);
-            }
+            Err(error) => return Err(self.give_up(&mut session, error).await),
         };
         let mut places = profile.practices.iter();
         let place = places.find(|place| place.ids.contains(&practice));
@@ -368,7 +371,11 @@ impl Account {
         }
         session.held = None;
         let sent = self.exchange(&mut session, Method::POST, CONFIRM, &[], Some(&body));
-        let refusal = match unless_unsent(sent.await)? {
+        let sent = match unless_unsent(sent.await) {
+            Ok(sent) => sent,
+            Err(error) => return Err(self.give_up(&mut session, error).await),
+        };
+        let refusal = match sent {
             Some(reply) if !reply.success => "Doctolib refuses to book it",
             reply => {
                 if let Some(own) = self.look(start).await? {
@@ -384,8 +391,8 @@ impl Account {
                 "Doctolib wants another step"
             }
         };
-        self.give_back(&mut session).await?;
-        Err(website(refusal, &plan.url))
+        let refusal = website(refusal, &plan.url);
+        Err(self.give_up(&mut session, refusal).await)
     }
 
     /// Looks for a new appointment, which can take a moment to appear.
@@ -408,6 +415,17 @@ impl Account {
         self.give_back(&mut session).await
     }
 
+    /// Discards the draft after an error, and returns that. Says so if the
+    /// draft may be left.
+    async fn give_up(&self, session: &mut Session, error: Error) -> Error {
+        match self.give_back(session).await {
+            Ok(()) => error,
+            Err(_) => Error::NotReleased {
+                reason: error.to_string(),
+            },
+        }
+    }
+
     /// Discards the draft. Tries it again with a new token, since the one
     /// after a refused request can be old.
     async fn give_back(&self, session: &mut Session) -> Result<(), Error> {
@@ -424,29 +442,26 @@ impl Account {
             }
             session.token = None;
         }
-        Err(Error::NotReleased)
+        Err(Error::NotReleased {
+            reason: "nothing is booked".to_owned(),
+        })
     }
 
     /// The appointment of the user that starts then.
     async fn find(&self, start: Timestamp) -> Result<Option<OwnAppointment>, Error> {
-        let list = self.list().await?;
-        let mut all = list.confirmed.into_iter().chain(list.pending);
-        Ok(all.find(|own| !own.canceled && instant(&own.start).ok() == Some(start)))
+        let mut all = coming(self.list().await?);
+        Ok(all.find(|own| instant(&own.start).ok() == Some(start)))
     }
 
     /// The next appointment of the user with that number.
     pub async fn appointment(&self, id: &str) -> Result<OwnAppointment, Error> {
         let _session = self.ready().await?;
-        self.own(id).await?.ok_or_else(|| {
+        let mut all = coming(self.list().await?);
+        let own = all.find(|own| own.id.as_deref() == Some(id));
+        own.ok_or_else(|| {
             let message = format!("no coming appointment has the number {id:?}");
             Error::NotFound(message)
         })
-    }
-
-    async fn own(&self, id: &str) -> Result<Option<OwnAppointment>, Error> {
-        let list = self.list().await?;
-        let mut all = list.confirmed.into_iter().chain(list.pending);
-        Ok(all.find(|own| !own.canceled && own.id.as_deref() == Some(id)))
     }
 
     /// Cancels an appointment of [`Self::appointment`]. `reason` is one of
@@ -461,12 +476,15 @@ impl Account {
         let path = format!("/account/appointments/{id}");
         let body = json!({ "reason": reason, "message": message });
         let sent = self.exchange(&mut session, Method::DELETE, &path, &[], Some(&body));
-        unless_unsent(sent.await)?;
-        // The list tells whether it worked, not the answer.
-        match self.own(id).await {
-            Ok(None) => Ok(()),
-            Ok(Some(_)) => Err(Error::NotCanceled),
-            Err(_) => Err(Error::OutcomeUnknown),
+        let done = unless_unsent(sent.await)?.is_some_and(|reply| reply.success);
+        let list = self.list().await.map_err(|_| Error::OutcomeUnknown)?;
+        // The list tells whether it worked. If it is not whole, only together
+        // with the answer.
+        let more = list.more;
+        match coming(list).find(|own| own.id.as_deref() == Some(id)) {
+            Some(_) => Err(Error::NotCanceled),
+            None if more && !done => Err(Error::OutcomeUnknown),
+            None => Ok(()),
         }
     }
 }

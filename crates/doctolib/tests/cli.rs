@@ -536,10 +536,26 @@ async fn books_only_after_a_yes() {
         let output = answered(&url, &BOOK, None).await;
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("still open"), "{text}");
+        assert!(text.contains("still be open"), "{text}");
         assert_eq!(*state.lock().unwrap(), (0, true, false));
     };
-    tokio::join!(no, interrupted, yes, stuck);
+    // Also before the question, while the appointment is held already.
+    let early = async {
+        let (url, state) = practice(false).await;
+        let home = tempfile::tempdir().unwrap();
+        let mut book = command(home.path(), &url, &BOOK);
+        book.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
+        let mut child = book.stderr(Stdio::null()).spawn().unwrap();
+        while !state.lock().unwrap().1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let id = child.id().to_string();
+        Command::new("kill").args(["-INT", &id]).status().unwrap();
+        let ended = tokio::task::spawn_blocking(move || child.wait().unwrap());
+        assert_eq!(ended.await.unwrap().code(), Some(1));
+        assert_eq!(*state.lock().unwrap(), (0, false, false));
+    };
+    tokio::join!(no, interrupted, yes, stuck, early);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -98,7 +98,7 @@ doctolib earliest Zahnarzt               # uses them
 | Setting     | Values                       | Applies to                               |
 | ----------- | ---------------------------- | ---------------------------------------- |
 | `country`   | `de`, `fr`, `it`             | all commands                             |
-| `insurance` | `public`, `private`          | `slots` and `earliest`, in Germany       |
+| `insurance` | `public`, `private`          | `slots`, `earliest`, `book`, in Germany  |
 | `languages` | codes like `en,tr`           | `search` and `earliest`                  |
 | `place`     | a town, postal code, address | `search` and `earliest` without a place  |
 | `sectors`   | like `contracted_1`          | `search` and `earliest`, in France       |

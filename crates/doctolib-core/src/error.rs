@@ -33,8 +33,8 @@ pub enum Error {
     #[error("nothing is booked: {reason}. Book it on the website: {url}")]
     NeedsWebsite { reason: String, url: String },
     /// Doctolib still holds a reserved appointment, which ends by itself.
-    #[error("nothing is booked, but the reservation is still open: discard it on doctolib.de")]
-    NotReleased,
+    #[error("{reason}. The reservation may still be open: discard it on doctolib.de")]
+    NotReleased { reason: String },
     #[error("Doctolib did not cancel the appointment")]
     NotCanceled,
     /// The answer to a booking or a cancellation got lost.
@@ -88,7 +88,7 @@ impl Error {
             Self::UnknownReason { .. } => "unknown_reason",
             Self::SlotTaken { .. } => "slot_taken",
             Self::NeedsWebsite { .. } => "needs_website",
-            Self::NotReleased => "not_released",
+            Self::NotReleased { .. } => "not_released",
             Self::NotCanceled => "not_canceled",
             Self::OutcomeUnknown => "outcome_unknown",
             Self::Blocked { .. } => "blocked",

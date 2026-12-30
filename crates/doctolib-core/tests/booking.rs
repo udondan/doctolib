@@ -45,6 +45,10 @@ enum Case {
     Page,
     /// A cancellation has no effect.
     Kept,
+    /// The answer to it gets lost, and the list is not whole.
+    Partial,
+    /// The form needs the website, and the draft cannot be discarded.
+    StuckQuestion,
     /// The confirmation has no usable answer, and nothing appears.
     Empty,
     /// Two practices, with different times, or with the same.
@@ -106,13 +110,14 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         "/account/appointments.json" => {
             let own = json!({ "id": "a-1", "start_date": "2099-01-20T08:00:00Z" });
             let list = if state.booked { vec![own] } else { vec![] };
-            Json(json!({ "data": { "confirmed": list } })).into_response()
+            let more = case == Case::Partial;
+            Json(json!({ "data": { "confirmed": list, "has_next_page": more } })).into_response()
         }
         "/account/appointments/a-1" => {
             assert!(body.contains("\"reason\":\"sickness\""), "{body}");
             state.booked = case == Case::Kept;
             match case {
-                Case::Lost => StatusCode::BAD_GATEWAY.into_response(),
+                Case::Lost | Case::Partial => StatusCode::BAD_GATEWAY.into_response(),
                 Case::Blocked => StatusCode::FORBIDDEN.into_response(),
                 _ => reply(json!({})),
             }
@@ -124,7 +129,10 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         ]))
         .into_response(),
         "/online_booking/draft.json" if *method == Method::DELETE => {
-            if matches!(case, Case::Stuck | Case::Unsure | Case::Page) {
+            if matches!(
+                case,
+                Case::Stuck | Case::Unsure | Case::Page | Case::StuckQuestion
+            ) {
                 return StatusCode::NOT_FOUND.into_response();
             }
             let held = std::mem::take(&mut state.draft);
@@ -210,7 +218,7 @@ fn select(
 fn form(case: Case, query: &str) -> Value {
     let person = query.strip_prefix("master_patient_uuid=").unwrap();
     let person = if case == Case::Swapped { "u-3" } else { person };
-    let questions = if case == Case::Question {
+    let questions = if matches!(case, Case::Question | Case::StuckQuestion) {
         json!([{ "id": 1 }])
     } else {
         json!([])
@@ -356,7 +364,7 @@ async fn says_whether_it_is_booked() {
         (Case::Silent, "outcome_unknown", (false, true, 1)),
         (Case::RefusedAtTheEnd, "needs_website", (false, false, 1)),
         (Case::Step, "needs_website", (false, false, 1)),
-        (Case::Blocked, "blocked", (true, false, 1)),
+        (Case::Blocked, "not_released", (true, false, 1)),
         (Case::Stuck, "", (false, true, 1)),
     ] {
         let doctolib = Doctolib::start(case).await;
@@ -434,6 +442,20 @@ async fn reports_a_draft_it_cannot_discard() {
 }
 
 #[tokio::test]
+async fn says_if_a_failed_reservation_is_still_open() {
+    let doctolib = Doctolib::start(Case::StuckQuestion).await;
+    let client = doctolib.server.client();
+    let error = doctolib.account().reserve(&client, &order()).await;
+    let error = error.unwrap_err();
+    assert_eq!(error.status(), "not_released");
+    let error = error.to_string();
+    assert!(
+        error.contains("asks questions") && error.contains("still be open"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn refuses_orders_it_cannot_book() {
     let doctolib = Doctolib::start(Case::Fine).await;
     let (client, account) = (doctolib.server.client(), doctolib.account());
@@ -466,6 +488,7 @@ async fn cancels_an_appointment() {
         // The list tells that it worked.
         (Case::Lost, ""),
         (Case::Kept, "not_canceled"),
+        (Case::Partial, "outcome_unknown"),
         (Case::Blocked, "blocked"),
     ] {
         let doctolib = Doctolib::start(case).await;
