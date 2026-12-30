@@ -109,7 +109,7 @@ fn choose_person<'a>(people: &'a [Person], name: Option<&str>) -> Result<&'a Per
         return Ok(person);
     }
     let names: Vec<_> = people.iter().map(Person::name).collect();
-    let message = format!("name one person of the account: {}", names.join(", "));
+    let message = format!("choose a patient from your account: {}", names.join(", "));
     Err(Error::InvalidInput(message))
 }
 
@@ -217,7 +217,7 @@ impl Account {
         if client.country != Country::Germany
             || Country::of_url(&order.url).is_some_and(|country| country != Country::Germany)
         {
-            let message = "appointments can be booked in Germany only";
+            let message = "appointments can only be booked in Germany";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         let day = order
@@ -253,14 +253,15 @@ impl Account {
         let person = choose_person(&people, order.person.as_deref())?;
         let held = self.exchange(&mut session, Method::GET, DRAFT, &[], None);
         if !no_draft(&held.await?) {
-            return Err(website("another booking is open", &profile.url));
+            return Err(website("you have another unfinished booking", &profile.url));
         }
 
         let insurance = person.insurance(order);
         // The insurance in the account can be another one than the search had.
         let agendas = reason.calendars(insurance, !order.known);
         if agendas.is_empty() || insurance.is_some_and(|own| !insured(reason, own)) {
-            let message = "the insurance in your account cannot book this kind of appointment";
+            let message =
+                "this appointment type is not available for the insurance in your account";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         let body = json!({
@@ -333,7 +334,7 @@ impl Account {
             });
         }
         if !reply.success || !error.is_null() {
-            return Err(website("Doctolib refuses to reserve it", url));
+            return Err(website("Doctolib did not reserve the time slot", url));
         }
         let today = Country::Germany
             .time_zone()
@@ -349,7 +350,7 @@ impl Account {
         }
         // Never book for somebody else than the plan says.
         if form.body["patient"]["uuid"] != *person.uuid {
-            return Err(website("Doctolib chose another person", url));
+            return Err(website("Doctolib selected a different patient", url));
         }
         let address = complete_address(&mut form.body, patient.address.as_ref())?;
         Ok((rules, form.body, address))
@@ -366,13 +367,13 @@ impl Account {
         let mut session = self.session.lock().await;
         if session.held.is_some_and(|held| held != number) {
             // The confirmation would book the newer one.
-            let message = "another appointment was reserved after this one";
+            let message = "another appointment has been reserved since";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         if !session.fresh() || session.held.is_none() {
             drop(session);
             self.release().await?;
-            let message = "the appointment is not reserved any more, book again";
+            let message = "the reservation has expired, please book again";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         let sent = self.exchange(&mut session, Method::POST, CONFIRM, &[], Some(&body));
@@ -454,7 +455,7 @@ impl Account {
             session.token = None;
         }
         Err(Error::NotReleased {
-            reason: "nothing is booked".to_owned(),
+            reason: "nothing was booked".to_owned(),
         })
     }
 

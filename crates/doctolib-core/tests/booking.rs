@@ -487,7 +487,7 @@ async fn says_if_a_failed_reservation_is_still_open() {
     assert_eq!(error.status(), "not_released");
     let error = error.to_string();
     assert!(
-        error.contains("asks questions") && error.contains("still be open"),
+        error.contains("has questions") && error.contains("still be reserved"),
         "{error}"
     );
 }

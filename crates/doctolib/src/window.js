@@ -1,6 +1,9 @@
 // Runs on the page where Doctolib signs users in, only there. Called with
-// what to do next: nothing, or a step and the text for it.
-((step, text) => {
+// the start of its address and what to do next: nothing, or a step and the text
+// for it.
+((there, step, text) => {
+  // The page can have changed since `doctolib` looked.
+  if (!location.href.startsWith(there)) return;
   const usable = (e) => e.offsetParent !== null && !e.disabled;
   const inputs = [...document.querySelectorAll("input")].filter(usable);
   const with_ = (kind) => inputs.filter((e) => e.autocomplete === kind);

@@ -202,7 +202,7 @@ impl Settings {
             let usual = self.place.clone().filter(|_| country == self.country(None));
             used.push("place");
             usual.ok_or_else(|| {
-                let message = "the place is missing: name one, or set yours with \
+                let message = "no place given: add one to the command, or set a default with \
                                `doctolib config set place <place>`";
                 Error::InvalidInput(message.to_owned())
             })?

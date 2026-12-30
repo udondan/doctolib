@@ -14,46 +14,48 @@ pub enum Error {
     InvalidInput(String),
     /// Nobody is signed in, or the sign-in has ended.
     #[error(
-        "not signed in to Doctolib, or no longer: run `doctolib login`, or replace DOCTOLIB_SESSION if it is set"
+        "you are not signed in, or your session has expired: run `doctolib login`, or update DOCTOLIB_SESSION if you use it"
     )]
     LoginRequired,
     /// The keychain of the operating system failed.
-    #[error("the keychain failed: {0}")]
+    #[error("cannot access the keychain: {0}")]
     Keychain(#[from] keyring_core::Error),
     /// Several kinds of appointments fit.
-    #[error("several kinds of appointments fit, choose one")]
+    #[error("several appointment types match")]
     AmbiguousReason { candidates: Vec<String> },
     /// No kind of appointment fits.
-    #[error("no such kind of appointment can be booked online")]
+    #[error("no matching appointment type can be booked online")]
     UnknownReason { candidates: Vec<String> },
     /// The time cannot be booked, or not any more.
-    #[error("that time is not free")]
+    #[error("that time is not available")]
     SlotTaken { candidates: Vec<String> },
     /// Only the website can finish the booking. Nothing is booked.
-    #[error("nothing is booked: {reason}. Book it on the website: {url}")]
+    #[error("nothing was booked: {reason}. Please book on the website: {url}")]
     NeedsWebsite { reason: String, url: String },
     /// The practice wants the address of the patient, and the account has none.
     #[error(
-        "nothing is booked: the practice wants the address of the patient, and the account at Doctolib has none"
+        "nothing was booked: the practice requires the patient's address, but your Doctolib account has none"
     )]
     AddressMissing,
     /// Doctolib still holds a reserved appointment, which ends by itself.
-    #[error("{reason}. The reservation may still be open: discard it on doctolib.de")]
+    #[error("{reason}. The time slot may still be reserved: please discard it on doctolib.de")]
     NotReleased { reason: String },
     #[error("Doctolib did not cancel the appointment: {0}")]
     NotCanceled(String),
     /// The answer to a booking or a cancellation got lost.
-    #[error("it is unknown whether that worked: check your appointments before you try it again")]
+    #[error(
+        "Doctolib did not confirm whether this worked: check your appointments before you try again"
+    )]
     OutcomeUnknown,
     /// The service refused a request, now or earlier, so nothing is sent for
     /// a while.
-    #[error("{service} refuses requests from here, the next one is allowed after {until}")]
+    #[error("{service} is blocking requests: try again after {until}")]
     Blocked {
         service: &'static str,
         until: Timestamp,
     },
     /// The own limit of requests is used up, so nothing is sent.
-    #[error("the limit of {max} requests per {period} to {service} is used up until {until}")]
+    #[error("limit of {max} requests per {period} to {service} reached: try again after {until}")]
     LimitReached {
         service: &'static str,
         max: usize,
@@ -61,7 +63,7 @@ pub enum Error {
         until: Timestamp,
     },
     /// The times of the requests cannot be stored, so nothing is sent.
-    #[error("cannot store the times of the requests: {0}")]
+    #[error("cannot save the request history: {0}")]
     State(io::Error),
     /// There is no such thing, like a place or a profile.
     #[error("not found: {0}")]
@@ -75,10 +77,10 @@ pub enum Error {
         service: &'static str,
         reason: String,
     },
-    #[error("{0} did not answer in time")]
+    #[error("{0} did not respond in time")]
     Timeout(&'static str),
     /// An answer does not look as expected, maybe because Doctolib changed.
-    #[error("unexpected answer of {path}: {reason}")]
+    #[error("unexpected response from {path}: {reason}")]
     UnexpectedAnswer { path: String, reason: String },
 }
 
@@ -173,12 +175,12 @@ mod tests {
             (
                 Error::LoginRequired,
                 "login_required",
-                "not signed in to Doctolib, or no longer: run `doctolib login`, or replace DOCTOLIB_SESSION if it is set",
+                "you are not signed in, or your session has expired: run `doctolib login`, or update DOCTOLIB_SESSION if you use it",
             ),
             (
                 Error::Keychain(keyring_core::Error::NoEntry),
                 "keychain_error",
-                "the keychain failed: No matching credential found",
+                "cannot access the keychain: No matching credential found",
             ),
             (
                 Error::InvalidInput("empty".into()),
@@ -188,17 +190,17 @@ mod tests {
             (
                 Error::Blocked { service, until },
                 "blocked",
-                "Doctolib refuses requests from here, the next one is allowed after 2026-12-01T06:00:00Z",
+                "Doctolib is blocking requests: try again after 2026-12-01T06:00:00Z",
             ),
             (
                 limit,
                 "limit_reached",
-                "the limit of 600 requests per hour to Doctolib is used up until 2026-12-01T06:00:00Z",
+                "limit of 600 requests per hour to Doctolib reached: try again after 2026-12-01T06:00:00Z",
             ),
             (
                 Error::State(io::Error::other("full")),
                 "state_error",
-                "cannot store the times of the requests: full",
+                "cannot save the request history: full",
             ),
             (Error::NotFound("/x".into()), "not_found", "not found: /x"),
             (
@@ -217,12 +219,12 @@ mod tests {
             (
                 Error::Timeout(service),
                 "timeout",
-                "Doctolib did not answer in time",
+                "Doctolib did not respond in time",
             ),
             (
                 answer,
                 "unexpected_answer",
-                "unexpected answer of /x: no JSON",
+                "unexpected response from /x: no JSON",
             ),
         ] {
             let body = error.body();

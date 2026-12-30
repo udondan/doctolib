@@ -150,17 +150,21 @@ For doctolib.de only.
 
 ```sh
 doctolib login
-doctolib appointments          # to come, and the last ones of the past
-doctolib appointments --all    # the whole past
+doctolib appointments          # upcoming and the most recent past ones
+doctolib appointments --all    # with all past ones
 doctolib logout
 ```
 
-On macOS, `doctolib login` asks for your e-mail and password, opens a small window
-with the page of Doctolib, and fills them in there. Then it asks for the code that
-Doctolib sends you. It can keep the e-mail and the password in the keychain, so
-that only the code is left the next time. If you leave the e-mail empty, or if the
-page wants something else, you sign in in the window yourself. The window uses the
-web engine of macOS, so no browser is needed, and closes by itself.
+On macOS, `doctolib login` asks for your email and password, opens a small window
+with Doctolib's sign-in page and fills them in. Then it asks for the code that
+Doctolib sends you. If you save the email and password in the keychain, you only
+need the code next time. Leave the email empty to sign in manually in the window.
+The window uses the web engine of macOS, so no browser is needed, and closes
+automatically.
+
+Doctolib sends an email about each new device. So that the window counts as the same
+device next time, like a browser, `doctolib` keeps the window's Doctolib cookies in
+the keychain, without those of the session.
 
 Doctolib ends the sign-in when it is not used for a while, which can be less than
 an hour, also in a browser. On macOS, `appointments`, `book` and `cancel` then sign
@@ -176,8 +180,8 @@ this cookie to the disk, and Chrome encrypts its cookies.
 The cookie gives access to your account like a password. `doctolib` stores it in
 the keychain of the system and sends it only to the identity service of
 Doctolib. `doctolib logout` removes it from the keychain, but does not end the
-sign-in at Doctolib, which ends by itself. `doctolib logout --all` also removes the
-e-mail and the password.
+session at Doctolib, which expires by itself. `doctolib logout --all` also removes the
+email, the password and the cookies of the window.
 
 Without a keychain, like in a container, pass the cookie in `DOCTOLIB_SESSION`.
 It wins over the keychain, so when it has ended, replace or unset it, and restart
@@ -194,10 +198,10 @@ doctolib appointments
 doctolib cancel "2027-01-31 09:00"
 ```
 
-`book` reserves the appointment, shows the practice, the time, the patient and the
-notices of the practice, and asks. Without a yes, it gives the appointment back.
-`--known` says that the patient was there before, and `--for Mia` books for another
-person of your account. If the practice wants your address and your account has none,
+`book` reserves the time slot, shows the practice, the time, the patient and the
+notices of the practice, and asks you to confirm. If you decline, the slot is released.
+`--known` says that the patient has been there before, and `--for Mia` books for another
+person of your account. If the practice requires an address and your account has none,
 `book` asks for it, or takes it from `--address "Musterweg 1, 12345 Musterstadt"`.
 `cancel` also shows the appointment and asks first. `--yes`
 skips the question.

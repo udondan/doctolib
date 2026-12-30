@@ -3,18 +3,19 @@
 use std::io::{self, Write as _};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{Receiver, channel};
 
 /// The lines of stdin, in order. One thread reads them, so that a question
 /// that nobody waits for any more takes no line from the next one.
-fn lines() -> &'static Mutex<UnboundedReceiver<String>> {
-    static LINES: OnceLock<Mutex<UnboundedReceiver<String>>> = OnceLock::new();
+fn lines() -> &'static Mutex<Receiver<String>> {
+    static LINES: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
     LINES.get_or_init(|| {
-        let (send, lines) = unbounded_channel();
+        // Endless input must not fill the memory.
+        let (send, lines) = channel(16);
         // Not a task of the runtime, which would wait for it at the end.
         std::thread::spawn(move || {
             for line in io::stdin().lines().map_while(Result::ok) {
-                let _ = send.send(line);
+                let _ = send.blocking_send(line);
             }
         });
         Mutex::new(lines)

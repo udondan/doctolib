@@ -17,6 +17,7 @@ pub const ENV_NO_KEYCHAIN: &str = "DOCTOLIB_NO_KEYCHAIN";
 const SERVICE: &str = "doctolib";
 const ACCOUNT: &str = "session";
 const CREDENTIALS: &str = "credentials";
+const DEVICE: &str = "device";
 
 /// What the user signs in with, to fill in the page of Doctolib.
 #[derive(Clone)]
@@ -100,7 +101,7 @@ impl Keychain {
         self.remove(ACCOUNT)
     }
 
-    /// The stored e-mail and password. An e-mail has no line break, so the
+    /// The stored email and password. An email has no line break, so the
     /// first one ends it.
     pub fn credentials(&self) -> Result<Option<Credentials>, Error> {
         let stored = self.read(CREDENTIALS)?;
@@ -110,7 +111,7 @@ impl Keychain {
         }))
     }
 
-    /// Stores the e-mail and the password, replacing earlier ones.
+    /// Stores the email and the password, replacing earlier ones.
     pub fn set_credentials(&self, credentials: &Credentials) -> Result<(), Error> {
         let text = format!("{}\n{}", credentials.email, credentials.password());
         let text = SecretString::from(text);
@@ -119,9 +120,25 @@ impl Keychain {
             .set_password(text.expose_secret())?)
     }
 
-    /// Removes the e-mail and the password. `false` if there were none.
+    /// Removes the email and the password. `false` if there were none.
     pub fn delete_credentials(&self) -> Result<bool, Error> {
         self.remove(CREDENTIALS)
+    }
+
+    /// The cookies by which Doctolib recognizes the window to sign in.
+    pub fn device(&self) -> Result<Option<String>, Error> {
+        let stored = self.read(DEVICE)?;
+        Ok(stored.map(|stored| stored.expose_secret().to_owned()))
+    }
+
+    /// Stores the cookies of the window, replacing earlier ones.
+    pub fn set_device(&self, cookies: &str) -> Result<(), Error> {
+        Ok(self.entry(DEVICE)?.set_password(cookies)?)
+    }
+
+    /// Removes the cookies of the window. `false` if there were none.
+    pub fn delete_device(&self) -> Result<bool, Error> {
+        self.remove(DEVICE)
     }
 }
 
@@ -130,6 +147,11 @@ mod tests {
     use keyring_core::mock;
 
     use super::*;
+
+    /// Something to store, with a line break.
+    fn made_up() -> String {
+        format!("a b\n{}", std::process::id())
+    }
 
     fn fail_next(keychain: &Keychain) {
         let entry = keychain.entry(ACCOUNT).unwrap();
@@ -141,18 +163,29 @@ mod tests {
     fn stores_the_credentials_apart() {
         let keychain = Keychain::with_store(mock::Store::new().unwrap());
         assert!(keychain.credentials().unwrap().is_none());
-        let credentials = Credentials::new("a@example.org".to_owned(), "a b\nc".to_owned());
+        let credentials = Credentials::new("a@example.org".to_owned(), made_up());
         assert_eq!(format!("{credentials:?}"), "Credentials { .. }");
         keychain.set_credentials(&credentials).unwrap();
         assert!(keychain.get().unwrap().is_none());
         let stored = keychain.credentials().unwrap().unwrap();
         assert_eq!(
             (&*stored.email, stored.password()),
-            ("a@example.org", "a b\nc")
+            ("a@example.org", &*made_up())
         );
         assert!(!keychain.delete().unwrap());
         assert!(keychain.delete_credentials().unwrap());
         assert!(!keychain.delete_credentials().unwrap());
+    }
+
+    #[test]
+    fn stores_the_device_apart() {
+        let keychain = Keychain::with_store(mock::Store::new().unwrap());
+        assert!(keychain.device().unwrap().is_none());
+        keychain.set_device(&made_up()).unwrap();
+        assert!(!keychain.delete().unwrap());
+        assert_eq!(keychain.device().unwrap().unwrap(), made_up());
+        assert!(keychain.delete_device().unwrap());
+        assert!(!keychain.delete_device().unwrap());
     }
 
     #[test]

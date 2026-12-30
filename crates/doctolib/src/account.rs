@@ -10,38 +10,39 @@ use crate::text;
 
 /// How to copy the cookie, for the help.
 pub(crate) const HOW: &str = "\
-On macOS, `doctolib login` opens a window with the page of Doctolib. It asks for
-your e-mail and password first, fills them in there, and asks for the code that
-Doctolib sends you. It can keep both in the keychain, so that only the code is
-left the next time. Without an e-mail, you sign in in the window yourself.
+On macOS, `doctolib login` asks for your email and password, opens a window with
+Doctolib's sign-in page and fills them in. Then it asks for the code Doctolib
+sends you. If you save your email and password in the keychain, you only need the
+code next time. Leave the email empty to sign in manually in the window.
 
-If you use Firefox, sign in at https://www.doctolib.de there, keep it open, wait
-half a minute, and run `doctolib login --from firefox`.
+If you use Firefox, sign in at https://www.doctolib.de, keep Firefox open, wait
+half a minute and run `doctolib login --from firefox`.
 
-Else, and in a remote shell, use the cookie that keeps your browser signed in:
+On other systems or in a remote shell, use the session cookie of your browser:
 
-1. Sign in at https://www.doctolib.de in your browser, then open this page,
-   which only shows technical text:
+1. Sign in at https://www.doctolib.de in your browser, then open this page
+   (it only shows technical text):
    https://www.doctolib.de/authn/patient/realms/doctolib-patient/.well-known/openid-configuration
 2. Open the developer tools and copy the cookie KEYCLOAK_IDENTITY:
    Safari:  Develop > Show Web Inspector > Storage > Cookies
    Chrome:  View > Developer > Developer Tools > Application > Cookies
    Firefox: Tools > Browser Tools > Web Developer Tools > Storage > Cookies
    Or reload the page in the Network tab and copy the request as cURL.
-3. Pass the clipboard to doctolib:
+3. Pipe the clipboard to doctolib:
    macOS:   pbpaste | doctolib login
    Linux:   wl-paste | doctolib login    (or: xclip -o -selection clipboard)
    Windows: Get-Clipboard | doctolib login
 
-The cookie gives access to your account like a password. doctolib stores it in
-the keychain and sends it to Doctolib only. Clear the clipboard afterwards.";
+Treat the cookie like a password: it gives access to your account. doctolib
+stores it in the keychain and only sends it to Doctolib. Clear the clipboard
+afterwards.";
 
 /// The result of `logout`.
 #[derive(Debug, Serialize)]
 pub(crate) struct SignedOut {
     /// Whether there was a sign-in to remove.
     pub(crate) removed: bool,
-    /// Whether there were an e-mail and a password to remove.
+    /// Whether there were an email and a password to remove.
     pub(crate) password_removed: bool,
 }
 
@@ -76,6 +77,9 @@ pub(crate) fn logout(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let keychain = keychain?;
+    if all {
+        keychain.delete_device()?;
+    }
     let result = SignedOut {
         removed: keychain.delete()?,
         password_removed: all && keychain.delete_credentials()?,
@@ -116,15 +120,19 @@ mod tests {
         let done = login(&config, open(), text, Format::Text, &mut out).await;
         done.unwrap();
         assert!(keychain.get().unwrap().is_some());
-        let credentials = Credentials::new("a@example.org".to_owned(), "x".to_owned());
+        let made_up = std::process::id().to_string();
+        let credentials = Credentials::new("a@example.org".to_owned(), made_up.clone());
         keychain.set_credentials(&credentials).unwrap();
+        keychain.set_device(&made_up).unwrap();
         logout(open(), false, Format::Text, &mut out).unwrap();
         assert!(keychain.credentials().unwrap().is_some());
+        assert!(keychain.device().unwrap().is_some());
         logout(open(), true, Format::Text, &mut out).unwrap();
+        assert!(keychain.device().unwrap().is_none());
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "signed in\nremoved the sign-in from the keychain\nnobody was signed in\n\
-             removed the e-mail and the password from the keychain\n"
+            "Signed in.\nSigned out.\nYou were not signed in.\n\
+             Removed the saved email and password from the keychain.\n"
         );
     }
 }

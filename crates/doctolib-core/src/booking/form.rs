@@ -154,21 +154,21 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
     let unanswered = list(&wants["qualification_answers"]);
     let unanswered = unanswered.iter().any(|answer| answer["value"].is_null());
     let checks = [
-        (!draft.is_object(), "Doctolib wants another step first"),
-        (yes(&draft["rejected"]), "the time is not free any more"),
+        (!draft.is_object(), "Doctolib requires another step first"),
+        (yes(&draft["rejected"]), "the time is no longer available"),
         (
             !blank(&draft["error_message"]),
-            "Doctolib reports a problem with it",
+            "Doctolib reports a problem with this booking",
         ),
-        (yes(&draft["payment_required"]), "it needs a payment"),
+        (yes(&draft["payment_required"]), "it requires a payment"),
         (
             yes(&draft["slot"]["vm_bookable_on_request"]),
-            "the practice has to accept it first",
+            "the practice has to approve it first",
         ),
-        (yes(&fields["requires_referrer"]), "it needs a referral"),
+        (yes(&fields["requires_referrer"]), "it requires a referral"),
         (
             !blank(&wants["patient_questions"]) || open || unanswered,
-            "the practice asks questions",
+            "the practice has questions for you",
         ),
     ];
     if let Some((_, why)) = checks.into_iter().find(|(is, _)| *is) {

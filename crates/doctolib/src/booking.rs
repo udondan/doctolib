@@ -59,8 +59,8 @@ pub(crate) async fn book(
     let missing =
         |error: &anyhow::Error| matches!(error.downcast_ref(), Some(Error::AddressMissing)) && !yes;
     if reserved.as_ref().is_err_and(missing) {
-        let question = "The practice wants the address of the patient, and the account at \
-                        Doctolib has none.\nAddress, like \"Musterweg 1, 12345 Musterstadt\":";
+        let question = "This practice requires the patient's address, but your Doctolib account \
+                        has none.\nAddress (e.g. Musterweg 1, 12345 Musterstadt):";
         let answer = terminal::ask(question).await?.unwrap_or_default();
         if let Some(address) = Address::parse(&answer) {
             let order = Order {
@@ -80,7 +80,7 @@ pub(crate) async fn book(
         return Ok(Some(account.confirm(reservation).await?));
     }
     account.release().await?;
-    eprintln!("\nnothing is booked, the reservation is given back");
+    eprintln!("\nNothing was booked. The time slot has been released.");
     Ok(None)
 }
 
@@ -96,10 +96,10 @@ pub(crate) async fn cancel(
     show(|out| text::own(&own, out))?;
     let start: jiff::Timestamp = own.start.parse().context("the time is not readable")?;
     if start.duration_since(jiff::Timestamp::now()).as_hours() < 48 {
-        eprintln!("  It is in less than 48 hours, which the practice can charge for.");
+        eprintln!("  This appointment is in less than 48 hours. The practice may charge a fee.");
     }
     if !ask("Cancel this appointment?", yes).await? {
-        eprintln!("\nnothing is canceled");
+        eprintln!("\nNothing was canceled.");
         return Ok(None);
     }
     let id = own.id.as_deref().context("the appointment has no number")?;

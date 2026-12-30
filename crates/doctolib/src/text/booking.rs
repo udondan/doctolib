@@ -9,9 +9,9 @@ use crate::booking::Canceled;
 
 pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyhow::Result<()> {
     let lists = [
-        ("confirmed", &result.confirmed),
-        ("pending", &result.pending),
-        ("past", &result.past),
+        ("Confirmed", &result.confirmed),
+        ("Pending", &result.pending),
+        ("Past", &result.past),
     ];
     for (title, list) in lists.iter().filter(|(_, list)| !list.is_empty()) {
         writeln!(out, "{title}:")?;
@@ -20,10 +20,10 @@ pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyho
         }
     }
     if lists.iter().all(|(_, list)| list.is_empty()) {
-        writeln!(out, "no appointments")?;
+        writeln!(out, "No appointments.")?;
     }
     if result.more {
-        writeln!(out, "\nthere are older ones, see them with --all")?;
+        writeln!(out, "\nUse --all to show older appointments.")?;
     }
     Ok(())
 }
@@ -51,9 +51,9 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
     writeln!(out, "\n  {}", minute(&plan.start))?;
     writeln!(out, "  {}", clean(&plan.name))?;
     let new = if plan.new_patient {
-        "new there"
+        "new patient"
     } else {
-        "was there before"
+        "existing patient"
     };
     let insurance = plan.insurance.map(doctolib_core::Insurance::name);
     for (label, value) in [
@@ -61,10 +61,10 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
         ("", clean(&plan.visit_reason.name)),
         ("for ", join(&[Some(&plan.patient), Some(new)])),
         (
-            "address ",
+            "address: ",
             plan.patient_address.as_ref().map_or_default(address),
         ),
-        ("insurance ", insurance.unwrap_or_default().to_owned()),
+        ("insurance: ", insurance.unwrap_or_default().to_owned()),
         ("", price(plan.price).unwrap_or_default()),
     ] {
         if !value.is_empty() {
@@ -72,20 +72,20 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
         }
     }
     for notice in &plan.notices {
-        writeln!(out, "  notice: {}", clean(notice))?;
+        writeln!(out, "  note: {}", clean(notice))?;
     }
     Ok(())
 }
 
 pub(crate) fn booked(result: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "booked:")?;
+    writeln!(out, "Booked:")?;
     own(result, out)
 }
 
 pub(crate) fn canceled(result: &Canceled, out: &mut impl Write) -> anyhow::Result<()> {
     let own = &result.canceled;
     let (when, who) = (minute(&own.start), clean(&own.practitioner));
-    writeln!(out, "canceled {when}, {who}")?;
+    writeln!(out, "Canceled: {when}, {who}")?;
     Ok(())
 }
 
@@ -121,8 +121,8 @@ mod tests {
         };
         let text = printed(|out| plan(&appointment, out));
         assert!(text.starts_with("\n  2027-01-21 13:30\n  Dr. Erika Muster\n"));
-        let end = "    Kontrolle\n    for Mia Muster, new there\n    address Musterweg 1, 12345 Musterstadt\n    insurance public\n  \
-                   notice: Bitte nüchtern kommen\n";
+        let end = "    Kontrolle\n    for Mia Muster, new patient\n    address: Musterweg 1, 12345 Musterstadt\n    insurance: public\n  \
+                   note: Bitte nüchtern kommen\n";
         assert!(text.ends_with(end), "{text}");
         appointment.new_patient = false;
         appointment.patient_address = None;
@@ -130,7 +130,7 @@ mod tests {
         appointment.notices.clear();
         let text = printed(|out| plan(&appointment, out));
         assert!(
-            text.ends_with("for Mia Muster, was there before\n"),
+            text.ends_with("for Mia Muster, existing patient\n"),
             "{text}"
         );
     }
