@@ -14,15 +14,74 @@
 [![Maintainability](https://qlty.sh/gh/udondan/projects/doctolib/maintainability.svg)](https://qlty.sh/gh/udondan/projects/doctolib)
 [![License](https://img.shields.io/github/license/udondan/doctolib)](https://github.com/udondan/doctolib/blob/main/LICENSE)
 
-Unofficial CLI and MCP server for Doctolib.
+Unofficial CLI and MCP server for Doctolib: find doctors and free appointments in the
+terminal, or let an AI agent do it.
 
 > [!NOTE]
 > This project is not affiliated with, endorsed by or supported by Doctolib.
 > The name only describes what the tool works with.
 
-`doctolib` finds practitioners and practices and their free appointments,
-in Germany, France and Italy, without a login. With a login, it lists, books and
-cancels your own appointments in Germany.
+- **Find appointments:** the earliest free ones for a speciality at a place, filtered by
+  distance, insurance, age, language, gender, kind of appointment and the hours when you
+  have time.
+- **No account needed:** searches are anonymous and work in Germany, France and Italy.
+- **Wait for a free one:** save a search, and see only what is new since the last check.
+- **Your own appointments:** list, book and cancel them, for yourself and your family, and
+  put them into your calendar. In Germany, with your Doctolib account.
+- **For agents:** an MCP server with 17 tools, and JSON output for scripts. Agents can book
+  only after you allowed it.
+
+```console
+$ doctolib earliest Zahnarzt Musterstadt
+Zahnarzt, Musterstadt, Deutschland: checked 4 of 4
+
+2027-01-04 08:10
+Zahnarztpraxis am Markt, Zahnarzt
+  Marktplatz 3, 12345 Musterstadt (2.7 km)
+  languages: de, en, tr
+  appointment type: Kontrolluntersuchung
+  https://www.doctolib.de/zahnmedizin/musterstadt/zahnarztpraxis-am-markt?pid=practice-5
+
+2027-01-04 14:20
+Dr. Max Beispiel, Zahnarzt
+  Beispielallee 22, 12345 Musterstadt (1.9 km)
+  languages: de
+  appointment type: Kontrolluntersuchung
+  https://www.doctolib.de/zahnmedizin/musterstadt/max-beispiel?pid=practice-4
+...
+```
+
+## Contents
+
+- [Installation](#installation)
+- [Usage](#usage)
+  - [The earliest appointments](#the-earliest-appointments)
+  - [Search for practitioners](#search-for-practitioners)
+  - [Filters](#filters)
+  - [Profiles](#profiles)
+  - [Free appointments of a profile](#free-appointments-of-a-profile)
+  - [Specialities and names](#specialities-and-names)
+  - [France and Italy](#france-and-italy)
+  - [Saved searches](#saved-searches)
+  - [Blocklist](#blocklist)
+  - [Settings](#settings)
+- [Your own appointments](#your-own-appointments)
+  - [Sign in](#sign-in)
+  - [Show your appointments](#show-your-appointments)
+  - [People in your account](#people-in-your-account)
+  - [Calendar](#calendar)
+  - [Book and cancel](#book-and-cancel)
+- [MCP server](#mcp-server)
+  - [Let agents sign in](#let-agents-sign-in)
+  - [Let agents book and cancel](#let-agents-book-and-cancel)
+- [Docker](#docker)
+- [Output and errors](#output-and-errors)
+  - [Limits](#limits)
+  - [Environment variables](#environment-variables)
+  - [Shell completion](#shell-completion)
+- [Security](#security)
+- [Development](#development)
+- [License](#license)
 
 ## Installation
 
@@ -43,22 +102,201 @@ sha256sum --check --ignore-missing SHA256SUMS.txt
 
 ## Usage
 
-```sh
-# the specialities, practitioners and practices that fit a text
-doctolib keywords Zahnarzt
-# dentists in Frankfurt who speak English
-doctolib search Zahnarzt "Frankfurt am Main" --language en
-# the practices and the kinds of appointments of a profile
-doctolib profile https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
-# its free appointments of one kind in the next two weeks
-doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster \
-  --reason Kontrolle --insurance public --days 14
-# the earliest free appointments of up to 20 dentists
-doctolib earliest Zahnarzt "Frankfurt am Main" --check 20
+The examples show made-up data. Every command takes `--help`.
+
+| Command | Does |
+| --- | --- |
+| [`earliest`](#the-earliest-appointments) | Find the earliest free appointments by speciality and place |
+| [`search`](#search-for-practitioners) | Search for practitioners and practices |
+| [`profile`](#profiles) | Show a profile with its practices and the kinds of appointments |
+| [`slots`](#free-appointments-of-a-profile) | List the free appointments of a profile |
+| [`keywords`](#specialities-and-names) | Find specialities, practitioners and practices by name |
+| [`watch`](#saved-searches) | Save a search and see what is new |
+| [`block`, `unblock`](#blocklist) | Hide a profile from the searches |
+| [`login`, `logout`](#sign-in) | Sign in to your account |
+| [`appointments`](#show-your-appointments), [`people`](#people-in-your-account) | Show your appointments, and whom you can book for |
+| [`book`, `cancel`](#book-and-cancel) | Book and cancel appointments |
+| [`config`](#settings) | Set defaults, like your place and insurance |
+| [`mcp`](#mcp-server) | Run the MCP server |
+| [`completion`](#shell-completion) | Print the completion script for a shell |
+
+### The earliest appointments
+
+`earliest` answers the most common question: who has the next free appointment? It shows
+one for each practitioner, the earliest first:
+
+```console
+$ doctolib earliest Zahnarzt Musterstadt --insurance public --new --weekday mon,fri
+Zahnarzt, Musterstadt, Deutschland: checked 4 of 4
+Filter: for new patients with public insurance (0 without a match)
+Only appointments on mon, fri, until 2027-02-28.
+
+2027-01-04 08:10
+Zahnarztpraxis am Markt, Zahnarzt
+  Marktplatz 3, 12345 Musterstadt (2.7 km)
+  languages: de, en, tr
+  appointment type: Kontrolluntersuchung
+  https://www.doctolib.de/zahnmedizin/musterstadt/zahnarztpraxis-am-markt?pid=practice-5
+
+2027-01-04 14:20
+  substitute: Dr. Paula Vertretung
+...
 ```
 
-`--country fr` and `--country it` search in France and Italy, and
-`DOCTOLIB_COUNTRY` or a [setting](#settings) sets the country for all commands. Specialities are in the
+It needs a request for each practitioner and checks 10 by default, or up to 50 with
+`--check`. It starts with everybody who has an appointment until tomorrow, then those
+within 3 and 14 days, then the others, and says whether somebody it did not check can have
+an earlier one.
+
+It looks at the kind of appointment that Doctolib picks for the search, which is often a
+special one. `--reason` looks at the kinds with that word in their name instead, and can be
+repeated:
+
+```sh
+doctolib earliest Hautarzt "Frankfurt am Main" --reason Sprechstunde --reason Neupatient --new
+```
+
+### Search for practitioners
+
+```console
+$ doctolib search Zahnarzt Musterstadt --language en
+Zahnarzt, Musterstadt, Deutschland: 2 results, page 1
+
+Dr. Erika Muster, Zahnärztin
+  Musterweg 1, 12345 Musterstadt (0.7 km)
+  languages: de, en
+  appointment type: Kontrolluntersuchung
+  https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster?pid=practice-3
+
+Zahnarztpraxis am Markt, Zahnarzt
+  Marktplatz 3, 12345 Musterstadt (2.7 km)
+  languages: de, en, tr
+  appointment type: Kontrolluntersuchung
+  https://www.doctolib.de/zahnmedizin/musterstadt/zahnarztpraxis-am-markt?pid=practice-5
+```
+
+`search` prints 20 results per page, and `--page` shows the next ones. The place is a town,
+a postal code or an address. For a town, distances are measured from its center, so an
+address is more precise.
+
+Doctolib does not filter by gender or distance itself, so with `--gender` and `--radius`,
+`search` shows those of the 20 on a page who fit:
+
+```console
+$ doctolib search Zahnarzt Musterstadt --radius 2 --gender female
+Zahnarzt, Musterstadt, Deutschland: 4 results, page 1
+only female: 1 on this page
+within 2 km: 1 on this page
+
+Dr. Erika Muster, Zahnärztin
+  Musterweg 1, 12345 Musterstadt (0.7 km)
+  languages: de, en
+  appointment type: Kontrolluntersuchung
+  https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster?pid=practice-3
+```
+
+### Filters
+
+| Option | Keeps only | `search` | `earliest` | `slots` |
+| --- | --- | :-: | :-: | :-: |
+| `--language en` | practitioners who speak the language; can be repeated | ✓ | ✓ | |
+| `--gender female` | female or male practitioners, no practices | ✓ | ✓ | |
+| `--radius 10` | those within 10 km, as the crow flies | ✓ | ✓ | |
+| `--telehealth` | those with video consultations | ✓ | ✓ | |
+| `--within 7` | those with an appointment in the next 7 days | ✓ | ✓ | |
+| `--sector contracted_1` | a sector of the health insurance, in France | ✓ | ✓ | |
+| `--insurance public` | what `public` or `private` insurance can book, in Germany | | ✓ | ✓ |
+| `--new` | what new patients can book | | ✓ | ✓ |
+| `--age 6` | what this age can book; `18m` for months | | ✓ | ✓ |
+| `--reason Sprechstunde` | kinds of appointments with that in their name | | ✓ | ✓ |
+| `--after 17:00`, `--before 12:00` | times of the day | | ✓ | ✓ |
+| `--weekday mon,fri` | days of the week | | ✓ | ✓ |
+| `--from 2027-01-31` | that day and later ones | | ✓ | ✓ |
+
+- `search` cannot filter by insurance; `profile` shows it for each kind of appointment.
+- For `earliest`, `--insurance`, `--new` and `--age` take another request for each
+  practitioner with a free appointment. Many consultations are closed to new patients, so
+  `--new` is worth it.
+- With `--after`, `--before` or `--weekday`, `earliest` shows the first one that fits for
+  each practitioner and looks at the next 60 days, which takes a few requests more. Doctolib
+  cannot search by time, so it checks practitioners in the order of the search.
+
+### Profiles
+
+`profile` shows the practices, and what can be booked online: the number and name of each
+kind of appointment, for which insurance and age, the price if Doctolib names one, and
+whether it is closed to new patients.
+
+```console
+$ doctolib profile https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+Dr. Erika Muster, Zahnärztin
+  https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+  Musterweg 1, 12345 Musterstadt, 069 0000000
+
+bookable online:
+  101  Kontrolluntersuchung [private, public]
+  102  Professionelle Zahnreinigung [private, public], from 18 years, 90 to 120 EUR
+  103  Erstuntersuchung Neupatienten [private, public], no new patients (public)
+  104  Kindersprechstunde [private, public], up to 12 years
+```
+
+### Free appointments of a profile
+
+```console
+$ doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --reason Kontroll --days 14
+Dr. Erika Muster, Kontrolluntersuchung
+  2027-01-06 09:00
+  2027-01-06 11:30
+  2027-01-07 16:15
+  2027-01-12 08:30
+  2027-01-13 17:45
+  https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+```
+
+`slots` lists 7 days, or up to 180 with `--days`, which takes about a second for each 15
+days. Times are in the local time of the practice. If a profile offers several kinds of
+appointments, choose one with `--reason`, by its number or a part of its name:
+
+```console
+$ doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+error: several appointment types match
+
+Choose one by its number with --reason:
+  101 Kontrolluntersuchung
+  102 Professionelle Zahnreinigung
+  103 Erstuntersuchung Neupatienten
+  104 Kindersprechstunde
+```
+
+Sometimes somebody stands in for the practitioner. `slots` and `earliest` say who:
+
+```console
+$ doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/max-beispiel --days 14
+Dr. Max Beispiel, Kontrolluntersuchung
+  2027-01-04 14:20  (substitute: Dr. Paula Vertretung)
+  2027-01-08 10:40
+  https://www.doctolib.de/zahnmedizin/musterstadt/max-beispiel
+```
+
+Some practices offer times only on request: these are marked, and the practice confirms or
+declines them later. Request them on the website, `book` cannot.
+
+### Specialities and names
+
+`keywords` finds the names of specialities, and practitioners and practices by name:
+
+```console
+$ doctolib keywords Zahnarzt
+zahnmedizin  Zahnarzt
+kinderzahnheilkunde  Kinderzahnarzt
+
+Zahnarztpraxis am Markt, Zahnarzt, Musterstadt
+  https://www.doctolib.de/zahnmedizin/musterstadt/zahnarztpraxis-am-markt
+```
+
+### France and Italy
+
+`--country fr` and `--country it` search in France and Italy. Specialities are in the
 language of the country:
 
 ```sh
@@ -66,73 +304,48 @@ doctolib --country fr search dentiste Lyon --sector contracted
 doctolib --country it earliest dentista Milano
 ```
 
-The address of a profile names its country, so `profile` and `slots` need no
-option. In France, `--sector` keeps only practitioners in a sector of the health
-insurance, like `contracted_1` (secteur 1); `--help` lists them. Results show the
-sector, and the price if Doctolib names one, which is common in Italy.
-`--insurance` works in Germany only.
+`DOCTOLIB_COUNTRY` or a [setting](#settings) sets the country for all commands. The address
+of a profile names its country, so `profile` and `slots` need no option. In France,
+`--sector` keeps only practitioners in a sector of the health insurance, like
+`contracted_1` (secteur 1); `--help` lists them. Results show the sector, and the price if
+Doctolib names one, which is common in Italy.
 
-`search` prints 20 results per page; `--page` shows the next ones and
-`--telehealth` only video consultations. `--gender female` or `--gender male`, also
-for `earliest`, keeps only practitioners of that gender. Doctolib does not filter by
-it, so `search` shows those of the 20 on a page who fit, and practices and whom
-Doctolib names no gender for are left out. The search cannot filter by the kind of
-insurance; `profile` shows it for each kind of appointment.
-
-`--radius 10` keeps only those within 10 km of the place, as the crow flies, also for
-`earliest`. Results show the distance. For a town, it is measured from its center; an
-address as the place is more precise.
-
-`earliest` needs a request for each practitioner and checks 10 by default and at
-most 50. It starts with everybody who has an appointment until tomorrow, then
-those within 3 and 14 days, then the others, and says whether somebody it did not
-check can have an earlier one. It looks at the kind of appointment that Doctolib
-picks for the search, which is often a special one. `--reason Sprechstunde` looks at
-the kinds with that word in their name instead, and can be repeated:
-
-```sh
-doctolib earliest Hautarzt "Frankfurt am Main" --reason Sprechstunde --reason Neupatient --new
-```
-
-In Germany, `--insurance public`
-or `--insurance private` leaves out appointments that cannot be booked with that
-insurance, which takes another request for each practitioner with a free one.
-Many consultations are closed to new patients: `--new` leaves those out, also for
-`slots`, and `profile` shows them.
-Many kinds of appointments are only for some ages, which `profile` shows. `--age 6`, or
-`--age 18m` for months, leaves out those that do not fit, for `slots` and `earliest`.
-`--within 7` keeps only practitioners with an appointment in the next
-7 days, also for `search`.
-`--after 17:00`, `--before 12:00` and `--weekday mon,fri` keep only appointments when you
-have time, for `slots` and `earliest`. `earliest` then shows the first one that fits for
-each practitioner and looks at the next 60 days, which takes a few requests more. Doctolib
-cannot search by time, so it checks practitioners in the order of the search.
-
-`slots` and `earliest` name a substitute if somebody stands in for the practitioner at that
-time. Some practices offer times only on request: these are marked, and the practice
-confirms or declines them later. Request them on the website, `book` cannot.
-
-`slots` lists 7 days, or up to 180 with `--days`, which takes about a second for each
-15 days. Times are in the local time of the practice.
-
-## Saved searches
+### Saved searches
 
 When nothing fits now, somebody else may cancel. Save the search, and `check` tells what is
-new since the last time:
+new since the last time. `watch add` takes the options of `earliest`, or the address of a
+profile:
 
-```sh
-doctolib watch add Hautarzt --reason Sprechstunde --new --after 16:00 --until 2027-02-15
-doctolib watch add https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --reason Kontrolle
-doctolib watch                  # lists them
-doctolib watch check            # searches once, and prints only new appointments
-doctolib watch remove 1
+```console
+$ doctolib watch add Zahnarzt Musterstadt --after 16:00 --until 2027-02-15
+Saved as 1: Zahnarzt, Musterstadt
+
+$ doctolib watch add https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --reason Kontroll
+Saved as 2: Dr. Erika Muster, Kontrolluntersuchung
+
+$ doctolib watch
+1  Zahnarzt, Musterstadt, until 2027-02-15
+2  Dr. Erika Muster, Kontrolluntersuchung
 ```
 
-`watch add` takes the options of `earliest`, or the address of a profile. The first check
-prints everything it finds. An appointment that was gone and is free again counts as new.
-For a search, it is the first appointment of each practitioner, if that is new or earlier
-than before. It checks the 10 nearest who have one in the next 60 days, more with
-`--check`.
+The first check prints everything it finds, later ones only what is new:
+
+```console
+$ doctolib watch check
+1  Zahnarzt, Musterstadt: 1 new
+  2027-01-04 17:30  Dr. Erika Muster, Kontrolluntersuchung, 0.7 km
+    https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster?pid=practice-3
+2  Dr. Erika Muster, Kontrolluntersuchung: 1 new
+  2027-01-04 17:30  Dr. Erika Muster, Kontrolluntersuchung
+    https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+
+$ doctolib watch remove 1
+Removed 1: Zahnarzt, Musterstadt
+```
+
+An appointment that was gone and is free again counts as new. For a search, it is the first
+appointment of each practitioner, if that is new or earlier than before. It checks the 10
+nearest who have one in the next 60 days, more with `--check`.
 
 `doctolib` does not run in the background. To check regularly, use cron or an agent; no
 sign-in is needed. When nothing is new, the text output is empty, so cron sends no mail:
@@ -142,38 +355,59 @@ sign-in is needed. When nothing is new, the text output is empty, so cron sends 
 ```
 
 A check of 10 practitioners needs about 12 to 25 requests of the 2000 per day that
-`doctolib` sends at most, see [Output and limits](#output-and-limits). A profile needs about 5.
+`doctolib` sends at most, see [Limits](#limits). A profile needs about 5.
 
-## Blocklist
+### Blocklist
 
 Some practices come up in every search and never fit, like those that offer nothing for
 your insurance. Hide them:
 
-```sh
-doctolib block https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --note "self-payers only"
-doctolib block                  # lists them
-doctolib unblock https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+```console
+$ doctolib block https://www.doctolib.de/zahnmedizin/musterstadt/max-beispiel --note "too far away"
+Blocked: Dr. Max Beispiel
+
+$ doctolib block
+Dr. Max Beispiel
+  https://www.doctolib.de/zahnmedizin/musterstadt/max-beispiel
+  note: too far away
+
+$ doctolib search Zahnarzt Musterstadt
+Zahnarzt, Musterstadt, Deutschland: 4 results, page 1
+Hidden by your blocklist: 1 (use --no-block to include)
+
+...
+
+$ doctolib unblock https://www.doctolib.de/zahnmedizin/musterstadt/max-beispiel
+Unblocked: Dr. Max Beispiel
 ```
 
-`search` and `earliest` then leave the profile out in all its practices, and say how
-many they hide. `earliest` spends no requests on it. `--no-block` includes blocked ones
-for one command, and `profile`, `slots` and `book` still work for them. Blocking a
-practice does not block the profiles of the practitioners who work there. The list is
-the file `blocklist.toml` in `~/.config/doctolib`, or below `$XDG_CONFIG_HOME` or
-`%APPDATA%`, and the MCP server uses it
-too: its tools `doctolib_block`, `doctolib_unblock` and `doctolib_blocklist` change and
-show it.
+`search` and `earliest` leave the profile out in all its practices, and `earliest` spends no
+requests on it. `--no-block` includes blocked ones for one command, and `profile`, `slots`
+and `book` still work for them. Blocking a practice does not block the profiles of the
+practitioners who work there. The list is the file `blocklist.toml` in `~/.config/doctolib`,
+or below `$XDG_CONFIG_HOME` or `%APPDATA%`.
 
-## Settings
+### Settings
 
 Set once what you would otherwise repeat for every search:
 
-```sh
-doctolib config set insurance public
-doctolib config set languages en,tr
-doctolib config set place "Frankfurt am Main"
-doctolib config                          # shows all, and where they come from
-doctolib earliest Zahnarzt               # uses them
+```console
+$ doctolib config set insurance public
+insurance is now public
+
+$ doctolib config set place Musterstadt
+place is now Musterstadt
+
+$ doctolib earliest Zahnarzt --check 1
+from your settings: place Musterstadt; insurance public
+Zahnarzt, Musterstadt, Deutschland: checked 1 of 1 with an appointment within 3 days
+Filter: for public insurance (0 without a match)
+
+2027-01-04 08:10
+Zahnarztpraxis am Markt, Zahnarzt
+  Marktplatz 3, 12345 Musterstadt (2.7 km)
+  languages: de, en, tr
+...
 ```
 
 | Setting     | Values                       | Applies to                               |
@@ -199,52 +433,34 @@ the MCP server, which uses the same settings, tells the model.
 where the file is: `~/.config/doctolib/config.toml`, or below `$XDG_CONFIG_HOME`
 or `%APPDATA%`. `DOCTOLIB_CONFIG` names another file. It never has your sign-in.
 
-## Output and limits
+`doctolib config` shows all settings and where they come from:
 
-The output is text on a terminal and JSON otherwise; `-o text`, `-o json` and
-`-o yaml` choose the format. Errors have a stable `status`, like `blocked`.
-
-`doctolib` is considerate of Doctolib: all its processes together send at most
-one request per second, 600 per hour and 2000 per day. When Doctolib refuses a
-request, `doctolib` sends nothing for at least an hour. The times of the
-requests are stored in `~/.local/state/doctolib` (`%LOCALAPPDATA%` on Windows).
-Requests carry the User-Agent of a desktop browser, and no cookies except for
-your own appointments.
-
-Places are looked up with [Nominatim](https://nominatim.openstreetmap.org) of
-OpenStreetMap, which gets only the text of the place. The places are stored next
-to the times of the requests, so each is looked up once. Map data ©
-[OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-
-`-v` and `-vv` log the requests to stderr, without the search terms.
-
-`doctolib completion --help` shows how to install the completion for bash, zsh,
-fish, elvish and PowerShell.
+```console
+$ doctolib config
+country        de  (default)
+insurance      public  (file)
+languages      -
+place          Musterstadt  (file)
+radius         -
+after          -
+before         -
+weekdays       -
+sectors        -
+output         -
+agent_login    -
+agent_booking  -
+```
 
 ## Your own appointments
 
-For doctolib.de only.
+For doctolib.de only, with your Doctolib account.
+
+### Sign in
 
 ```sh
 doctolib login
-doctolib appointments             # the upcoming ones
-doctolib appointments --past      # only the past ones
-doctolib appointments --for Mia   # only those of one person of the account
-doctolib people                   # whom the account can book for
 doctolib logout
 ```
-
-With `-o ics`, `appointments` and `book` write a calendar file, for example for
-Apple Calendar, Google Calendar or Outlook:
-
-```sh
-doctolib appointments -o ics > appointments.ics
-doctolib appointments -o ics --discreet > appointments.ics   # only the times
-```
-
-The file names the practitioner, the patient and the reason. With `--discreet`, each
-entry is just called "Appointment", for calendars that others can see. If Doctolib
-does not say when an appointment ends, its entry takes 30 minutes.
 
 On macOS, `doctolib login` asks for your email and password, opens a small window
 with Doctolib's sign-in page and fills them in. If Doctolib sends you a code, it
@@ -280,6 +496,175 @@ It wins over the keychain, so when it has ended, replace or unset it, and restar
 an MCP server that has it.
 `DOCTOLIB_NO_KEYCHAIN=1` turns the keychain off.
 
+### Show your appointments
+
+```console
+$ doctolib appointments
+Confirmed:
+
+  2027-01-11 15:00
+  Zahnarztpraxis am Markt, Zahnarzt
+    Kontrolluntersuchung
+    for Mia Beispiel
+    Marktplatz 3, 12345 Musterstadt
+    https://www.doctolib.de/zahnmedizin/musterstadt/zahnarztpraxis-am-markt
+
+$ doctolib appointments --past
+Past:
+
+  2026-06-09 08:30
+  Dr. Erika Muster, Zahnärztin
+    Kontrolluntersuchung
+    for Alex Beispiel
+    Musterweg 1, 12345 Musterstadt
+    https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+```
+
+`--for Mia` shows only those of one person of your account.
+
+### People in your account
+
+```console
+$ doctolib people
+Alex Beispiel (you), 41 years, public
+Mia Beispiel, 7 years, public
+```
+
+Use these names for `book --for` and `appointments --for`.
+
+### Calendar
+
+With `-o ics`, `appointments` and `book` write a calendar file, for example for Apple
+Calendar, Google Calendar or Outlook:
+
+```sh
+doctolib appointments -o ics > appointments.ics
+doctolib appointments -o ics --discreet > appointments.ics   # only the times
+```
+
+The file names the practitioner, the patient, the kind of appointment and the address:
+
+```text
+BEGIN:VEVENT
+UID:12@doctolib
+DTSTAMP:20261230T233735Z
+DTSTART:20270111T140000Z
+DTEND:20270111T142000Z
+STATUS:CONFIRMED
+SUMMARY:Zahnarztpraxis am Markt (Mia Beispiel)
+LOCATION:Marktplatz 3\, 12345 Musterstadt
+DESCRIPTION:Zahnarzt\nKontrolluntersuchung\nhttps://www.doctolib.de/zahnmedi
+ zin/musterstadt/zahnarztpraxis-am-markt
+END:VEVENT
+```
+
+With `--discreet`, each entry is just called "Appointment", for calendars that others can
+see. If you import the file again, calendars that support it update the entries. If Doctolib
+does not say when an appointment ends, its entry takes 30 minutes.
+
+### Book and cancel
+
+Take the time from `slots` or `earliest`:
+
+```console
+$ doctolib book https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster "2027-01-06 09:00" --reason Kontroll --known
+from your settings: insurance public
+
+  2027-01-06 09:00
+  Dr. Erika Muster
+    Musterweg 1, 12345 Musterstadt
+    Kontrolluntersuchung
+    for Alex Beispiel, existing patient
+    insurance: public
+
+Book this appointment? [y/N] y
+Booked:
+
+  2027-01-06 09:00
+  Dr. Erika Muster, Zahnärztin
+    Kontrolluntersuchung
+    for Alex Beispiel
+    Musterweg 1, 12345 Musterstadt
+    https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+
+$ doctolib cancel "2027-01-06 09:00"
+
+  2027-01-06 09:00
+  Dr. Erika Muster, Zahnärztin
+    Kontrolluntersuchung
+    for Alex Beispiel
+    Musterweg 1, 12345 Musterstadt
+    https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
+
+Cancel this appointment? [y/N] y
+Canceled: 2027-01-06 09:00, Dr. Erika Muster
+```
+
+`book` reserves the time slot, shows what it would book with the notices of the practice,
+and asks you to confirm. If you decline, the slot is released.
+
+| Option of `book` | Does |
+| --- | --- |
+| `--reason Kontroll` | Chooses the kind of appointment, if there are several |
+| `--insurance public` | Your insurance, `public` or `private` |
+| `--known` | Says that the patient has been there before |
+| `--for Mia` | Books for another person of your account |
+| `--address "Musterweg 1, 12345 Musterstadt"` | The address, if the practice wants one and your account has none; else `book` asks for it |
+| `--yes` | Books without asking |
+
+`cancel` also shows the appointment and asks first, and warns if it is so late that the
+practice may charge a fee. `--reason` and `--message` tell the practice why, and `--yes` skips
+the question.
+
+`book` never guesses: if the practice has questions, wants a referral or a payment, or has
+to accept the appointment first, it books nothing and links to the website. It sends a
+booking only once. If the answer gets lost, it looks at your appointments, and if that does
+not tell, it fails with `outcome_unknown`: check your appointments before you try again.
+
+## MCP server
+
+`doctolib mcp` serves the same functions as MCP tools on stdin and stdout. For Claude Code:
+
+```sh
+claude mcp add doctolib -- doctolib mcp
+```
+
+Other clients take a configuration like this:
+
+```json
+{
+  "mcpServers": {
+    "doctolib": { "command": "doctolib", "args": ["mcp"] }
+  }
+}
+```
+
+Then ask, for example:
+
+- "Find me a dermatologist near 60311 for new patients with public insurance, after 5 pm."
+- "Tell me when Dr. Muster has something free before February."
+- "When is Mia's next appointment?"
+
+| Tool | Does |
+| --- | --- |
+| `doctolib_earliest` | Finds the earliest free appointments with a speciality at a place |
+| `doctolib_search` | Finds practitioners and practices with a speciality at a place |
+| `doctolib_profile` | Shows the practices and the kinds of appointments of a profile |
+| `doctolib_slots` | Lists the free times of a profile |
+| `doctolib_keywords` | Finds specialities, practitioners and practices by name |
+| `doctolib_watch`, `doctolib_check_watches`, `doctolib_watches`, `doctolib_unwatch` | Save searches, find what is new, list and remove them |
+| `doctolib_block`, `doctolib_unblock`, `doctolib_blocklist` | Change and show the blocklist |
+| `doctolib_appointments` | Lists your appointments, after `doctolib login` |
+| `doctolib_people` | Lists whom your account can book for, after `doctolib login` |
+| `doctolib_login` | Signs in again, if you [allow it](#let-agents-sign-in) |
+| `doctolib_book`, `doctolib_cancel` | Book and cancel, if you [allow it](#let-agents-book-and-cancel) |
+
+The server uses your settings and your blocklist, and tells the model when they change a
+search. Your appointments are health data: the tools pass them to the model you use.
+
+For agents that use the CLI instead, there is a
+[skill](https://github.com/udondan/doctolib/blob/main/skills/doctolib/SKILL.md).
+
 ### Let agents sign in
 
 On macOS, an agent can sign in by itself when the session has expired. Run
@@ -302,30 +687,6 @@ a captcha. The agent never sees the password. If Doctolib sends a code, the MCP 
 asks you for it if it can; otherwise the agent asks you, or reads it from your email if
 you gave it access to that.
 
-### Book and cancel
-
-```sh
-doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --reason Kontrolle
-doctolib book https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster "2027-01-31 09:00" \
-  --reason Kontrolle --insurance public
-doctolib appointments
-doctolib cancel "2027-01-31 09:00"
-```
-
-`book` reserves the time slot, shows the practice, the time, the patient and the
-notices of the practice, and asks you to confirm. If you decline, the slot is released.
-`--known` says that the patient has been there before, and `--for Mia` books for another
-person of your account. If the practice requires an address and your account has none,
-`book` asks for it, or takes it from `--address "Musterweg 1, 12345 Musterstadt"`.
-`cancel` also shows the appointment and asks first. `--yes`
-skips the question.
-
-`book` never guesses: if the practice has questions, wants a referral or a
-payment, or has to accept the appointment first, it books nothing and links to the
-website. It sends a booking only once. If the answer gets lost, it looks at your
-appointments, and if that does not tell, it fails with `outcome_unknown`: check
-your appointments before you try again.
-
 ### Let agents book and cancel
 
 The MCP server has the tools `doctolib_book` and `doctolib_cancel`. They do nothing
@@ -339,35 +700,6 @@ Then they book and cancel right away. Whether an agent asks you first is up to y
 instructions to it. With `preview`, both only show what they would do: `doctolib_book`
 the appointment with the price and the notices of the practice, `doctolib_cancel` the
 appointment and whether it is so late that the practice may charge a fee.
-
-## MCP server
-
-`doctolib mcp` serves the same functions as MCP tools on stdin and stdout:
-`doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots`,
-`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments` and
-`doctolib_people`.
-`doctolib_login` signs in again if you [allow it](#let-agents-sign-in), and
-`doctolib_book` and `doctolib_cancel` change your appointments if you
-[allow that](#let-agents-book-and-cancel). Your
-appointments are health data: the tool passes them to the model you use. For
-Claude Code:
-
-```sh
-claude mcp add doctolib -- doctolib mcp
-```
-
-Other clients take a configuration like this:
-
-```json
-{
-  "mcpServers": {
-    "doctolib": { "command": "doctolib", "args": ["mcp"] }
-  }
-}
-```
-
-For agents that use the CLI instead, there is a
-[skill](https://github.com/udondan/doctolib/blob/main/skills/doctolib/SKILL.md).
 
 ## Docker
 
@@ -396,6 +728,109 @@ It is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/) as
 builds it from source and adds
 [docker-mcp.yml](https://github.com/udondan/doctolib/blob/main/docker-mcp.yml)
 to the profile `doctolib`.
+
+## Output and errors
+
+The output is text on a terminal and JSON otherwise; `-o text`, `-o json` and `-o yaml`
+choose the format. JSON has more than the text, for example the coordinates of the place and
+whether the search was complete:
+
+```console
+$ doctolib -o json earliest Zahnarzt Musterstadt --check 1 | jq '.appointments[0]'
+{
+  "time": "2027-01-04T08:10:00.000+01:00",
+  "substitute": null,
+  "request": false,
+  "practitioner": {
+    "name": "Zahnarztpraxis am Markt",
+    "speciality": "Zahnarzt",
+    "gender": null,
+    "address": {
+      "street": "Marktplatz 3",
+      "zipcode": "12345",
+      "city": "Musterstadt"
+    },
+    "distance": 2.7,
+    "languages": [
+      "de",
+      "en",
+      "tr"
+    ],
+    "sector": null,
+    "telehealth": true,
+    "visit_reason": {
+      "id": 301,
+      "name": "Kontrolluntersuchung",
+      "new_patients": true,
+      "price": null,
+      "agenda_ids": [
+        30
+      ]
+    },
+    "practice_id": 5,
+    "url": "https://www.doctolib.de/zahnmedizin/musterstadt/zahnarztpraxis-am-markt?pid=practice-5"
+  }
+}
+```
+
+Errors go to stderr in the same format, with a stable `status`, and the exit code is 1:
+
+```console
+$ doctolib -o json appointments
+{
+  "error": "you are not signed in, or your session has expired: run `doctolib login`, or update DOCTOLIB_SESSION if you use it",
+  "status": "login_required"
+}
+```
+
+| `status` | Means |
+| --- | --- |
+| `invalid_input` | An option or a value cannot be used |
+| `ambiguous_reason`, `unknown_reason` | Several or no kinds of appointments fit; `candidates` lists them |
+| `not_found`, `no_online_booking` | There is no such place, profile or appointment, or it cannot be booked online |
+| `blocked`, `limit_reached` | Nothing is sent until `retry_after`, see [Limits](#limits) |
+| `unavailable`, `timeout`, `unexpected_answer` | Doctolib does not answer, or not as expected |
+| `login_required`, `code_required`, `sign_in_failed` | You have to sign in, enter the code from the email, or the sign-in did not work |
+| `not_enabled` | You did not allow it to agents |
+| `slot_taken`, `needs_website`, `address_missing` | Nothing was booked: the time is gone, only the website can book it, or the practice wants an address |
+| `not_released`, `not_canceled`, `outcome_unknown` | A slot may still be reserved, the appointment was not canceled, or nobody knows whether it worked |
+| `keychain_error`, `state_error` | The keychain does not work, or the times of the requests cannot be stored |
+
+### Limits
+
+`doctolib` is considerate of Doctolib: all its processes together send at most
+one request per second, 600 per hour and 2000 per day. When Doctolib refuses a
+request, `doctolib` sends nothing for at least an hour. The times of the
+requests are stored in `~/.local/state/doctolib` (`%LOCALAPPDATA%` on Windows).
+Requests carry the User-Agent of a desktop browser, and no cookies except for
+your own appointments.
+
+Places are looked up with [Nominatim](https://nominatim.openstreetmap.org) of
+OpenStreetMap, which gets only the text of the place. The places are stored next
+to the times of the requests, so each is looked up once. Map data ©
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+### Environment variables
+
+| Variable | Does |
+| --- | --- |
+| `DOCTOLIB_COUNTRY`, `DOCTOLIB_OUTPUT` | Set the country and the output format, like `--country` and `-o` |
+| `DOCTOLIB_CONFIG` | Names another file for the settings |
+| `DOCTOLIB_SESSION` | Has the cookie of your sign-in, without a keychain |
+| `DOCTOLIB_NO_KEYCHAIN=1` | Turns the keychain off |
+| `DOCTOLIB_LOG`, `DOCTOLIB_LOG_FILE` | Set the level of the log, like `debug`, and write it to a file as well |
+
+`-v` and `-vv` log the requests to stderr, without the search terms.
+
+### Shell completion
+
+`doctolib completion --help` shows how to install the completion for bash, zsh, fish, elvish
+and PowerShell.
+
+## Security
+
+[SECURITY.md](https://github.com/udondan/doctolib/blob/main/SECURITY.md) says what `doctolib`
+stores, what it sends where, and how to report a vulnerability.
 
 ## Development
 
