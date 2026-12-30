@@ -410,9 +410,30 @@ pub struct OwnAppointment {
     pub visit_reason: Option<String>,
     /// Whom the appointment is for.
     pub patient: Option<String>,
+    /// Where the practice is.
+    pub address: Option<Address>,
     pub canceled: bool,
+    /// Whether the practice still has to confirm it.
+    pub pending: bool,
     /// The page of the practitioner on Doctolib.
     pub url: Option<String>,
+}
+
+/// The people in the account, for whom appointments can be booked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct People {
+    pub people: Vec<Person>,
+}
+
+/// Somebody in the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Person {
+    pub name: String,
+    /// Whether this is the owner of the account.
+    pub main: bool,
+    pub insurance: Option<Insurance>,
+    /// In years.
+    pub age: Option<u32>,
 }
 
 /// An appointment that Doctolib holds for the user, before it is booked.

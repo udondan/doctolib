@@ -6,6 +6,7 @@ mod account;
 mod agent;
 mod blocklist;
 mod booking;
+mod calendar;
 mod completion;
 mod firefox;
 mod logging;
@@ -23,11 +24,12 @@ use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
-use doctolib_core::model::Address;
+use doctolib_core::model::{Address, Appointments};
 use doctolib_core::{
     Account, Age, CANCEL_REASONS, Client, Config, Country, Error, Hours, Keychain, Login, Order,
     SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
 };
+use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 
 use crate::blocklist::Blocklist;
@@ -52,7 +54,7 @@ struct Cli {
 
 #[derive(Debug, Args)]
 struct Global {
-    /// Output format: text, JSON or YAML.
+    /// Output format: text, JSON or YAML, or a calendar (ics) for appointments.
     ///
     /// JSON is the default when the output is not a terminal. Errors are
     /// printed in the same format on stderr.
@@ -174,7 +176,14 @@ enum Command {
         /// Only appointments for this person, e.g. `Mia` or `Mia Muster`.
         #[arg(long = "for", value_name = "NAME")]
         person: Option<String>,
+        /// With `-o ics`, write only the times, for a calendar others can see.
+        #[arg(long)]
+        discreet: bool,
     },
+    /// List the people in your account (requires `doctolib login`).
+    ///
+    /// Use their names with `book --for` and `appointments --for`.
+    People,
     /// Book a free appointment (requires `doctolib login`).
     ///
     /// Reserves the time slot, shows the details and asks you to confirm. If you
@@ -721,14 +730,27 @@ async fn appointments(
     past: bool,
     person: Option<&str>,
     country: Country,
-    format: Format,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Appointments> {
     let run = async || Ok(account(country)?.1.appointments(past).await?);
     let mut result = signed_in(run).await?;
     if let Some(person) = person {
         result = result.only_for(person)?;
     }
-    output::show(&result, format, &mut io::stdout(), text::appointments)
+    Ok(result)
+}
+
+/// Prints appointments, also as a calendar.
+fn show_own(list: &Appointments, discreet: bool, format: Format) -> anyhow::Result<()> {
+    let out = &mut io::stdout();
+    if format != Format::Ics {
+        return output::show(list, format, out, text::appointments);
+    }
+    if list.more {
+        eprintln!("There are more appointments on the website.");
+    }
+    let all = [&list.confirmed, &list.pending, &list.past];
+    let entries: Vec<_> = all.into_iter().flatten().collect();
+    calendar::write(&entries, discreet, Timestamp::now(), out)
 }
 
 /// Runs a command that needs a sign-in. If that has ended and somebody is
@@ -786,6 +808,10 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
         // Something can still wait for the answer.
         std::process::exit(1);
     };
+    if format == Format::Ics {
+        let out = &mut io::stdout();
+        return calendar::write(&[&booked], false, Timestamp::now(), out);
+    }
     output::show(&booked, format, &mut io::stdout(), text::booked)
 }
 
@@ -802,7 +828,27 @@ async fn cancel(args: CancelArgs, country: Country, format: Format) -> anyhow::R
     output::show(&canceled, format, &mut io::stdout(), text::canceled)
 }
 
+/// Refuses a calendar before anything happens that cannot be shown as one.
+fn showable(command: &Command, format: Format) -> Result<(), Error> {
+    let own = matches!(command, Command::Appointments { .. } | Command::Book(_));
+    if format == Format::Ics && !own {
+        let message = "a calendar (ics) is only for `appointments` and `book`";
+        return Err(Error::InvalidInput(message.to_owned()));
+    }
+    Ok(())
+}
+
+/// Serves the tools for agents.
+async fn serve(context: Context) -> anyhow::Result<()> {
+    // The account is in Germany, whatever the country of the searches.
+    let config = config(Country::Germany);
+    let german = Client::new(&config)?;
+    let account = Account::new(&german, &config, Login::from_env(&env))?;
+    mcp::serve(german, account, context).await
+}
+
 async fn run(command: Command, context: Context, format: Format) -> anyhow::Result<()> {
+    showable(&command, format)?;
     let out = &mut io::stdout();
     let country = context.country;
     match command {
@@ -872,20 +918,27 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
-        Command::Appointments { past, person } => {
-            appointments(past, person.as_deref(), country, format).await
+        Command::Appointments {
+            past,
+            person,
+            discreet,
+        } => {
+            anyhow::ensure!(
+                !discreet || format == Format::Ics,
+                "--discreet is only for a calendar, with -o ics"
+            );
+            let list = appointments(past, person.as_deref(), country).await?;
+            show_own(&list, discreet, format)
+        }
+        Command::People => {
+            let run = async || Ok(account(country)?.1.people().await?);
+            output::show(&signed_in(run).await?, format, out, text::people)
         }
         Command::Login(args) => login(args, country, format).await,
         Command::Logout { all } => account::logout(Keychain::open(&env), all, format, out),
         Command::Book(args) => book(args, &context, format).await,
         Command::Cancel(args) => cancel(args, country, format).await,
-        Command::Mcp => {
-            // The account is in Germany, whatever the country of the searches.
-            let config = config(Country::Germany);
-            let german = Client::new(&config)?;
-            let account = Account::new(&german, &config, Login::from_env(&env))?;
-            mcp::serve(german, account, context).await
-        }
+        Command::Mcp => serve(context).await,
         Command::Config { command } => {
             let command = command.unwrap_or(ConfigCommand::Show);
             settings::check(&command, io::stdin().is_terminal())?;

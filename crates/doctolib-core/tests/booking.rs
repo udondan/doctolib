@@ -323,6 +323,11 @@ fn order() -> Order {
 async fn books_an_appointment() {
     let doctolib = Doctolib::start(Case::Fine).await;
     let (client, account) = (doctolib.server.client(), doctolib.account());
+    let people = account.people().await.unwrap().people;
+    assert_eq!((&*people[0].name, people[0].main), ("Erika Muster", true));
+    let mia = (&*people[1].name, people[1].main, people[1].insurance);
+    assert_eq!(mia, ("Mia Muster", false, Some(Insurance::Private)));
+    assert!(people[0].age.is_none() && people[1].age.is_some());
     let reservation = account.reserve(&client, &order()).await.unwrap();
     let plan = &reservation.plan;
     assert_eq!((&*plan.start, &*plan.name), (TIME, "Dr. Erika Muster"));

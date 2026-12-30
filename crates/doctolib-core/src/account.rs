@@ -21,8 +21,8 @@ use tokio::sync::{Mutex, MutexGuard};
 use crate::client::USER_AGENT;
 use crate::http::Http;
 use crate::keywords::full_name;
-use crate::model::{Appointments, OwnAppointment, SignedIn};
-use crate::{Client, Config, Error, Keychain};
+use crate::model::{Address, Appointments, OwnAppointment, People, SignedIn};
+use crate::{Client, Config, Country, Error, Keychain};
 
 /// The variable with the cookie, instead of the keychain.
 pub const ENV_SESSION: &str = "DOCTOLIB_SESSION";
@@ -124,6 +124,14 @@ struct Item {
     profile: Option<Profile>,
     visit_motive: Option<Motive>,
     patient: Option<Patient>,
+    practice: Option<Practice>,
+}
+
+#[derive(Deserialize)]
+struct Practice {
+    address: Option<String>,
+    zipcode: Option<String>,
+    city: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -168,7 +176,13 @@ impl Item {
             substitute: self.substitute_name,
             visit_reason: self.visit_motive.and_then(|motive| motive.name),
             patient: patient.filter(|name| !name.is_empty()),
+            address: self.practice.map(|practice| Address {
+                street: practice.address,
+                zipcode: practice.zipcode,
+                city: practice.city,
+            }),
             canceled: self.canceled.unwrap_or(false),
+            pending: false,
             url: profile
                 .link
                 .and_then(|link| http.page(&link))
@@ -329,6 +343,26 @@ impl Account {
         }
     }
 
+    /// The people in the account.
+    pub async fn people(&self) -> Result<People, Error> {
+        let old = self.session.lock().await.fresh();
+        let mut session = self.ready().await?;
+        let people = match self.persons().await {
+            // Doctolib can end a session earlier.
+            Err(Error::LoginRequired) if old => {
+                self.start(&mut session).await?;
+                self.persons().await?
+            }
+            people => people?,
+        };
+        let zone = Country::Germany.time_zone();
+        let today = zone.to_datetime(Timestamp::now()).date();
+        let people = people.iter().map(|person| person.shown(today));
+        Ok(People {
+            people: people.collect(),
+        })
+    }
+
     /// Every appointment of the past, in a session that is there.
     async fn past(&self) -> Result<Appointments, Error> {
         let mut past = Vec::new();
@@ -361,9 +395,13 @@ impl Account {
     /// The appointments to come, in a session that is there.
     pub(crate) async fn list(&self) -> Result<Appointments, Error> {
         let data = self.http.get::<Answer>(PATH, &[]).await?.data;
+        let mut pending = self.own(data.pending);
+        for own in &mut pending {
+            own.pending = true;
+        }
         Ok(Appointments {
             confirmed: self.own(data.confirmed),
-            pending: self.own(data.pending),
+            pending,
             past: Vec::new(),
             more: data.has_next_page.unwrap_or(false),
         })

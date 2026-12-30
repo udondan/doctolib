@@ -230,8 +230,21 @@ doctolib login
 doctolib appointments             # the upcoming ones
 doctolib appointments --past      # only the past ones
 doctolib appointments --for Mia   # only those of one person of the account
+doctolib people                   # whom the account can book for
 doctolib logout
 ```
+
+With `-o ics`, `appointments` and `book` write a calendar file, for example for
+Apple Calendar, Google Calendar or Outlook:
+
+```sh
+doctolib appointments -o ics > appointments.ics
+doctolib appointments -o ics --discreet > appointments.ics   # only the times
+```
+
+The file names the practitioner, the patient and the reason. With `--discreet`, each
+entry is just called "Appointment", for calendars that others can see. If Doctolib
+does not say when an appointment ends, its entry takes 30 minutes.
 
 On macOS, `doctolib login` asks for your email and password, opens a small window
 with Doctolib's sign-in page and fills them in. If Doctolib sends you a code, it
@@ -245,7 +258,7 @@ device next time, like a browser, `doctolib` keeps the window's Doctolib cookies
 the keychain, without those of the session.
 
 Doctolib ends the sign-in when it is not used for a while, which can be less than
-an hour, also in a browser. On macOS, `appointments`, `book` and `cancel` then sign
+an hour, also in a browser. On macOS, `appointments`, `people`, `book` and `cancel` then sign
 in again by themselves and go on, if you run them in a terminal. Elsewhere, and for
 the MCP server, they fail with the status `login_required`: run `doctolib login`, or
 [let agents sign in](#let-agents-sign-in).
@@ -331,7 +344,8 @@ appointment and whether it is so late that the practice may charge a fee.
 
 `doctolib mcp` serves the same functions as MCP tools on stdin and stdout:
 `doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots`,
-`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments`.
+`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments` and
+`doctolib_people`.
 `doctolib_login` signs in again if you [allow it](#let-agents-sign-in), and
 `doctolib_book` and `doctolib_cancel` change your appointments if you
 [allow that](#let-agents-book-and-cancel). Your

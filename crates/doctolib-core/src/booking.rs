@@ -11,7 +11,8 @@ mod form;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::{Timestamp, Unit};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -20,6 +21,7 @@ pub use self::cancel::CANCEL_REASONS;
 use self::form::{Patient, blank, complete_address, confirmation, notices, obstacle};
 use crate::account::{Account, Session};
 use crate::http::Reply;
+use crate::model;
 use crate::model::{
     Address, Appointments, BookingPlan, OwnAppointment, ProfileDetails, ReasonName, VisitReason,
 };
@@ -69,7 +71,7 @@ pub struct Reservation {
 }
 
 #[derive(Deserialize)]
-struct Person {
+pub(crate) struct Person {
     uuid: String,
     kind: Option<String>,
     first_name: Option<String>,
@@ -79,6 +81,22 @@ struct Person {
 }
 
 impl Person {
+    /// What others need to know to book for this person, and no more.
+    pub(crate) fn shown(&self, today: Date) -> model::Person {
+        let born = self.birthdate.as_deref();
+        let born: Option<Date> = born.and_then(|born| born.get(..10)?.parse().ok());
+        let age = born.and_then(|born| born.until((Unit::Year, today)).ok());
+        model::Person {
+            name: self.name(),
+            main: self.kind.as_deref() == Some("main"),
+            insurance: self
+                .insurance_sector
+                .as_deref()
+                .and_then(Insurance::from_name),
+            age: age.and_then(|age| u32::try_from(age.get_years()).ok()),
+        }
+    }
+
     /// The insurance of the order, else the one in the account.
     fn insurance(&self, order: &Order) -> Option<Insurance> {
         let own = self.insurance_sector.as_deref();
@@ -197,6 +215,11 @@ impl Client {
 }
 
 impl Account {
+    /// The people in the account, in a session that is there.
+    pub(crate) async fn persons(&self) -> Result<Vec<Person>, Error> {
+        self.http.get(PATIENTS, &[]).await
+    }
+
     /// A request that changes something, or belongs to one that does.
     async fn exchange(
         &self,
@@ -262,7 +285,7 @@ impl Account {
             let message = "you already have an appointment at that time";
             return Err(Error::InvalidInput(message.to_owned()));
         }
-        let people: Vec<Person> = self.http.get(PATIENTS, &[]).await?;
+        let people = self.persons().await?;
         let person = choose_person(&people, order.person.as_deref())?;
         let held = self.exchange(&mut session, Method::GET, DRAFT, &[], None);
         if !no_draft(&held.await?) {

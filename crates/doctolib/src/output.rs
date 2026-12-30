@@ -15,6 +15,8 @@ pub(crate) enum Format {
     Text,
     Json,
     Yaml,
+    /// A calendar, for `appointments` and `book` only.
+    Ics,
 }
 
 impl Format {
@@ -23,6 +25,7 @@ impl Format {
             Self::Text => "text",
             Self::Json => "json",
             Self::Yaml => "yaml",
+            Self::Ics => "ics",
         }
     }
 
@@ -40,7 +43,8 @@ pub(crate) fn show<T: Serialize, W: Write>(
     text: impl FnOnce(&T, &mut W) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     match format {
-        Format::Text => text(value, out)?,
+        // A calendar has no messages, so errors are text next to it.
+        Format::Text | Format::Ics => text(value, out)?,
         Format::Json => {
             serde_json::to_writer_pretty(&mut *out, value)?;
             writeln!(out)?;
@@ -67,12 +71,22 @@ pub(crate) fn failure(error: &anyhow::Error) -> ErrorBody {
 mod tests {
     use serde_json::{Value, json};
 
+    use clap::ValueEnum as _;
+
     use super::*;
 
     fn print(value: &Value, format: Format) -> String {
         let mut out = Vec::new();
         show(value, format, &mut out, |v, out| Ok(writeln!(out, "{v}")?)).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn names_the_formats_like_the_option() {
+        for format in Format::value_variants() {
+            let value = format.to_possible_value().unwrap();
+            assert_eq!(value.get_name(), format.name());
+        }
     }
 
     #[test]

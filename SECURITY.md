@@ -85,4 +85,8 @@ Your appointments, always those at doctolib.de, are health data. `doctolib` prin
 As an MCP server, it passes them to the model of your client when the model
 calls `doctolib_appointments`: the upcoming ones, or all past ones if the model asks
 for those. It can also limit them to one person of the account. Without a sign-in,
-that tool returns nothing.
+that tool returns nothing. `doctolib_people` passes on the names of the people of the
+account, their insurance and their age, but no dates of birth.
+
+A calendar file (`-o ics`) contains your appointments too. With `--discreet`, it names
+only their times.
