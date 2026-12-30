@@ -122,7 +122,7 @@ async fn signs_in_and_lists_the_appointments() {
     assert!(found.more);
     assert_eq!((found.pending.len(), found.past.len()), (0, 0));
     let [first, second] = &found.confirmed[..] else {
-        panic!("{found:?}")
+        panic!("two appointments")
     };
     assert_eq!(first.practitioner, "Dr. Erika Muster");
     assert_eq!(first.patient.as_deref(), Some("Mia Muster"));
@@ -155,6 +155,15 @@ async fn sends_the_cookie_only_to_the_identity_service() {
         }
     }
     assert_eq!(requests.len(), 5);
+}
+
+#[tokio::test]
+async fn sends_no_cookies_without_encryption() {
+    let mut server = Server::start(doctolib).await;
+    server.config.base_url = "http://www.example.org".to_owned();
+    let login = Login::Given(token("good", LATER).into());
+    let error = Account::new(&server.client(), &server.config, login).unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
 }
 
 #[tokio::test]

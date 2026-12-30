@@ -3,6 +3,7 @@
 //! The requests keep the [limits](crate::limit), nothing is retried, and
 //! after a refusal nothing is sent for a while. Search terms are not logged.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -64,6 +65,10 @@ impl Http {
         user_agent: &str,
         jar: Arc<Jar>,
     ) -> Result<Self, Error> {
+        if !confidential(&self.base) {
+            let message = format!("cookies are only sent over HTTPS, not to {}", self.base);
+            return Err(Error::InvalidInput(message));
+        }
         let client = client(config, user_agent, Some(jar));
         Ok(Self {
             service: self.service,
@@ -202,6 +207,15 @@ fn client(
     .build()
 }
 
+/// Whether nobody on the way can read the requests: with HTTPS, or on this
+/// machine, as in tests.
+fn confidential(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    let address = host.trim_matches(['[', ']']).parse::<IpAddr>();
+    let loopback = address.is_ok_and(|address| address.is_loopback());
+    url.scheme() == "https" || loopback
+}
+
 /// The trusted roots are part of the binary, so that it also works in a
 /// container without any.
 fn tls() -> ClientConfig {
@@ -236,4 +250,22 @@ fn retry_after(response: &Response) -> Option<Duration> {
     let value = response.headers().get(header::RETRY_AFTER)?;
     let seconds = value.to_str().ok()?.trim().parse().ok()?;
     Some(Duration::from_secs(seconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_cookies_confidential() {
+        for (url, expected) in [
+            ("https://www.doctolib.de", true),
+            ("http://127.0.0.1:8080", true),
+            ("http://[::1]:8080", true),
+            ("http://www.doctolib.de", false),
+            ("http://192.168.0.1", false),
+        ] {
+            assert_eq!(confidential(&Url::parse(url).unwrap()), expected, "{url}");
+        }
+    }
 }

@@ -14,8 +14,8 @@ Doctolib like a password:
 
 - It is stored in the keychain of the operating system (macOS Keychain, Windows
   Credential Manager, Secret Service on Linux), never in a file.
-- It is sent only to the identity service of Doctolib, over HTTPS. Redirects to
-  other sites are not followed.
+- It is sent only to the identity service of Doctolib, over HTTPS. Without HTTPS,
+  `doctolib` refuses to send cookies. Redirects to other sites are not followed.
 - It is read from stdin, never from the command line, and is not logged. Neither
   are the cookies of the sessions it starts, which stay in memory.
 - `DOCTOLIB_SESSION` passes it in the environment instead, where other programs
