@@ -301,9 +301,9 @@ pub struct Appointments {
     pub confirmed: Vec<OwnAppointment>,
     /// Requested, but not confirmed by the practice yet.
     pub pending: Vec<OwnAppointment>,
-    /// In the past. Doctolib lists only the last ones.
+    /// In the past, the last ones first.
     pub past: Vec<OwnAppointment>,
-    /// Whether Doctolib has more appointments than these.
+    /// Whether there are older ones than these.
     pub more: bool,
 }
 

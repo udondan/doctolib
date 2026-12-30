@@ -586,7 +586,7 @@ mod tests {
             printed(|out| appointments(&result, out)),
             "confirmed:\n\n  2027-01-21 13:30, canceled\n  Dr. Erika Muster, Zahnärztin\n    \
              substitute: Dr. Max Beispiel\n    Kontrolle\n    for Mia Muster\n    \
-             https://www.doctolib.de/x\nDoctolib has more appointments than these\n"
+             https://www.doctolib.de/x\n\nthere are older ones, see them with --all\n"
         );
         result.confirmed.clear();
         result.more = false;

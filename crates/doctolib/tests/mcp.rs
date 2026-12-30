@@ -163,7 +163,7 @@ async fn describes_tools_that_only_read() {
 async fn lists_own_appointments_with_a_sign_in() {
     let session = Session::with_login("eyJhbGci.x.sig").await;
     let (summary, found) = session.call("doctolib_appointments", json!({})).await;
-    assert_eq!(summary, "1 confirmed, 0 pending");
+    assert_eq!(summary, "1 confirmed, 0 pending, 0 past");
     assert_eq!(
         found["confirmed"][0]["start"],
         "2027-01-21T13:30:00.000+01:00"

@@ -2,7 +2,7 @@
   {
     "name": "doctolib_appointments",
     "title": "Appointments of the user",
-    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and past ones, each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
+    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), and the last past ones (`more` says if there are older ones), each with time, practitioner, speciality and the person it is for. Use it only when the user asks about their appointments: these are health data. To find new free appointments, use doctolib_earliest or doctolib_slots. Takes no input. Without a sign-in it fails with login_required: the user then runs `doctolib login` in a terminal.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -96,11 +96,11 @@
           "type": "array"
         },
         "more": {
-          "description": "Whether Doctolib has more appointments than these.",
+          "description": "Whether there are older ones than these.",
           "type": "boolean"
         },
         "past": {
-          "description": "In the past. Doctolib lists only the last ones.",
+          "description": "In the past, the last ones first.",
           "items": {
             "$ref": "#/$defs/OwnAppointment"
           },
