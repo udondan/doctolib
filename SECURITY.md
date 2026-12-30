@@ -62,4 +62,6 @@ change them.
 
 Your appointments, always those at doctolib.de, are health data. `doctolib` prints them and stores nothing.
 As an MCP server, it passes them to the model of your client when the model
-calls `doctolib_appointments`. Without a sign-in, that tool returns nothing.
+calls `doctolib_appointments`: the upcoming ones, or all past ones if the model asks
+for those. It can also limit them to one person of the account. Without a sign-in,
+that tool returns nothing.
