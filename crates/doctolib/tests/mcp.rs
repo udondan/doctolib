@@ -195,7 +195,7 @@ async fn finds_the_earliest() {
     let (summary, found) = session.call("doctolib_earliest", query.clone()).await;
     assert_eq!(
         summary,
-        "checked 1 of 1, earliest: 2027-01-20T09:00:00.000+01:00"
+        "checked 1, earliest: 2027-01-20T09:00:00.000+01:00"
     );
     assert_eq!(found["appointments"].as_array().unwrap().len(), 1);
 

@@ -83,6 +83,8 @@ struct SearchParams {
     /// `non_contracted` (secteur 3), or for dentists and others `contracted`.
     #[serde(default)]
     sectors: Vec<String>,
+    /// Only who has a free appointment within this many days, 1 to 60.
+    within: Option<u32>,
     /// The page of 20 results, from 1.
     #[serde(default = "first_page")]
     page: u32,
@@ -137,6 +139,8 @@ struct EarliestParams {
     /// `non_contracted` (secteur 3), or for dentists and others `contracted`.
     #[serde(default)]
     sectors: Vec<String>,
+    /// Only who has a free appointment within this many days, 1 to 60.
+    within: Option<u32>,
     /// How many practitioners to check, 1 to 50. Each takes a second.
     #[serde(default = "ten")]
     check: usize,
@@ -189,6 +193,7 @@ impl Server {
             languages: params.languages,
             telehealth: params.telehealth,
             sectors: params.sectors,
+            within: params.within,
             page: params.page,
         };
         self.client(params.country)?.search(&query).await
@@ -214,6 +219,7 @@ impl Server {
             languages: params.languages,
             telehealth: params.telehealth,
             sectors: params.sectors,
+            within: params.within,
             page: 1,
         };
         let client = self.client(params.country)?;
@@ -247,7 +253,7 @@ impl Server {
 
     #[tool(
         title = "Search practitioners",
-        description = "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. It does not say when they have free appointments: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
+        description = "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. `within` keeps only those with a free appointment soon, but the result does not say when: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
         annotations(
             title = "Search practitioners",
             read_only_hint = true,
@@ -311,7 +317,7 @@ impl Server {
 
     #[tool(
         title = "Earliest free appointments",
-        description = "Finds the earliest free appointment of each of the first practitioners with a speciality at a place, the earliest first, with the url to book. It checks `check` practitioners of `total`, about one per second; the others can have earlier appointments, so tell the user how many were checked. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
+        description = "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second, and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
         annotations(
             title = "Earliest free appointments",
             read_only_hint = true,
@@ -326,10 +332,11 @@ impl Server {
         Parameters(params): Parameters<EarliestParams>,
     ) -> CallToolResult {
         respond(self.find_earliest(params).await, |found| {
-            let (checked, total) = (found.checked, found.total);
             let first = found.appointments.first();
             let first = first.map_or("none free", |first| &first.time);
-            format!("checked {checked} of {total}, earliest: {first}")
+            let others = ", others can be earlier";
+            let rest = if found.complete { "" } else { others };
+            format!("checked {}, earliest: {first}{rest}", found.checked)
         })
     }
 

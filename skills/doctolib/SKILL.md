@@ -28,8 +28,10 @@ Always pass `-o json` for results you parse.
   `dentista`. `speciality` in the result names
   what was searched; check that it is what the user meant.
 - `--language en` and `--telehealth` filter `search` and `earliest`.
-- `earliest` checks only the first 10 practitioners, `--check` up to 50, and
-  ignores the insurance. Tell the user how many of how many were checked.
+- `earliest` starts with practitioners who have an appointment soon. It checks 10,
+  with `--check` up to 50, and ignores the insurance. If `complete` is false,
+  somebody else can have an earlier appointment: tell the user.
+- `--within 7` keeps only practitioners with an appointment in the next 7 days.
 - `slots` takes `--insurance public` (gesetzlich) or `private` in Germany, `--from` and
   `--days` (1 to 15). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are

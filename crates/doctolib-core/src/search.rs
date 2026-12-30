@@ -1,5 +1,8 @@
 //! Searches practitioners and practices at a place.
 
+use std::time::Duration;
+
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -26,6 +29,9 @@ pub const SECTORS: [&str; 12] = [
     "organization_non_contracted",
 ];
 
+/// The most days [`SearchQuery::within`] can have.
+pub const MAX_WITHIN: u32 = 60;
+
 /// What to search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchQuery {
@@ -40,6 +46,8 @@ pub struct SearchQuery {
     /// Only practitioners in these sectors of the French health insurance,
     /// some of [`SECTORS`].
     pub sectors: Vec<String>,
+    /// Only practitioners with a free appointment within this many days.
+    pub within: Option<u32>,
     /// The page, from 1.
     pub page: u32,
 }
@@ -186,6 +194,10 @@ fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Val
     if query.telehealth {
         filters["telehealth"] = json!(true);
     }
+    if let Some(days) = query.within {
+        let end = Timestamp::now() + Duration::from_hours(24 * u64::from(days));
+        filters["availabilitiesBefore"] = json!(format!("{end:.3}"));
+    }
     if !query.sectors.is_empty() {
         let sectors = query.sectors.iter().map(|sector| sector.to_uppercase());
         filters["regulationSector"] = json!(sectors.collect::<Vec<_>>());
@@ -207,6 +219,15 @@ fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Val
     })
 }
 
+/// Checks [`SearchQuery::within`].
+pub(crate) fn check_within(within: Option<u32>) -> Result<(), Error> {
+    if within.is_none_or(|days| (1..=MAX_WITHIN).contains(&days)) {
+        return Ok(());
+    }
+    let message = format!("the days to search must be 1 to {MAX_WITHIN}");
+    Err(Error::InvalidInput(message))
+}
+
 impl Client {
     /// One page of the practitioners and practices with a speciality at a
     /// place.
@@ -215,6 +236,7 @@ impl Client {
             return Err(Error::InvalidInput("the first page is 1".to_owned()));
         }
         self.check_sectors(&query.sectors)?;
+        check_within(query.within)?;
         let text = query.speciality.trim();
         let keywords = self.keywords(text).await?.keywords;
         let exact = keywords.iter().find(|keyword| names(keyword, text));

@@ -4,7 +4,10 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
 
-use crate::model::{Appointment, Earliest, ProfileDetails, ReasonName, Slots, VisitReason};
+use crate::model::{
+    Appointment, Earliest, Keyword, Place, ProfileDetails, ReasonName, Search, SearchResult, Slots,
+    VisitReason,
+};
 use crate::{Client, Country, Error, SearchQuery};
 
 const PATH: &str = "/availabilities.json";
@@ -15,6 +18,21 @@ const DAYS: std::ops::RangeInclusive<u32> = 1..=15;
 const MIN_DAYS: u32 = 2;
 /// The most practitioners [`Client::earliest`] checks.
 const MAX_CHECK: usize = 50;
+
+/// The days within which [`Client::earliest`] looks for appointments, one
+/// after the other, and then everybody.
+const SOON: [Option<u32>; 4] = [Some(1), Some(3), Some(14), None];
+
+/// Whom [`Client::earliest`] checks.
+struct Candidates {
+    speciality: Keyword,
+    place: Place,
+    practitioners: Vec<SearchResult>,
+    /// How many there are in the last window.
+    total: u64,
+    within: Option<u32>,
+    complete: bool,
+}
 
 /// The kind of insurance of the patient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -225,8 +243,11 @@ impl Client {
         })
     }
 
-    /// The earliest free appointments of the first `check` practitioners of
-    /// a search, from today or `from` on, the earliest first.
+    /// The earliest free appointments, the earliest first, from today or
+    /// `from` on. Checks at most `check` practitioners.
+    ///
+    /// Starts with those who have an appointment soon, unless the query or
+    /// `from` says otherwise.
     pub async fn earliest(
         &self,
         query: &SearchQuery,
@@ -237,26 +258,18 @@ impl Client {
             let message = format!("the number of practitioners must be 1 to {MAX_CHECK}");
             return Err(Error::InvalidInput(message));
         }
-        let from = from.unwrap_or_else(|| self.today());
-        let mut query = query.clone();
-        query.page = 1;
-        let first = self.search(&query).await?;
-        // Further pages search the same, without looking it up again.
-        let (speciality, place, total) = (first.speciality, first.place, first.total);
-        let mut results = first.results;
-        while results.len() < check && (results.len() as u64) < total {
-            query.page += 1;
-            let page = self.search_keyword(&speciality, &place, &query).await?;
-            if page.results.is_empty() {
-                break;
-            }
-            results.extend(page.results);
-        }
-        results.truncate(check);
+        let today = self.today();
+        let from = from.unwrap_or(today);
+        let windows = match query.within {
+            Some(_) => &[query.within][..],
+            None if from > today => &[None],
+            None => &SOON,
+        };
+        let candidates = self.candidates(query, check, windows).await?;
 
-        let checked = results.len();
+        let checked = candidates.practitioners.len();
         let mut found = Vec::new();
-        for practitioner in results {
+        for practitioner in candidates.practitioners {
             let Some(reason) = &practitioner.visit_reason else {
                 continue;
             };
@@ -274,11 +287,92 @@ impl Client {
         }
         found.sort_by_key(|(instant, _)| *instant);
         Ok(Earliest {
-            speciality,
-            place,
-            total,
+            speciality: candidates.speciality,
+            place: candidates.place,
             checked,
+            total: candidates.total,
+            within: candidates.within,
+            complete: candidates.complete,
             appointments: found.into_iter().map(|(_, found)| found).collect(),
         })
     }
+
+    /// The practitioners to check: those of the first window, then those
+    /// that further windows add, until there are `check`.
+    async fn candidates(
+        &self,
+        query: &SearchQuery,
+        check: usize,
+        windows: &[Option<u32>],
+    ) -> Result<Candidates, Error> {
+        let mut query = SearchQuery {
+            within: windows[0],
+            page: 1,
+            ..query.clone()
+        };
+        let mut page = self.search(&query).await?;
+        let (speciality, place) = (page.speciality.clone(), page.place.clone());
+        let mut practitioners = Vec::new();
+        let mut complete = None;
+        let mut windows = windows[1..].iter();
+        loop {
+            let total = page.total;
+            let all = self.collect(page, &mut query, check, &mut practitioners);
+            let all = all.await?;
+            // The first window with anybody has the earliest appointment.
+            if total > 0 && complete.is_none() {
+                complete = Some(all && practitioners.len() <= check);
+            }
+            let next = windows.next().filter(|_| practitioners.len() < check);
+            let Some(next) = next else {
+                practitioners.truncate(check);
+                return Ok(Candidates {
+                    speciality,
+                    place,
+                    practitioners,
+                    total,
+                    within: query.within,
+                    complete: complete.unwrap_or(true),
+                });
+            };
+            // The same search again, without looking up its terms.
+            query.within = *next;
+            query.page = 1;
+            page = self.search_keyword(&speciality, &place, &query).await?;
+        }
+    }
+
+    /// Adds the practitioners of `page` and the pages after it, until there
+    /// are `check`. Returns whether these were all pages.
+    async fn collect(
+        &self,
+        mut page: Search,
+        query: &mut SearchQuery,
+        check: usize,
+        practitioners: &mut Vec<SearchResult>,
+    ) -> Result<bool, Error> {
+        let mut read = 0;
+        loop {
+            let count = page.results.len() as u64;
+            read += count;
+            for result in page.results {
+                // Somebody of an earlier window comes again in a later one.
+                if !practitioners.iter().any(|known| same(known, &result)) {
+                    practitioners.push(result);
+                }
+            }
+            let all = read >= page.total;
+            if all || count == 0 || practitioners.len() >= check {
+                return Ok(all);
+            }
+            query.page += 1;
+            let (speciality, place) = (page.speciality, page.place);
+            page = self.search_keyword(&speciality, &place, query).await?;
+        }
+    }
+}
+
+/// Whether two results are the same practitioner in the same practice.
+fn same(a: &SearchResult, b: &SearchResult) -> bool {
+    (&a.url, a.practice_id) == (&b.url, b.practice_id)
 }

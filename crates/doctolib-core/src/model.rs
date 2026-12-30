@@ -194,11 +194,15 @@ pub struct Earliest {
     /// The speciality that was searched.
     pub speciality: Keyword,
     pub place: Place,
-    /// How many practitioners there are.
-    pub total: u64,
-    /// How many of them were checked. The others can have earlier
-    /// appointments.
+    /// How many practitioners were checked.
     pub checked: usize,
+    /// How many there are: those with a free appointment within
+    /// `within` days, or all if that is `null`.
+    pub total: u64,
+    pub within: Option<u32>,
+    /// Whether everybody who can have the earliest appointment was checked.
+    /// If not, somebody else can have an earlier one.
+    pub complete: bool,
     /// The earliest appointment of each practitioner that has one, the
     /// earliest first.
     pub appointments: Vec<Appointment>,

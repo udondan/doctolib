@@ -125,7 +125,7 @@
   {
     "name": "doctolib_earliest",
     "title": "Earliest free appointments",
-    "description": "Finds the earliest free appointment of each of the first practitioners with a speciality at a place, the earliest first, with the url to book. It checks `check` practitioners of `total`, about one per second; the others can have earlier appointments, so tell the user how many were checked. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
+    "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second, and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kind of appointment Doctolib picks for the search and ignores the insurance: check that with doctolib_profile, and other kinds with doctolib_slots.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -204,6 +204,15 @@
           "default": false,
           "description": "Only who offers video consultations.",
           "type": "boolean"
+        },
+        "within": {
+          "description": "Only who has a free appointment within this many days, 1 to 60.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -491,10 +500,14 @@
           "type": "array"
         },
         "checked": {
-          "description": "How many of them were checked. The others can have earlier\nappointments.",
+          "description": "How many practitioners were checked.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "complete": {
+          "description": "Whether everybody who can have the earliest appointment was checked.\nIf not, somebody else can have an earlier one.",
+          "type": "boolean"
         },
         "place": {
           "$ref": "#/$defs/Place"
@@ -504,17 +517,27 @@
           "description": "The speciality that was searched."
         },
         "total": {
-          "description": "How many practitioners there are.",
+          "description": "How many there are: those with a free appointment within\n`within` days, or all if that is `null`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "within": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
         "speciality",
         "place",
-        "total",
         "checked",
+        "total",
+        "within",
+        "complete",
         "appointments"
       ],
       "type": "object"
@@ -875,7 +898,7 @@
   {
     "name": "doctolib_search",
     "title": "Search practitioners",
-    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. It does not say when they have free appointments: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
+    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. `within` keeps only those with a free appointment soon, but the result does not say when: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -947,6 +970,15 @@
           "default": false,
           "description": "Only who offers video consultations.",
           "type": "boolean"
+        },
+        "within": {
+          "description": "Only who has a free appointment within this many days, 1 to 60.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

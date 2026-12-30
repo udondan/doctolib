@@ -47,7 +47,7 @@ doctolib profile https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster
 # its free appointments of one kind in the next two weeks
 doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster \
   --reason Kontrolle --insurance public --days 14
-# the earliest free appointments of the first 20 dentists
+# the earliest free appointments of up to 20 dentists
 doctolib earliest Zahnarzt "Frankfurt am Main" --check 20
 ```
 
@@ -70,10 +70,13 @@ sector, and the price if Doctolib names one, which is common in Italy.
 `--telehealth` only video consultations. The search cannot filter by the kind of
 insurance; `profile` shows it for each kind of appointment.
 
-`earliest` needs a request for each practitioner and so checks only the first
-ones of the search, 10 by default and at most 50. The others can have earlier
-appointments. It looks at the kind of appointment that Doctolib picks for the
-search, which can be for one kind of insurance only; `slots` lists the others.
+`earliest` needs a request for each practitioner and checks 10 by default and at
+most 50. It starts with everybody who has an appointment until tomorrow, then
+those within 3 and 14 days, then the others, and says whether somebody it did not
+check can have an earlier one. It looks at the kind of appointment that Doctolib
+picks for the search, which can be for one kind of insurance only; `slots` lists
+the others. `--within 7` keeps only practitioners with an appointment in the next
+7 days, also for `search`.
 Times are in the local time of the practice.
 
 The output is text on a terminal and JSON otherwise; `-o text`, `-o json` and
