@@ -375,12 +375,11 @@ impl Context {
 }
 
 /// Says that a profile is blocked, for people only.
-fn note_blocked(url: &str, format: Format) -> anyhow::Result<()> {
-    let note = Blocklist::load(&env)?.note(url);
+fn note_blocked(url: &str, format: Format) {
+    let note = blocklist::note(url, &env);
     if let Some(note) = note.filter(|_| format == Format::Text) {
         eprintln!("{note}");
     }
-    Ok(())
 }
 
 async fn block(
@@ -577,7 +576,7 @@ async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Resul
 }
 
 async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Result<()> {
-    note_blocked(&args.url, format)?;
+    note_blocked(&args.url, format);
     let country = Country::of_url(&args.url).unwrap_or(context.country);
     let mut used = Vec::new();
     let insurance = args.insurance.map(Into::into);
@@ -639,7 +638,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             from,
             days,
         } => {
-            note_blocked(&url, format)?;
+            note_blocked(&url, format);
             let country = Country::of_url(&url).unwrap_or(country);
             let mut used = Vec::new();
             let insurance = insurance.map(Into::into);
@@ -683,7 +682,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             output::show(&entry, format, out, text::unblocked)
         }
         Command::Profile { url } => {
-            note_blocked(&url, format)?;
+            note_blocked(&url, format);
             let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }

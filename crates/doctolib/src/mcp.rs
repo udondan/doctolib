@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Context;
 use crate::agent;
-use crate::blocklist::Blocklist;
+use crate::blocklist::{Blocklist, note as blocklist_note};
 use crate::settings::Given;
 
 /// What the model learns about the server when it connects.
@@ -272,8 +272,7 @@ fn plain(error: anyhow::Error) -> Error {
 
 /// Adds that the user has blocked the profile of a call, if so.
 fn note_blocked(url: &str, mut result: CallToolResult) -> CallToolResult {
-    let note = Blocklist::load(&crate::env).ok();
-    let note = note.and_then(|list| list.note(url));
+    let note = blocklist_note(url, &crate::env);
     result.content.extend(note.map(ContentBlock::text));
     result
 }

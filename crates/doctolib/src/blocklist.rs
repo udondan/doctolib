@@ -92,6 +92,12 @@ impl Blocklist {
     }
 }
 
+/// [`Blocklist::note`] of the stored list. One that cannot be read stops
+/// nothing that works without it.
+pub(crate) fn note(url: &str, env: Env) -> Option<String> {
+    Blocklist::load(env).ok()?.note(url)
+}
+
 /// Blocks a profile, or changes its note. Reads the profile, so that only
 /// what exists gets on the list.
 pub(crate) async fn block(

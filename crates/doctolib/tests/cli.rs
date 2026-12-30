@@ -475,6 +475,8 @@ async fn keeps_a_blocklist() {
     std::fs::write(&file, "nonsense").unwrap();
     let (_, error) = doctolib(&["block"]).await;
     assert!(error.contains("is not valid"), "{error}");
+    let (shown, _) = doctolib(&["profile", page]).await;
+    assert!(shown.starts_with("Praxis Muster\n"), "{shown}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
