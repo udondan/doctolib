@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::keywords::full_name;
@@ -32,6 +32,24 @@ pub const SECTORS: [&str; 12] = [
 /// The most days [`SearchQuery::within`] can have.
 pub const MAX_WITHIN: u32 = 60;
 
+/// The gender of a practitioner, as Doctolib names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Gender {
+    Female,
+    Male,
+}
+
+impl Gender {
+    /// The name on Doctolib.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Female => "female",
+            Self::Male => "male",
+        }
+    }
+}
+
 /// What to search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchQuery {
@@ -48,8 +66,18 @@ pub struct SearchQuery {
     pub sectors: Vec<String>,
     /// Only practitioners with a free appointment within this many days.
     pub within: Option<u32>,
+    /// Only practitioners of this gender. Leaves out practices, and whom
+    /// Doctolib names no gender for.
+    pub gender: Option<Gender>,
     /// The page, from 1.
     pub page: u32,
+}
+
+impl SearchQuery {
+    /// Whether a result has the gender that is asked for.
+    pub(crate) fn fits(&self, result: &SearchResult) -> bool {
+        self.gender.is_none() || result.gender == self.gender
+    }
 }
 
 #[derive(Deserialize)]
@@ -65,6 +93,7 @@ struct Provider {
     title: Option<String>,
     first_name: Option<String>,
     name: Option<String>,
+    gender: Option<String>,
     speciality: Option<Speciality>,
     location: Option<Location>,
     languages: Option<Vec<String>>,
@@ -139,7 +168,11 @@ impl Provider {
             zipcode: location.zipcode,
             city: location.city,
         });
+        let gender = [Gender::Female, Gender::Male]
+            .into_iter()
+            .find(|gender| self.gender.as_deref() == Some(gender.name()));
         SearchResult {
+            gender,
             name: full_name(&[self.title, self.first_name, self.name]),
             speciality: self.speciality.and_then(|speciality| speciality.name),
             address: address.unwrap_or_default(),
@@ -232,6 +265,13 @@ impl Client {
     /// One page of the practitioners and practices with a speciality at a
     /// place.
     pub async fn search(&self, query: &SearchQuery) -> Result<Search, Error> {
+        let mut page = self.search_everybody(query).await?;
+        page.results.retain(|result| query.fits(result));
+        Ok(page)
+    }
+
+    /// Like [`Self::search`], but with every gender.
+    pub(crate) async fn search_everybody(&self, query: &SearchQuery) -> Result<Search, Error> {
         if query.page == 0 {
             return Err(Error::InvalidInput("the first page is 1".to_owned()));
         }
@@ -303,6 +343,7 @@ impl Client {
             place: place.clone(),
             total: answer.total,
             page: query.page,
+            gender: query.gender,
             results: results.map(|provider| provider.result(self)).collect(),
         })
     }

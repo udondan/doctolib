@@ -130,8 +130,10 @@ fn keeps_settings() {
     let ignored = ["-o", "text", "--no-config", "slots", "/x/erika-muster"];
     let (_, error) = doctolib(&ignored);
     assert!(error.starts_with("error: "), "{error}");
-    let (_, error) = doctolib(&["earliest", "dentiste"]);
-    assert!(error.contains("the place is missing"), "{error}");
+    for gender in ["female", "male"] {
+        let (_, error) = doctolib(&["earliest", "dentiste", "--gender", gender]);
+        assert!(error.contains("the place is missing"), "{error}");
+    }
 
     // A broken file can still be found, and nothing ignores it.
     std::fs::write(&file, "country = 'at'").unwrap();

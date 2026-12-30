@@ -350,6 +350,7 @@ impl Client {
             checked,
             total: candidates.total,
             within: candidates.within,
+            gender: query.gender,
             insurance,
             not_insured,
             complete: candidates.complete && confirmed,
@@ -370,7 +371,7 @@ impl Client {
             page: 1,
             ..query.clone()
         };
-        let mut page = self.search(&query).await?;
+        let mut page = self.search_everybody(&query).await?;
         let (speciality, place) = (page.speciality.clone(), page.place.clone());
         let mut practitioners = Vec::new();
         let mut first = None;
@@ -380,7 +381,7 @@ impl Client {
             let all = self.collect(page, &mut query, check, &mut practitioners);
             let all = all.await?;
             // The first window with anybody has the earliest appointment.
-            if total > 0 && first.is_none() {
+            if first.is_none() && !(all && practitioners.is_empty()) {
                 first = Some((query.within, all && practitioners.len() <= check));
             }
             let next = windows.next().filter(|_| practitioners.len() < check);
@@ -419,7 +420,8 @@ impl Client {
             read += count;
             for result in page.results {
                 // Somebody of an earlier window comes again in a later one.
-                if !practitioners.iter().any(|known| same(known, &result)) {
+                let new = !practitioners.iter().any(|known| same(known, &result));
+                if new && query.fits(&result) {
                     practitioners.push(result);
                 }
             }

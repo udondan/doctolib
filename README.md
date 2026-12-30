@@ -67,7 +67,10 @@ sector, and the price if Doctolib names one, which is common in Italy.
 `--insurance` works in Germany only.
 
 `search` prints 20 results per page; `--page` shows the next ones and
-`--telehealth` only video consultations. The search cannot filter by the kind of
+`--telehealth` only video consultations. `--gender female` or `--gender male`, also
+for `earliest`, keeps only practitioners of that gender. Doctolib does not filter by
+it, so `search` shows those of the 20 on a page who fit, and practices and whom
+Doctolib names no gender for are left out. The search cannot filter by the kind of
 insurance; `profile` shows it for each kind of appointment.
 
 `earliest` needs a request for each practitioner and checks 10 by default and at

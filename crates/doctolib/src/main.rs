@@ -191,6 +191,10 @@ struct SearchArgs {
     /// repeated.
     #[arg(long = "sector", value_name = "SECTOR", value_parser = SECTORS)]
     sectors: Vec<String>,
+    /// Only women or only men. Leaves out practices, and whom Doctolib names
+    /// no gender for.
+    #[arg(long, value_enum)]
+    gender: Option<Gender>,
 }
 
 impl SearchArgs {
@@ -211,6 +215,7 @@ impl SearchArgs {
             speciality: self.speciality,
             telehealth: self.telehealth,
             within: self.within,
+            gender: self.gender.map(Into::into),
             page,
             ..SearchQuery::default()
         };
@@ -242,6 +247,22 @@ impl Context {
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 enum Browser {
     Firefox,
+}
+
+/// The gender of a practitioner.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Gender {
+    Female,
+    Male,
+}
+
+impl From<Gender> for doctolib_core::Gender {
+    fn from(gender: Gender) -> Self {
+        match gender {
+            Gender::Female => Self::Female,
+            Gender::Male => Self::Male,
+        }
+    }
 }
 
 /// The kind of insurance of the patient.
