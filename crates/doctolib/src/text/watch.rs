@@ -57,6 +57,7 @@ pub(crate) fn news(result: &Results, out: &mut impl Write) -> anyhow::Result<()>
                 Some(&*found.name),
                 found.visit_reason.as_deref(),
                 distance.as_deref(),
+                found.request.then_some("on request"),
             ];
             writeln!(out, "  {}  {}", minute(&found.time), join(&parts))?;
             writeln!(out, "    {}", clean(found.url.as_deref().unwrap_or("-")))?;
@@ -81,6 +82,7 @@ mod tests {
             time: "2027-01-21T13:30:00.000+01:00".into(),
             name: "Dr. Erika Muster".into(),
             visit_reason: Some("Kontrolle".into()),
+            request: true,
             address: None,
             distance: Some(3.24),
             url: Some("https://www.doctolib.de/x".into()),
@@ -98,7 +100,7 @@ mod tests {
             checked(3, Vec::new(), true),
         ];
         let text = printed(|out| news(&Results { results }, out));
-        let start = "1  Zahnarzt: 12 new\n  2027-01-21 13:30  Dr. Erika Muster, Kontrolle, 3.2 km\n    \
+        let start = "1  Zahnarzt: 12 new\n  2027-01-21 13:30  Dr. Erika Muster, Kontrolle, 3.2 km, on request\n    \
                      https://www.doctolib.de/x\n";
         assert!(text.starts_with(start), "{text}");
         let end =

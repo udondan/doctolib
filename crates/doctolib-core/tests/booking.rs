@@ -172,15 +172,25 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         "/availabilities.json"
             if case == Case::TwoPlaces && parts.uri.query().unwrap().contains("practice_ids=4") =>
         {
-            Json(json!({ "availabilities": [{ "slots": ["2099-01-20T11:00:00.000+01:00"] }] }))
-                .into_response()
+            // The other practice has this one free.
+            Json(json!({ "availabilities": [{
+                "slots": ["2099-01-20T11:00:00.000+01:00"], "appointment_request_slots": [TIME],
+            }] }))
+            .into_response()
         }
-        "/availabilities.json" => Json(json!({ "availabilities": [
-            { "slots": [TIME, "2099-01-20T10:00:00.000+01:00"] },
-        ] }))
-        .into_response(),
+        "/availabilities.json" => free_times(),
         _ => profile(case),
     }
+}
+
+/// Two free times, one of them with a substitute, and one on request.
+fn free_times() -> Response {
+    Json(json!({ "availabilities": [{
+        "slots": [TIME, "2099-01-20T10:00:00.000+01:00"],
+        "substitution": { "Dr. Max Beispiel": { "slots": [TIME], "status": "substitute" } },
+        "appointment_request_slots": ["2099-01-20T12:00:00.000+01:00"],
+    }] }))
+    .into_response()
 }
 
 fn profile(case: Case) -> Response {
@@ -319,6 +329,7 @@ async fn books_an_appointment() {
     assert_eq!(plan.address.street.as_deref(), Some("Musterweg 1"));
     assert_eq!((&*plan.patient, plan.new_patient), ("Erika Muster", true));
     assert_eq!(plan.notices, ["Bitte nüchtern kommen"]);
+    assert_eq!(plan.substitute.as_deref(), Some("Dr. Max Beispiel"));
     // Nothing is booked yet.
     assert_eq!(doctolib.state(), (true, false, 0));
 
@@ -369,6 +380,20 @@ async fn leaves_no_draft_behind() {
         assert_eq!(error.unwrap_err().status(), status);
         assert_eq!(doctolib.state(), (false, false, 0));
     }
+}
+
+#[tokio::test]
+async fn leaves_requests_to_the_website() {
+    let doctolib = Doctolib::start(Case::Fine).await;
+    let order = Order {
+        start: "2099-01-20 12:00".to_owned(),
+        ..order()
+    };
+    let client = doctolib.server.client();
+    let error = doctolib.account().reserve(&client, &order).await;
+    let error = error.unwrap_err();
+    assert_eq!(error.status(), "needs_website");
+    assert!(error.to_string().contains("has to approve it"), "{error}");
 }
 
 #[tokio::test]

@@ -164,21 +164,31 @@ impl Client {
         query: &SlotsQuery,
         practice: Option<u64>,
         start: &str,
-    ) -> Result<(String, u64), Error> {
+    ) -> Result<(String, u64, Option<String>), Error> {
         let practices = practice.map_or_else(|| reason.practice_ids.clone(), |id| vec![id]);
         let (mut found, mut candidates) = (Vec::new(), Vec::new());
+        let mut requested = false;
         for practice in practices {
             let free = self.free(profile, reason, query, Some(practice));
-            let times = free.await?.slots;
-            found.extend(choose_time(&times, start).map(|time| (time, practice)));
-            candidates.extend(times);
+            let free = free.await?;
+            requested |= choose_time(&free.requests, start).is_some();
+            found.extend(choose_time(&free.slots, start).map(|time| {
+                let mut others = free.substitutes.iter();
+                let other = others.find(|other| other.slots.contains(&time));
+                (time, practice, other.map(|other| other.name.clone()))
+            }));
+            candidates.extend(free.slots);
         }
-        if let [_, (_, second), ..] = &found[..] {
+        if let [_, (_, second, _), ..] = &found[..] {
             let message = format!(
                 "several practices of the profile have that time: name one at the end of the \
                  address, like ?pid=practice-{second}"
             );
             return Err(Error::InvalidInput(message));
+        }
+        if found.is_empty() && requested {
+            let why = "the practice has to approve it first";
+            return Err(website(why, &profile.url));
         }
         candidates.sort_unstable();
         candidates.dedup();
@@ -242,7 +252,7 @@ impl Account {
         let profile = client.profile(&order.url).await?;
         let reason = choose(&profile, &query, practice)?;
         let free = client.offer(&profile, reason, &query, practice, &order.start);
-        let (time, practice) = free.await?;
+        let (time, practice, substitute) = free.await?;
         let start = instant(&time)?;
 
         let mut session = self.ready().await?;
@@ -308,6 +318,7 @@ impl Account {
                 new_patient: body["draft"]["new_patient"] == true,
                 insurance,
                 price: reason.price,
+                substitute,
                 notices,
                 url: profile.url.clone(),
             },

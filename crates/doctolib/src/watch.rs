@@ -57,6 +57,9 @@ pub(crate) struct Watch {
     /// All times at the last check, for a profile.
     #[serde(default)]
     times: BTreeSet<String>,
+    /// Those of them that could only be requested.
+    #[serde(default)]
+    requests: BTreeSet<String>,
     /// The day after the last one of that check.
     seen_until: Option<Date>,
 }
@@ -65,6 +68,8 @@ pub(crate) struct Watch {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct First {
     time: String,
+    #[serde(default)]
+    request: bool,
     distance: Option<f64>,
 }
 
@@ -104,6 +109,9 @@ pub(crate) struct News {
     pub(crate) name: String,
     /// The kind of appointment.
     pub(crate) visit_reason: Option<String>,
+    /// Whether it can only be requested on the website, and the practice
+    /// confirms or declines it later.
+    pub(crate) request: bool,
     pub(crate) address: Option<Address>,
     /// In km from the place of the search.
     pub(crate) distance: Option<f64>,
@@ -209,6 +217,7 @@ pub(crate) async fn add(
         checked: None,
         firsts: BTreeMap::new(),
         times: BTreeSet::new(),
+        requests: BTreeSet::new(),
         seen_until: None,
     };
     let listed = Listed::from(&watch);
@@ -319,23 +328,34 @@ impl Watch {
         firsts.retain(|_, first| first.distance.is_some_and(|km| km > reach));
         let mut new = Vec::new();
         for found in found.appointments {
-            let (time, who) = (found.time, found.practitioner);
+            let (time, who) = (found.time.clone(), found.practitioner);
             if !fits(&time) {
                 continue;
             }
             let key = who.url.clone().unwrap_or_else(|| who.name.clone());
             let distance = who.distance;
-            if before.get(&key).is_none_or(|before| time < before.time) {
+            // One that could only be requested, and can be booked now, is new.
+            let request = found.request;
+            let better = |before: &First| time < before.time || (before.request && !request);
+            if before.get(&key).is_none_or(better) {
                 new.push(News {
                     time: time.clone(),
                     name: who.name,
                     visit_reason: who.visit_reason.map(|reason| reason.name),
+                    request,
                     address: Some(who.address),
                     distance: who.distance,
                     url: who.url,
                 });
             }
-            firsts.insert(key, First { time, distance });
+            firsts.insert(
+                key,
+                First {
+                    time,
+                    request,
+                    distance,
+                },
+            );
         }
         self.firsts = firsts;
         new
@@ -346,20 +366,24 @@ impl Watch {
     fn added(&mut self, found: Slots) -> Vec<News> {
         let reached = self.seen_until.map(|day| day.to_string());
         let known = |time: &str| reached.as_ref().is_some_and(|end| day(time) >= &**end);
-        let times: BTreeSet<String> = found.slots.into_iter().collect();
-        let new = times
-            .iter()
-            .filter(|time| !self.times.contains(*time) && !known(time));
+        let requests: BTreeSet<String> = found.requests.into_iter().collect();
+        let times: BTreeSet<String> = found.slots.into_iter().chain(requests.clone()).collect();
+        let new = times.iter().filter(|time| {
+            let better = self.requests.contains(*time) && !requests.contains(*time);
+            (!self.times.contains(*time) || better) && !known(time)
+        });
         let new = new.map(|time| News {
             time: time.clone(),
             name: found.name.clone(),
             visit_reason: Some(found.visit_reason.name.clone()),
+            request: requests.contains(time),
             address: None,
             distance: None,
             url: Some(found.url.clone()),
         });
         let new = new.collect();
         self.times = times;
+        self.requests = requests;
         let days = jiff::Span::new().days(found.days);
         self.seen_until = Some(found.from.saturating_add(days));
         new
@@ -385,6 +409,7 @@ mod tests {
             checked: None,
             firsts: BTreeMap::new(),
             times: BTreeSet::new(),
+            requests: BTreeSet::new(),
             seen_until: None,
         }
     }
@@ -409,7 +434,9 @@ mod tests {
     #[test]
     fn tells_which_times_of_a_profile_are_new() {
         let mut watch = watch(None);
+        // From 100 on, they can only be requested.
         let mut find = |from: i8, free: &[u32]| {
+            let (slots, requests): (Vec<u32>, Vec<u32>) = free.iter().partition(|day| **day < 100);
             let new = watch.added(Slots {
                 name: "Praxis Muster".to_owned(),
                 visit_reason: ReasonName {
@@ -418,7 +445,9 @@ mod tests {
                 },
                 from: date(2027, 1, from),
                 days: 10,
-                slots: free.iter().map(|day| time(*day)).collect(),
+                slots: slots.into_iter().map(time).collect(),
+                substitutes: Vec::new(),
+                requests: requests.into_iter().map(|day| time(day - 100)).collect(),
                 hours: None,
                 next_slot: None,
                 not_yet_open: false,
@@ -433,6 +462,11 @@ mod tests {
         assert_eq!(find(1, &[3, 4, 5]), "03");
         // The last check did not reach the 11th.
         assert_eq!(find(2, &[3, 4, 5, 10, 11]), "10");
+        // A request is news once, and again when it can be booked.
+        assert_eq!(find(2, &[106]), "06");
+        assert_eq!(find(2, &[106]), "");
+        assert_eq!(find(2, &[6]), "06");
+        assert_eq!(find(2, &[106]), "");
     }
 
     #[test]
@@ -440,7 +474,10 @@ mod tests {
         let mut watch = watch(Some(date(2027, 1, 20)));
         let mut find = |reach: Option<f64>, free: &[(&str, f64, u32)]| {
             let appointments = free.iter().map(|(name, distance, day)| Appointment {
-                time: time(*day),
+                // From 100 on, it can only be requested.
+                time: time(*day % 100),
+                substitute: None,
+                request: *day >= 100,
                 practitioner: somebody(name, *distance),
             });
             let new = watch.earlier(Earliest {
@@ -481,6 +518,10 @@ mod tests {
         // The nearer one would have been checked, so nothing was free.
         assert_eq!(find(Some(2.0), &[b]), "");
         assert_eq!(find(Some(1.0), &[a]), "10");
+        // A request at the same time as before is news when it can be booked.
+        assert_eq!(find(None, &[("d", 1.0, 111)]), "11");
+        assert_eq!(find(None, &[("d", 1.0, 111)]), "");
+        assert_eq!(find(None, &[("d", 1.0, 11)]), "11");
     }
 
     fn place() -> Place {

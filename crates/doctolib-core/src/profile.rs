@@ -28,6 +28,7 @@ struct Profile {
     id: Option<u64>,
     name_with_title: Option<String>,
     speciality: Option<Speciality>,
+    bookable_on_request_enabled: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -239,6 +240,7 @@ impl Client {
             id: data.profile.id,
             name: full_name(&[data.profile.name_with_title]),
             speciality: data.profile.speciality.and_then(|s| s.name),
+            on_request: data.profile.bookable_on_request_enabled != Some(false),
             url: page.into(),
             practices: data.places.into_iter().map(Place::practice).collect(),
             visit_reasons: reasons

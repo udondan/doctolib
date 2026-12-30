@@ -588,7 +588,9 @@ async fn knows_the_insurances_of_germany_only() {
 fn over_months(parts: &Parts, _: &str) -> Response {
     let query = parts.uri.query().unwrap_or_default();
     if parts.uri.path() != "/availabilities.json" {
-        return Json(profile()).into_response();
+        let mut profile = profile();
+        profile["data"]["profile"]["bookable_on_request_enabled"] = json!(false);
+        return Json(profile).into_response();
     }
     let start = query.split("start_date=").nth(1).unwrap();
     let start: Date = start[..10].parse().unwrap();
@@ -746,6 +748,191 @@ async fn lists_only_when_the_user_has_time() {
     query.hours.before = query.hours.after;
     let error = server.client().slots(&query).await.unwrap_err();
     assert_eq!(error.status(), "invalid_input");
+}
+
+const FIRST: &str = "2099-01-21T09:00:00.000+01:00";
+const SECOND: &str = "2099-01-22T09:00:00.000+01:00";
+
+/// Somebody has a free time with a substitute and one on request. Those with
+/// the second kind of appointment have only one on request.
+fn on_request(parts: &Parts, body: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return answer(parts, body);
+    }
+    let bookable = parts.uri.query().unwrap().contains("visit_motive_ids=1&");
+    let slots = if bookable {
+        json!([FIRST, SECOND])
+    } else {
+        json!([])
+    };
+    let others = json!({ "Dr. Max  Beispiel": { "slots": [SECOND, { "start_date": FIRST }] } });
+    // For longer periods, there is one that can be booked, but much later.
+    let long = parts.uri.query().unwrap().contains("limit=15") && !bookable;
+    let next = long.then_some("2099-06-01T09:00:00.000+01:00");
+    if parts.uri.query().unwrap().contains("start_date=2099-02-04") && bookable {
+        // The second period, for hours that do not fit in the first one.
+        return Json(json!({ "availabilities": [{ "slots": [LATE] }] })).into_response();
+    }
+    Json(json!({ "next_slot": next, "availabilities": [
+        { "slots": [], "substitution": null, "appointment_request_slots": [DAY_BEFORE] },
+        { "slots": slots, "substitution": others },
+    ] }))
+    .into_response()
+}
+
+const LATE: &str = "2099-02-10T11:00:00.000+01:00";
+const DAY_BEFORE: &str = "2099-01-20T09:00:00.000+01:00";
+
+#[tokio::test]
+async fn names_substitutes_and_requests() {
+    let server = Server::start(on_request).await;
+    let client = server.client();
+    let mut query = slots("/x/erika-muster", Some("Kontrolle"));
+    query.from = Some(FAR);
+    query.days = 2;
+    let found = client.slots(&query).await.unwrap();
+    assert_eq!(found.slots, [FIRST, SECOND]);
+    assert_eq!(found.requests, [DAY_BEFORE]);
+    let [other] = &found.substitutes[..] else {
+        panic!("one substitute")
+    };
+    assert_eq!(
+        (&*other.name, &other.slots),
+        ("Dr. Max Beispiel", &found.slots)
+    );
+
+    // What can be booked goes first, although the other is earlier.
+    for hours in [
+        Hours::default(),
+        Hours {
+            after: Some(jiff::civil::time(8, 0, 0, 0)),
+            ..Hours::default()
+        },
+    ] {
+        let wanted = Wanted {
+            hours,
+            ..Wanted::default()
+        };
+        let found = client.earliest(&dentists(), 2, Some(FAR), &wanted).await;
+        let found = found.unwrap().appointments;
+        let shown = found
+            .iter()
+            .map(|one| (&*one.time, one.request, one.substitute.is_some()));
+        assert_eq!(
+            shown.collect::<Vec<_>>(),
+            [(DAY_BEFORE, true, false), (FIRST, false, true)]
+        );
+    }
+}
+
+#[tokio::test]
+async fn looks_further_before_it_shows_a_request() {
+    let server = Server::start(on_request).await;
+    // On Tuesdays, the first period has only a request, and the second one a
+    // time that can be booked.
+    let hours = Hours {
+        weekdays: vec![Weekday::Tue],
+        ..Hours::default()
+    };
+    let mut wanted = Wanted {
+        hours,
+        ..Wanted::default()
+    };
+    let client = server.client();
+    let first = async |wanted: &Wanted| {
+        let mut query = dentists();
+        query.radius = Some(12);
+        let found = client.earliest(&query, 1, Some(FAR), wanted).await;
+        let mut found = found.unwrap().appointments;
+        found.pop().map(|one| (one.time, one.request))
+    };
+    assert_eq!(first(&wanted).await, Some((LATE.to_owned(), false)));
+    // That is too late in the day here.
+    wanted.hours.before = Some(jiff::civil::time(10, 0, 0, 0));
+    assert_eq!(first(&wanted).await, Some((DAY_BEFORE.to_owned(), true)));
+}
+
+/// A practice with a time on request after three weeks, and one that can be
+/// booked after six.
+fn request_between(parts: &Parts, _: &str) -> Response {
+    let query = parts.uri.query().unwrap_or_default();
+    if parts.uri.path() != "/availabilities.json" {
+        return Json(profile()).into_response();
+    }
+    let requests = if query.contains("start_date=2099-02-04") {
+        json!([LATE])
+    } else {
+        json!([])
+    };
+    let days = json!([{ "slots": [], "appointment_request_slots": requests }]);
+    let next = "2099-03-03T09:00:00.000+01:00";
+    Json(json!({ "next_slot": next, "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn lists_requests_before_the_next_bookable_time() {
+    let server = Server::start(request_between).await;
+    let mut query = slots("/x/erika-muster", Some("Kontrolle"));
+    query.from = Some(FAR);
+    query.days = 40;
+    let found = server.client().slots(&query).await.unwrap();
+    assert_eq!(found.requests, [LATE]);
+}
+
+/// Everybody has only a time on request, after three weeks.
+fn request_later(parts: &Parts, body: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return answer(parts, body);
+    }
+    let query = parts.uri.query().unwrap_or_default();
+    let requests = if query.contains("start_date=2099-02-04") {
+        json!([LATE])
+    } else {
+        json!([])
+    };
+    let days = json!([{ "slots": [], "appointment_request_slots": requests }]);
+    Json(json!({ "next_slot": null, "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn finds_a_request_after_the_first_days() {
+    let server = Server::start(request_later).await;
+    let wanted = Wanted {
+        reasons: vec!["Kontrolle".to_owned()],
+        ..Wanted::default()
+    };
+    let found = server.client();
+    let found = found.earliest(&dentists(), 1, Some(FAR), &wanted).await;
+    let first = &found.unwrap().appointments[0];
+    assert_eq!((&*first.time, first.request), (LATE, true));
+}
+
+/// Everybody has a time on request tomorrow, and one that can be booked after
+/// some weeks.
+fn request_tomorrow(parts: &Parts, body: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return answer(parts, body);
+    }
+    let day = |days: i64| jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * days);
+    let days = json!([{ "slots": [], "appointment_request_slots": [day(1).to_string()] }]);
+    Json(json!({ "next_slot": day(40).to_string(), "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn shows_a_request_if_the_bookable_time_is_too_late() {
+    let server = Server::start(request_tomorrow).await;
+    let wanted = Wanted {
+        reasons: vec!["Kontrolle".to_owned()],
+        ..Wanted::default()
+    };
+    for (within, request) in [(Some(7), true), (None, false)] {
+        let query = SearchQuery {
+            within,
+            ..dentists()
+        };
+        let found = server.client().earliest(&query, 1, None, &wanted).await;
+        assert_eq!(found.unwrap().appointments[0].request, request);
+    }
 }
 
 #[tokio::test]
