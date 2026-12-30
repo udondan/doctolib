@@ -152,6 +152,9 @@ struct Calendars<'a> {
     agendas: &'a [u64],
     practices: &'a [u64],
     insurance: Option<Insurance>,
+    /// Whether they can have times on request, which Doctolib does not count
+    /// when it names the next free one.
+    on_request: bool,
 }
 
 /// Numbers the way Doctolib wants them.
@@ -302,6 +305,7 @@ impl Client {
                 None => &reason.practice_ids,
             },
             insurance: query.insurance,
+            on_request: profile.on_request,
         };
         let from = query.from.unwrap_or_else(|| self.today());
         let mut window = self.windows(&calendars, from, query.days).await?;
@@ -366,7 +370,7 @@ impl Client {
             let closed = answer.reason.as_deref() == Some("not_opened_availability");
 
             start = start.saturating_add(jiff::Span::new().days(left));
-            if free.len() == before {
+            if free.len() == before && !calendars.on_request {
                 // The days until the next time are empty.
                 let day = next.as_deref().and_then(day_of);
                 start = start.max(day.unwrap_or(start));

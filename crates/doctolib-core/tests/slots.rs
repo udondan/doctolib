@@ -588,7 +588,9 @@ async fn knows_the_insurances_of_germany_only() {
 fn over_months(parts: &Parts, _: &str) -> Response {
     let query = parts.uri.query().unwrap_or_default();
     if parts.uri.path() != "/availabilities.json" {
-        return Json(profile()).into_response();
+        let mut profile = profile();
+        profile["data"]["profile"]["bookable_on_request_enabled"] = json!(false);
+        return Json(profile).into_response();
     }
     let start = query.split("start_date=").nth(1).unwrap();
     let start: Date = start[..10].parse().unwrap();
@@ -848,6 +850,61 @@ async fn looks_further_before_it_shows_a_request() {
     // That is too late in the day here.
     wanted.hours.before = Some(jiff::civil::time(10, 0, 0, 0));
     assert_eq!(first(&wanted).await, Some((DAY_BEFORE.to_owned(), true)));
+}
+
+/// A practice with a time on request after three weeks, and one that can be
+/// booked after six.
+fn request_between(parts: &Parts, _: &str) -> Response {
+    let query = parts.uri.query().unwrap_or_default();
+    if parts.uri.path() != "/availabilities.json" {
+        return Json(profile()).into_response();
+    }
+    let requests = if query.contains("start_date=2099-02-04") {
+        json!([LATE])
+    } else {
+        json!([])
+    };
+    let days = json!([{ "slots": [], "appointment_request_slots": requests }]);
+    let next = "2099-03-03T09:00:00.000+01:00";
+    Json(json!({ "next_slot": next, "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn lists_requests_before_the_next_bookable_time() {
+    let server = Server::start(request_between).await;
+    let mut query = slots("/x/erika-muster", Some("Kontrolle"));
+    query.from = Some(FAR);
+    query.days = 40;
+    let found = server.client().slots(&query).await.unwrap();
+    assert_eq!(found.requests, [LATE]);
+}
+
+/// Everybody has a time on request tomorrow, and one that can be booked after
+/// some weeks.
+fn request_tomorrow(parts: &Parts, body: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return answer(parts, body);
+    }
+    let day = |days: i64| jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * days);
+    let days = json!([{ "slots": [], "appointment_request_slots": [day(1).to_string()] }]);
+    Json(json!({ "next_slot": day(40).to_string(), "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn shows_a_request_if_the_bookable_time_is_too_late() {
+    let server = Server::start(request_tomorrow).await;
+    let wanted = Wanted {
+        reasons: vec!["Kontrolle".to_owned()],
+        ..Wanted::default()
+    };
+    for (within, request) in [(Some(7), true), (None, false)] {
+        let query = SearchQuery {
+            within,
+            ..dentists()
+        };
+        let found = server.client().earliest(&query, 1, None, &wanted).await;
+        assert_eq!(found.unwrap().appointments[0].request, request);
+    }
 }
 
 #[tokio::test]

@@ -447,6 +447,7 @@ mod tests {
     #[test]
     fn prints_profiles() {
         let result = ProfileDetails {
+            on_request: false,
             id: Some(9),
             name: "Dr. Erika Muster".into(),
             speciality: Some("Zahnärztin".into()),

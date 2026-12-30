@@ -63,6 +63,8 @@ pub struct Wanted {
 struct Look {
     from: Date,
     until: Date,
+    /// When the time that the user gave ends.
+    end: Option<Timestamp>,
 }
 
 /// The first free time of a practitioner.
@@ -146,6 +148,7 @@ impl Client {
         let look = Look {
             from,
             until: from.saturating_add(jiff::Span::new().days(days)),
+            end,
         };
         let windows = match query.within {
             _ if own => &[None],
@@ -345,6 +348,8 @@ impl Client {
             agendas: &reason.agenda_ids,
             practices: practitioner.practice_id.as_slice(),
             insurance,
+            // Only the profile knows it, and that would be another request.
+            on_request: false,
         };
         let Some(time) = self.first(&calendars, look, &wanted.hours).await? else {
             return Ok(First::Nothing);
@@ -408,6 +413,7 @@ impl Client {
                 agendas: &agendas,
                 practices: &practices,
                 insurance: wanted.insurance,
+                on_request: profile.on_request,
             };
             if let Some(time) = self.first(&calendars, look, &wanted.hours).await? {
                 let reason = MatchedReason {
@@ -441,6 +447,11 @@ impl Client {
             substitute: None,
             request: false,
         };
+        // The next one can be long after the end.
+        let late = |time: &str| {
+            let end = look.end;
+            end.is_some_and(|end| instant(time).is_ok_and(|time| time > end))
+        };
         if hours.any() {
             let answer = self.availabilities(calendars, look.from, MIN_DAYS).await?;
             let free = answer.availabilities.into_iter().flat_map(Day::free);
@@ -448,6 +459,7 @@ impl Client {
             let first = slots.drain(..).next();
             // What can be booked goes before what can only be requested.
             let first = first.or_else(|| answer.next_slot.map(later));
+            let first = first.filter(|free| !late(&free.time));
             return Ok(first.or_else(|| requests.into_iter().next()));
         }
         let mut start = look.from;
@@ -462,6 +474,7 @@ impl Client {
             let found = window.free.into_iter().chain(next.clone().map(later));
             // The next one can be after the last day.
             let soon = |time: &str| day_of(time).is_none_or(|day| day < look.until);
+            let soon = |time: &str| soon(time) && !late(time);
             let fits = |free: &Free| hours.fit(&free.time) && soon(&free.time);
             let (requests, bookable): (Vec<_>, Vec<_>) =
                 found.filter(fits).partition(|free| free.request);
@@ -470,7 +483,10 @@ impl Client {
             }
             requested = requested.or_else(|| requests.into_iter().next());
             // The days until the next time are empty.
-            let day = next.as_deref().and_then(day_of).filter(|_| empty);
+            let day = next
+                .as_deref()
+                .and_then(day_of)
+                .filter(|_| empty && !calendars.on_request);
             start = day.map_or(end, |day| day.max(end));
             if window.not_yet_open {
                 break;

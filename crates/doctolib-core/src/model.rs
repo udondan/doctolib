@@ -168,6 +168,9 @@ pub struct ProfileDetails {
     pub url: String,
     pub practices: Vec<Practice>,
     pub visit_reasons: Vec<VisitReason>,
+    /// Whether there can be appointments that the practice has to confirm.
+    #[serde(skip)]
+    pub on_request: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
