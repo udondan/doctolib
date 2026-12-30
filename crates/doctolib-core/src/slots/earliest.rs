@@ -117,8 +117,8 @@ impl Client {
         // Doctolib knows who has an appointment soon only for the kind that it
         // picks itself.
         let own = !wanted.reasons.is_empty();
-        let end = query.within.filter(|_| own).map(soon);
         check_within(query.within)?;
+        let end = query.within.filter(|_| own).map(soon);
         let windows = match query.within {
             _ if own => &[None],
             Some(_) => &[query.within][..],

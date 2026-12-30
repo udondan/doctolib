@@ -446,6 +446,14 @@ async fn finds_kinds_of_appointments_by_name() {
     let found = find(&query, &["Kalender"], public, true).await;
     assert_eq!(found.left_out, 6);
 
+    query.within = Some(u32::MAX);
+    let wanted = Wanted {
+        reasons: vec!["Kontrolle".to_owned()],
+        ..Wanted::default()
+    };
+    let error = client.earliest(&query, 9, None, &wanted).await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+
     // Doctolib does not know these kinds, so the window is checked here.
     query.within = Some(60);
     let found = find(&query, &["Kontrolle mit"], None, false).await;
