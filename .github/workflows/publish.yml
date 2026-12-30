@@ -61,7 +61,7 @@ jobs:
       contents: read
       pull-requests: read # paths-filter lists the files of the pull request via the API
     outputs:
-      release: ${{ steps.filter.outputs.release }}
+      release: ${{ steps.replaced.outputs.replaced != 'true' && steps.filter.outputs.release || 'false' }}
       published: ${{ steps.release.outputs.published }}
     steps:
       - name: Check the tag
@@ -88,6 +88,29 @@ jobs:
             echo "::notice::Release $TAG is published already; its assets are used as they are."
             echo "published=true" >>"$GITHUB_OUTPUT"
           fi
+
+      # Release Please pushes the new versions, and release-please.yml pushes
+      # Cargo.lock right after. The first state can't be packaged, so its run
+      # would always fail. If a newer commit replaces it, only that one is
+      # built.
+      - name: Wait for the commits that complete the release pull request
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')
+        id: replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          for _ in {1..12}; do
+            head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+            if [[ $head != "$HEAD" ]]; then
+              echo "::notice::$head replaced $HEAD, which is not built."
+              echo "replaced=true" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 5
+          done
+
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         if: github.event_name == 'pull_request'
         id: filter
