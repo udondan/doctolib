@@ -364,7 +364,7 @@ impl Account {
             body,
         } = reservation;
         let mut session = self.session.lock().await;
-        if session.fresh() && session.held.is_some_and(|held| held != number) {
+        if session.held.is_some_and(|held| held != number) {
             // The confirmation would book the newer one.
             let message = "another appointment was reserved after this one";
             return Err(Error::InvalidInput(message.to_owned()));
