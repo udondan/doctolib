@@ -14,7 +14,8 @@ Unofficial CLI and MCP server for Doctolib.
 > The name only describes what the tool works with.
 
 `doctolib` finds practitioners and practices and their free appointments,
-without a login, and lists your own appointments, with one. It only reads. Until
+in Germany, France and Italy, without a login. With a login, it lists your own
+appointments in Germany. It only reads. Until
 booking is supported, results link to the booking page of the practice.
 
 ## Installation
@@ -50,6 +51,21 @@ doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster \
 doctolib earliest Zahnarzt "Frankfurt am Main" --check 20
 ```
 
+`--country fr` and `--country it` search in France and Italy, and
+`DOCTOLIB_COUNTRY` sets the country for all commands. Specialities are in the
+language of the country:
+
+```sh
+doctolib --country fr search dentiste Lyon --sector contracted
+doctolib --country it earliest dentista Milano
+```
+
+The address of a profile names its country, so `profile` and `slots` need no
+option. In France, `--sector` keeps only practitioners in a sector of the health
+insurance, like `contracted_1` (secteur 1); `--help` lists them. Results show the
+sector, and the price if Doctolib names one, which is common in Italy.
+`--insurance` works in Germany only.
+
 `search` prints 20 results per page; `--page` shows the next ones and
 `--telehealth` only video consultations. The search cannot filter by the kind of
 insurance; `profile` shows it for each kind of appointment.
@@ -81,6 +97,8 @@ to the times of the requests, so each is looked up once. Map data ©
 fish, elvish and PowerShell.
 
 ## Your own appointments
+
+For doctolib.de only.
 
 ```sh
 doctolib login

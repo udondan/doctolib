@@ -80,6 +80,11 @@ pub struct SearchResult {
     pub address: Address,
     /// Codes like `de`.
     pub languages: Vec<String>,
+    /// The contract with the public health insurance. In France a sector
+    /// like `contracted_1`, in Germany
+    /// `akzeptiert_gesetzlich_versicherte_patient` if patients with it are
+    /// accepted. `None` if Doctolib does not say.
+    pub sector: Option<String>,
     /// Whether video consultations can be booked.
     pub telehealth: bool,
     /// The kind of appointment that fits the search. `None` if none can be
@@ -98,17 +103,28 @@ pub struct Address {
 }
 
 /// The kind of appointment that fits a search.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct MatchedReason {
     pub id: u64,
     pub name: String,
     pub new_patients: Option<bool>,
+    /// What it costs, mostly in Italy.
+    pub price: Option<Price>,
     /// The calendars with its appointments.
     pub agenda_ids: Vec<u64>,
 }
 
+/// A price in euros.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct Price {
+    pub from: f64,
+    /// The highest price, the same as `from` if it is fixed. `None` if
+    /// Doctolib does not name one.
+    pub to: Option<f64>,
+}
+
 /// The practices and the kinds of appointments of a profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct ProfileDetails {
     /// The name, with the title.
     pub name: String,
@@ -128,13 +144,15 @@ pub struct Practice {
 }
 
 /// A kind of appointment that can be booked online.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct VisitReason {
     pub id: u64,
     pub name: String,
     /// The insurances it can be booked with: `public`, `private`. Empty if
     /// Doctolib does not say.
     pub insurances: Vec<String>,
+    /// What it costs, mostly in Italy.
+    pub price: Option<Price>,
     /// The calendars with its appointments.
     pub agenda_ids: Vec<u64>,
     /// The practices with these calendars.

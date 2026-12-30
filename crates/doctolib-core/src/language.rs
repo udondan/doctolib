@@ -5,13 +5,23 @@
 //! 639-1) and translates them.
 
 /// The usual code, and the one of Doctolib where it differs.
-const CODES: [(&str, &str); 6] = [
+const CODES: [(&str, &str); 16] = [
+    ("az", "aze"),
+    ("cs", "cz"),
+    ("da", "dk"),
+    ("el", "gr"),
     ("en", "gb"),
+    ("he", "il"),
+    ("ja", "jp"),
+    ("ko", "kr"),
+    ("lo", "la"),
+    ("ps", "pus"),
+    ("sr", "rs"),
+    ("sv", "se"),
     ("uk", "ua"),
     ("vi", "vn"),
-    ("sr", "rs"),
-    ("ps", "pus"),
-    ("az", "aze"),
+    ("wo", "wol"),
+    ("zh", "cn"),
 ];
 
 /// The code of Doctolib for a usual one.

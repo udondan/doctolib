@@ -6,7 +6,7 @@ use axum::Json;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
-use doctolib_core::{Client, Error, Insurance, SearchQuery, SlotsQuery};
+use doctolib_core::{Client, Country, Error, Insurance, SearchQuery, SlotsQuery};
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
 
@@ -204,6 +204,21 @@ async fn finds_the_earliest_appointments() {
     assert_eq!((found.checked, found.appointments.len()), (4, 2));
     let error = client.earliest(&dentists(), 9, None).await.unwrap_err();
     assert!(matches!(error, Error::UnexpectedAnswer { .. }), "{error}");
+}
+
+#[tokio::test]
+async fn knows_the_insurances_of_germany_only() {
+    let server = Server::start(answer).await;
+    let italian = server.client().for_country(Country::Italy).unwrap();
+    let mut query = slots("/x/erika-muster", Some("1"));
+    query.insurance = Some(Insurance::Public);
+    let error = italian.slots(&query).await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+    query.insurance = None;
+    italian.slots(&query).await.unwrap();
+    let requests = server.requests.lock().unwrap();
+    let profile = requests[0].0.uri.to_string();
+    assert!(profile.ends_with("&locale=it"), "{profile}");
 }
 
 #[tokio::test]

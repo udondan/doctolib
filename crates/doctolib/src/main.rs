@@ -15,16 +15,19 @@ mod window;
 use std::io::{self, IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
+use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
-use doctolib_core::{Account, Client, Config, Country, Keychain, Login, SearchQuery, SlotsQuery};
+use doctolib_core::{
+    Account, Client, Config, Country, Error, Keychain, Login, SECTORS, SearchQuery, SlotsQuery,
+};
 use jiff::civil::Date;
 
 use crate::output::Format;
 
 /// CLI and MCP server for Doctolib (unofficial).
 ///
-/// Reads <https://www.doctolib.de>, without a login except for your own
-/// appointments. All processes together send at most one request per second,
+/// Reads Doctolib in Germany, France and Italy, without a login except for your
+/// own appointments, which work in Germany only. All processes together send at most one request per second,
 /// 600 per hour and 2000 per day.
 #[derive(Debug, Parser)]
 #[command(name = "doctolib", version, about)]
@@ -43,6 +46,15 @@ struct Global {
     /// printed in the same format on stderr.
     #[arg(short, long, global = true, value_enum, env = "DOCTOLIB_OUTPUT")]
     output: Option<Format>,
+    /// The country: de, fr or it.
+    ///
+    /// The address of a profile names its country itself.
+    #[arg(
+        long, global = true, env = "DOCTOLIB_COUNTRY", default_value = "de",
+        value_parser = PossibleValuesParser::new(Country::ALL.map(Country::code))
+            .map(|code| Country::from_code(&code).unwrap_or_default())
+    )]
+    country: Country,
     /// Log the requests to stderr: -v, -vv.
     ///
     /// `DOCTOLIB_LOG` sets the level instead, like `debug`, and
@@ -78,7 +90,7 @@ enum Command {
         /// printed by `profile`. Not needed if there is only one.
         #[arg(long)]
         reason: Option<String>,
-        /// Only what can be booked with this kind of insurance.
+        /// Only what can be booked with this kind of insurance, in Germany.
         #[arg(long, value_enum)]
         insurance: Option<Insurance>,
         /// The first day, like 2027-01-31. Default: today.
@@ -142,7 +154,8 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct SearchArgs {
-    /// The speciality, like `Zahnarzt`, or its slug from `keywords`.
+    /// The speciality in the language of the country, like `Zahnarzt`, or its
+    /// slug from `keywords`.
     speciality: String,
     /// A town, a postal code or an address.
     place: String,
@@ -152,6 +165,10 @@ struct SearchArgs {
     /// Only who offers video consultations.
     #[arg(long)]
     telehealth: bool,
+    /// Only who is in this sector of the French health insurance. Can be
+    /// repeated.
+    #[arg(long = "sector", value_name = "SECTOR", value_parser = SECTORS)]
+    sectors: Vec<String>,
 }
 
 impl SearchArgs {
@@ -161,6 +178,7 @@ impl SearchArgs {
             place: self.place,
             languages: self.languages,
             telehealth: self.telehealth,
+            sectors: self.sectors,
             page,
         }
     }
@@ -197,7 +215,7 @@ async fn main() -> ExitCode {
         .output
         .unwrap_or_else(|| Format::for_terminal(io::stdout().is_terminal()));
     let result = match logging::init(cli.global.verbose) {
-        Ok(()) => run(cli.command, format).await,
+        Ok(()) => run(cli.command, cli.global.country, format).await,
         Err(error) => Err(error),
     };
     match result {
@@ -216,23 +234,37 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-fn config() -> Config {
-    Config::new(Country::default(), &env)
+fn config(country: Country) -> Config {
+    Config::new(country, &env)
 }
 
-fn client() -> anyhow::Result<Client> {
-    Ok(Client::new(&config())?)
+fn client(country: Country) -> anyhow::Result<Client> {
+    Ok(Client::new(&config(country))?)
 }
 
-async fn run(command: Command, format: Format) -> anyhow::Result<()> {
+/// The client for the country of `url`, or for `country` if it names none.
+fn client_of(url: &str, country: Country) -> anyhow::Result<Client> {
+    client(Country::of_url(url).unwrap_or(country))
+}
+
+/// The configuration for the account, which works in Germany only.
+fn account_config(country: Country) -> anyhow::Result<Config> {
+    if country != Country::Germany {
+        let message = "your own appointments work in Germany only, with `--country de`";
+        return Err(Error::InvalidInput(message.to_owned()).into());
+    }
+    Ok(config(country))
+}
+
+async fn run(command: Command, country: Country, format: Format) -> anyhow::Result<()> {
     let out = &mut io::stdout();
     match command {
         Command::Keywords { text } => {
-            let result = client()?.keywords(&text).await?;
+            let result = client(country)?.keywords(&text).await?;
             output::show(&result, format, out, text::keywords)
         }
         Command::Search { search, page } => {
-            let result = client()?.search(&search.query(page)).await?;
+            let result = client(country)?.search(&search.query(page)).await?;
             output::show(&result, format, out, text::search)
         }
         Command::Slots {
@@ -242,6 +274,7 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             from,
             days,
         } => {
+            let client = client_of(&url, country)?;
             let query = SlotsQuery {
                 url,
                 reason,
@@ -249,7 +282,7 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
                 from,
                 days,
             };
-            let result = client()?.slots(&query).await?;
+            let result = client.slots(&query).await?;
             output::show(&result, format, out, text::slots)
         }
         Command::Earliest {
@@ -258,39 +291,44 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             from,
         } => {
             let query = search.query(1);
-            let result = client()?.earliest(&query, check, from).await?;
+            let result = client(country)?.earliest(&query, check, from).await?;
             output::show(&result, format, out, text::earliest)
         }
         Command::Profile { url } => {
-            let result = client()?.profile(&url).await?;
+            let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }
         Command::Appointments => {
-            let account = Account::new(&client()?, &config(), Login::from_env(&env))?;
+            let config = account_config(country)?;
+            let account = Account::new(&Client::new(&config)?, &config, Login::from_env(&env))?;
             let result = account.appointments().await?;
             output::show(&result, format, out, text::appointments)
         }
         Command::Login {
             from: Some(Browser::Firefox),
         } => {
+            let config = account_config(country)?;
             let cookie = firefox::sign_in(&env)?;
-            account::login(&config(), Keychain::open(&env), &cookie, format, out).await
+            account::login(&config, Keychain::open(&env), &cookie, format, out).await
         }
         Command::Login { from: None } => {
+            let config = account_config(country)?;
             let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
             #[cfg(target_os = "macos")]
             if terminal && keychain.is_ok() && window::possible(&env) {
-                let cookie = window::sign_in(&config().base_url)?;
-                return account::login(&config(), keychain, &cookie, format, out).await;
+                let cookie = window::sign_in(&config.base_url)?;
+                return account::login(&config, keychain, &cookie, format, out).await;
             }
             let text = account::input(terminal, io::stdin())?;
-            account::login(&config(), keychain, &text, format, out).await
+            account::login(&config, keychain, &text, format, out).await
         }
         Command::Logout => account::logout(Keychain::open(&env), format, out),
         Command::Mcp => {
-            let client = client()?;
-            let account = Account::new(&client, &config(), Login::from_env(&env))?;
-            mcp::serve(client, account).await
+            // The account is in Germany, whatever the country of the searches.
+            let config = config(Country::Germany);
+            let german = Client::new(&config)?;
+            let account = Account::new(&german, &config, Login::from_env(&env))?;
+            mcp::serve(german.for_country(country)?, account).await
         }
         Command::Completion { shell } => Ok(completion::script(shell, out)?),
     }

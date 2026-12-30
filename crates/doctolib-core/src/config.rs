@@ -43,6 +43,17 @@ impl Config {
             state_dir: dirs::state(),
         }
     }
+
+    /// The same for another country. A replaced address stays.
+    #[must_use]
+    pub fn for_country(&self, country: Country) -> Self {
+        let mut config = self.clone();
+        if self.base_url == self.country.base_url() {
+            country.base_url().clone_into(&mut config.base_url);
+        }
+        config.country = country;
+        config
+    }
 }
 
 #[cfg(test)]
@@ -61,7 +72,13 @@ mod tests {
         );
         assert_eq!(urls(None), usual);
         assert_eq!(urls(Some("")), usual);
+        let config = Config::new(Country::Germany, &|_| None);
+        let french = config.for_country(Country::France);
+        assert_eq!(french.base_url, "https://www.doctolib.fr");
+        assert_eq!(french.country, Country::France);
         let test = "http://127.0.0.1:1".to_owned();
+        let replaced = Config::new(Country::Germany, &|_| Some(test.clone()));
+        assert_eq!(replaced.for_country(Country::Italy).base_url, test);
         assert_eq!(urls(Some(&test)), (test.clone(), test));
     }
 }

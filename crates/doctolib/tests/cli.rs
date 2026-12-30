@@ -250,6 +250,7 @@ fn needs_a_sign_in_for_own_appointments() {
         (&["appointments"][..], "login_required"),
         (&["logout"], "keychain_error"),
         (&["login"], "invalid_input"),
+        (&["--country", "fr", "appointments"], "invalid_input"),
         (&["login", "--from", "firefox"], "invalid_input"),
     ] {
         let output = offline(args);
@@ -306,4 +307,39 @@ fn takes_over_the_sign_in_of_firefox() {
     // The cookie was found; storing it needs a keychain, which tests lack.
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["status"], "keychain_error");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_other_countries() {
+    let state = tempfile::tempdir().unwrap();
+    let languages = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&languages);
+    let answer = json!({ "searchEntries": [], "profiles": [], "data": {
+        "profile": {}, "places": [], "visit_motives": [], "agendas": [],
+    } });
+    let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| async move {
+        let language = headers["accept-language"].to_str().unwrap()[..2].to_owned();
+        seen.lock().unwrap().push(language);
+        axum::Json(answer)
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let args = ["--country", "it", "keywords", "dentista"];
+    assert!(
+        run(command(state.path(), &url, &args))
+            .await
+            .status
+            .success()
+    );
+    // The address names its country. It is not that of the test server.
+    let args = ["profile", "https://www.doctolib.fr/x/erika-muster"];
+    let output = run(command(state.path(), &url, &args)).await;
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["status"], "invalid_input");
+    assert_eq!(*languages.lock().unwrap(), ["it"]);
+    assert_eq!(
+        offline(&["--country", "at", "keywords", "x"]).status.code(),
+        Some(2)
+    );
 }

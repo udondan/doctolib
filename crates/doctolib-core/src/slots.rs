@@ -5,7 +5,7 @@ use jiff::civil::Date;
 use serde::Deserialize;
 
 use crate::model::{Appointment, Earliest, ProfileDetails, ReasonName, Slots, VisitReason};
-use crate::{Client, Error, SearchQuery};
+use crate::{Client, Country, Error, SearchQuery};
 
 const PATH: &str = "/availabilities.json";
 
@@ -186,6 +186,10 @@ impl Client {
     pub async fn slots(&self, query: &SlotsQuery) -> Result<Slots, Error> {
         if !DAYS.contains(&query.days) {
             return Err(Error::InvalidInput("the days must be 1 to 15".to_owned()));
+        }
+        if query.insurance.is_some() && self.country != Country::Germany {
+            let message = "only Germany has appointments by the kind of insurance";
+            return Err(Error::InvalidInput(message.to_owned()));
         }
         let profile = self.profile(&query.url).await?;
         let practice = practice_in(&query.url);

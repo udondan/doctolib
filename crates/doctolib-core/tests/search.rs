@@ -6,7 +6,7 @@ use axum::Json;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
-use doctolib_core::{Client, SearchQuery};
+use doctolib_core::{Client, Country, SearchQuery};
 use serde_json::{Value, json};
 
 fn answer(parts: &Parts, body: &str) -> Response {
@@ -74,12 +74,14 @@ fn found(body: &Value) -> Value {
             "matchedVisitMotive": {
                 "visitMotiveId": 1, "name": "Kontrolle ", "allowNewPatients": true,
                 "agendaIds": [2],
+                "fee": { "amount": 35.0, "type": "UNIQUE" },
             },
+            "regulationSector": "contracted_1",
             "onlineBooking": { "agendaIds": [2, 4], "telehealth": true },
         },
         {
             "name": "Praxis Beispiel",
-            "matchedVisitMotive": { "visitMotiveId": 5, "name": "Beratung" },
+            "matchedVisitMotive": { "visitMotiveId": 5, "name": "Beratung", "fee": { "amount": 20.0, "type": "FROM" } },
             "onlineBooking": { "agendaIds": [6] },
         },
         { "name": "Praxis ohne Termine", "matchedVisitMotive": null, "onlineBooking": null },
@@ -95,14 +97,19 @@ fn profile() -> Value {
         }],
         "visit_motives": [
             { "id": 1, "name": "Kontrolle", "configurations": [
-                { "insurance": "public", "disabled": false },
-                { "insurance": "private", "disabled": false },
+                { "insurance": "public", "disabled": false, "fee_id": 7 },
+                { "insurance": "private", "disabled": false, "fee_id": 8 },
                 { "insurance": "private", "disabled": false },
             ] },
             { "id": 2, "name": "Beratung", "configurations": [
                 { "insurance": "public", "disabled": true },
             ] },
             { "id": 9, "name": "Ohne Kalender" },
+        ],
+        "fees": [
+            { "id": 7, "min_price": "50.0", "max_price": null, "is_fixed": true },
+            { "id": 8, "min_price": "35.0", "max_price": "70.5", "is_fixed": false },
+            { "id": 9, "min_price": "1.0" },
         ],
         "agendas": [
             { "id": 20, "practice_id": 3, "visit_motive_ids": [1, 2] },
@@ -159,6 +166,10 @@ async fn searches_a_speciality_at_a_place() {
     let reason = erika.visit_reason.as_ref().unwrap();
     assert_eq!((reason.id, &*reason.name), (1, "Kontrolle"));
     assert_eq!(reason.agenda_ids, [2]);
+    let price = reason.price.unwrap();
+    assert_eq!((price.from, price.to), (35.0, Some(35.0)));
+    let price = praxis.visit_reason.as_ref().unwrap().price.unwrap();
+    assert_eq!((price.from, price.to), (20.0, None));
     // Without calendars of its own, it is in those of the practice.
     assert_eq!(praxis.visit_reason.as_ref().unwrap().agenda_ids, [6]);
     assert_eq!(without.visit_reason, None);
@@ -226,6 +237,49 @@ async fn reports_what_it_cannot_search() {
 }
 
 #[tokio::test]
+async fn searches_in_other_countries() {
+    let mut server = Server::start(answer).await;
+    let dir = tempfile::tempdir().unwrap();
+    server.config.state_dir = Some(dir.path().to_owned());
+    let german = server.client();
+    german.place("Musterstadt").await.unwrap();
+    let french = german.for_country(Country::France).unwrap();
+    let query = SearchQuery {
+        sectors: vec!["contracted_1".to_owned()],
+        ..query("Dermatologe")
+    };
+    french.search(&query).await.unwrap();
+    let requests = server.requests.lock().unwrap();
+    let [_, keywords, geocoder, search] = &requests[..] else {
+        panic!("{} requests", requests.len())
+    };
+    // The place of the same name in Germany is another one.
+    let places = "/search?q=musterstadt&countrycodes=fr&format=jsonv2&limit=1";
+    assert_eq!(geocoder.0.uri.to_string(), places);
+    let language = keywords.0.headers["accept-language"].to_str().unwrap();
+    assert!(language.starts_with("fr-FR"), "{language}");
+    let body: Value = serde_json::from_str(&search.1).unwrap();
+    assert_eq!(body["location"]["place"]["country"], "fr");
+    assert_eq!(
+        body["filters"],
+        json!({ "regulationSector": ["CONTRACTED_1"] })
+    );
+}
+
+#[tokio::test]
+async fn knows_the_sectors_of_france_only() {
+    let server = Server::start(answer).await;
+    let german = server.client();
+    let french = german.for_country(Country::France).unwrap();
+    let mut query = query("Dermatologe");
+    query.sectors = vec!["contracted_1".to_owned()];
+    assert_eq!(status(&german, &query).await, "invalid_input");
+    query.sectors = vec!["sector 1".to_owned()];
+    assert_eq!(status(&french, &query).await, "invalid_input");
+    assert_eq!(server.count(), 0);
+}
+
+#[tokio::test]
 async fn looks_up_a_place_once() {
     let mut server = Server::start(answer).await;
     let dir = tempfile::tempdir().unwrap();
@@ -264,6 +318,8 @@ async fn reads_a_profile() {
     };
     assert_eq!(control.insurances, ["private", "public"]);
     assert_eq!(control.agenda_ids, [20, 21]);
+    let price = control.price.unwrap();
+    assert_eq!((price.from, price.to), (35.0, Some(70.5)));
     assert_eq!(control.practice_ids, [3]);
     assert!(
         received(&server)[0]

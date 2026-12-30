@@ -4,10 +4,27 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::keywords::full_name;
-use crate::model::{Address, Keyword, MatchedReason, Place, Search, SearchResult};
+use crate::model::{Address, Keyword, MatchedReason, Place, Price, Search, SearchResult};
 use crate::{Client, Country, Error, language};
 
 const PATH: &str = "/patient-health-search/api/v1/hcp/search";
+
+/// The sectors of the French health insurance: doctors are in 1, 2 or not
+/// contracted (3), others are contracted or not.
+pub const SECTORS: [&str; 12] = [
+    "contracted_1",
+    "contracted_1_with_extra",
+    "contracted_1_with_optam",
+    "contracted_1_with_optam_co",
+    "contracted_2",
+    "contracted_2_with_optam",
+    "contracted_2_with_optam_co",
+    "non_contracted",
+    "contracted",
+    "contracted_with_extra",
+    "organization_contracted",
+    "organization_non_contracted",
+];
 
 /// What to search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,6 +37,9 @@ pub struct SearchQuery {
     pub languages: Vec<String>,
     /// Only practitioners with video consultations.
     pub telehealth: bool,
+    /// Only practitioners in these sectors of the French health insurance,
+    /// some of [`SECTORS`].
+    pub sectors: Vec<String>,
     /// The page, from 1.
     pub page: u32,
 }
@@ -42,6 +62,7 @@ struct Provider {
     languages: Option<Vec<String>>,
     link: Option<String>,
     references: Option<References>,
+    regulation_sector: Option<String>,
     matched_visit_motive: Option<Motive>,
     online_booking: Option<OnlineBooking>,
 }
@@ -70,7 +91,26 @@ struct Motive {
     visit_motive_id: Option<u64>,
     name: Option<String>,
     allow_new_patients: Option<bool>,
+    fee: Option<Fee>,
     agenda_ids: Option<Vec<u64>>,
+}
+
+#[derive(Deserialize)]
+struct Fee {
+    amount: Option<f64>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+impl Fee {
+    fn price(self) -> Option<Price> {
+        let from = self.amount?;
+        let fixed = self.kind.as_deref() == Some("UNIQUE");
+        Some(Price {
+            from,
+            to: fixed.then_some(from),
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -98,6 +138,7 @@ impl Provider {
             languages: (self.languages.into_iter().flatten())
                 .map(language::from_doctolib)
                 .collect(),
+            sector: self.regulation_sector,
             telehealth: booking.telehealth.unwrap_or(false),
             visit_reason: self
                 .matched_visit_motive
@@ -115,6 +156,7 @@ impl Motive {
             id: self.visit_motive_id?,
             name: full_name(&[self.name]),
             new_patients: self.allow_new_patients,
+            price: self.fee.and_then(Fee::price),
             agenda_ids: self.agenda_ids.or(agenda_ids).unwrap_or_default(),
         })
     }
@@ -144,6 +186,10 @@ fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Val
     if query.telehealth {
         filters["telehealth"] = json!(true);
     }
+    if !query.sectors.is_empty() {
+        let sectors = query.sectors.iter().map(|sector| sector.to_uppercase());
+        filters["regulationSector"] = json!(sectors.collect::<Vec<_>>());
+    }
     let area = place.area;
     json!({
         "keyword": slug,
@@ -168,6 +214,7 @@ impl Client {
         if query.page == 0 {
             return Err(Error::InvalidInput("the first page is 1".to_owned()));
         }
+        self.check_sectors(&query.sectors)?;
         let text = query.speciality.trim();
         let keywords = self.keywords(text).await?.keywords;
         let exact = keywords.iter().find(|keyword| names(keyword, text));
@@ -188,6 +235,22 @@ impl Client {
             return Err(Error::NotFound(format!("no speciality fits {text:?}")));
         };
         self.search_keyword(keyword, &place, query).await
+    }
+
+    /// Doctolib ignores sectors it does not know, and those outside France.
+    fn check_sectors(&self, sectors: &[String]) -> Result<(), Error> {
+        if !sectors.is_empty() && self.country != Country::France {
+            let message = "only France has sectors of the health insurance";
+            return Err(Error::InvalidInput(message.to_owned()));
+        }
+        let known = |sector: &&String| SECTORS.contains(&sector.as_str());
+        match sectors.iter().find(|sector| !known(sector)) {
+            None => Ok(()),
+            Some(sector) => Err(Error::InvalidInput(format!(
+                "there is no sector {sector:?}, there are: {}",
+                SECTORS.join(", ")
+            ))),
+        }
     }
 
     /// Whether there is anybody with `keyword` in the country. Doctolib
