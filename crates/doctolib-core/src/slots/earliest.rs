@@ -451,6 +451,8 @@ impl Client {
             return Ok(first.or_else(|| requests.into_iter().next()));
         }
         let mut start = look.from;
+        // Shown only if nothing can be booked until the end.
+        let mut requested = None;
         while start < look.until {
             let left = start.until(look.until).map_or(0, |left| left.get_days());
             let days = WINDOW.min(u32::try_from(left).unwrap_or(0));
@@ -461,11 +463,12 @@ impl Client {
             // The next one can be after the last day.
             let soon = |time: &str| day_of(time).is_none_or(|day| day < look.until);
             let fits = |free: &Free| hours.fit(&free.time) && soon(&free.time);
-            let mut found: Vec<_> = found.filter(fits).collect();
-            found.sort_by_key(|free| free.request);
-            if let Some(free) = found.into_iter().next() {
+            let (requests, bookable): (Vec<_>, Vec<_>) =
+                found.filter(fits).partition(|free| free.request);
+            if let Some(free) = bookable.into_iter().next() {
                 return Ok(Some(free));
             }
+            requested = requested.or_else(|| requests.into_iter().next());
             // The days until the next time are empty.
             let day = next.as_deref().and_then(day_of).filter(|_| empty);
             start = day.map_or(end, |day| day.max(end));
@@ -473,6 +476,6 @@ impl Client {
                 break;
             }
         }
-        Ok(None)
+        Ok(requested)
     }
 }

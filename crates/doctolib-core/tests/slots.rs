@@ -767,6 +767,10 @@ fn on_request(parts: &Parts, body: &str) -> Response {
     // For longer periods, there is one that can be booked, but much later.
     let long = parts.uri.query().unwrap().contains("limit=15") && !bookable;
     let next = long.then_some("2099-06-01T09:00:00.000+01:00");
+    if parts.uri.query().unwrap().contains("start_date=2099-02-04") && bookable {
+        // The second period, for hours that do not fit in the first one.
+        return Json(json!({ "availabilities": [{ "slots": [LATE] }] })).into_response();
+    }
     Json(json!({ "next_slot": next, "availabilities": [
         { "slots": [], "substitution": null, "appointment_request_slots": [DAY_BEFORE] },
         { "slots": slots, "substitution": others },
@@ -774,6 +778,7 @@ fn on_request(parts: &Parts, body: &str) -> Response {
     .into_response()
 }
 
+const LATE: &str = "2099-02-10T11:00:00.000+01:00";
 const DAY_BEFORE: &str = "2099-01-20T09:00:00.000+01:00";
 
 #[tokio::test]
@@ -816,6 +821,33 @@ async fn names_substitutes_and_requests() {
             [(DAY_BEFORE, true, false), (FIRST, false, true)]
         );
     }
+}
+
+#[tokio::test]
+async fn looks_further_before_it_shows_a_request() {
+    let server = Server::start(on_request).await;
+    // On Tuesdays, the first period has only a request, and the second one a
+    // time that can be booked.
+    let hours = Hours {
+        weekdays: vec![Weekday::Tue],
+        ..Hours::default()
+    };
+    let mut wanted = Wanted {
+        hours,
+        ..Wanted::default()
+    };
+    let client = server.client();
+    let first = async |wanted: &Wanted| {
+        let mut query = dentists();
+        query.radius = Some(12);
+        let found = client.earliest(&query, 1, Some(FAR), wanted).await;
+        let mut found = found.unwrap().appointments;
+        found.pop().map(|one| (one.time, one.request))
+    };
+    assert_eq!(first(&wanted).await, Some((LATE.to_owned(), false)));
+    // That is too late in the day here.
+    wanted.hours.before = Some(jiff::civil::time(10, 0, 0, 0));
+    assert_eq!(first(&wanted).await, Some((DAY_BEFORE.to_owned(), true)));
 }
 
 #[tokio::test]
