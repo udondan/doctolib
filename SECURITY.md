@@ -69,6 +69,10 @@ insurance, in a plain file. It never has a password or a cookie. The MCP server
 uses them and names those it used to the model of your client, but has no tool to
 change them.
 
+The blocklist is a plain file next to them, with the names of the profiles and your
+notes. It is never sent to Doctolib. The MCP server can change it, and passes its
+entries to the model of your client.
+
 ## Health data
 
 Your appointments, always those at doctolib.de, are health data. `doctolib` prints them and stores nothing.

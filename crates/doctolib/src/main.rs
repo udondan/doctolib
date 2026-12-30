@@ -4,6 +4,7 @@
 
 mod account;
 mod agent;
+mod blocklist;
 mod booking;
 mod completion;
 mod firefox;
@@ -28,6 +29,7 @@ use doctolib_core::{
 };
 use jiff::civil::Date;
 
+use crate::blocklist::Blocklist;
 use crate::output::Format;
 use crate::settings::{ConfigCommand, Given, Settings};
 
@@ -144,6 +146,22 @@ enum Command {
         /// URL of the profile, as shown by `search`.
         url: String,
     },
+    /// Hide a practitioner or practice from `search` and `earliest`.
+    ///
+    /// Without a URL, it lists the blocked ones. The list is a file on your
+    /// computer, next to the settings.
+    Block {
+        /// URL of the profile, as shown by `search`.
+        url: Option<String>,
+        /// Reason, as a reminder for you.
+        #[arg(long, requires = "url")]
+        note: Option<String>,
+    },
+    /// Show a blocked practitioner or practice again.
+    Unblock {
+        /// URL of the profile, as shown by `block`.
+        url: String,
+    },
     /// List your own appointments (requires `doctolib login`).
     ///
     /// Shows upcoming appointments, or past ones with `--past`.
@@ -248,6 +266,9 @@ struct SearchArgs {
     /// without a gender.
     #[arg(long, value_enum)]
     gender: Option<Gender>,
+    /// Include the practitioners and practices on your blocklist.
+    #[arg(long)]
+    no_block: bool,
 }
 
 impl SearchArgs {
@@ -274,6 +295,9 @@ impl SearchArgs {
         };
         let Context { settings, country } = context;
         let used = settings.search(filters, *country, &mut query)?;
+        if !self.no_block {
+            query.blocked = Blocklist::load(&env)?.slugs(*country);
+        }
         Ok((query, used))
     }
 }
@@ -348,6 +372,29 @@ impl Context {
             eprintln!("{note}");
         }
     }
+}
+
+/// Says that a profile is blocked, for people only.
+fn note_blocked(url: &str, format: Format) -> anyhow::Result<()> {
+    let note = Blocklist::load(&env)?.note(url);
+    if let Some(note) = note.filter(|_| format == Format::Text) {
+        eprintln!("{note}");
+    }
+    Ok(())
+}
+
+async fn block(
+    url: Option<&str>,
+    note: Option<String>,
+    country: Country,
+    format: Format,
+) -> anyhow::Result<()> {
+    let out = &mut io::stdout();
+    let Some(url) = url else {
+        return output::show(&Blocklist::load(&env)?, format, out, text::blocklist);
+    };
+    let blocked = blocklist::block(&client_of(url, country)?, url, note, &env).await?;
+    output::show(&blocked, format, out, text::blocked)
 }
 
 /// A browser whose sign-in can be taken over.
@@ -530,6 +577,7 @@ async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Resul
 }
 
 async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Result<()> {
+    note_blocked(&args.url, format)?;
     let country = Country::of_url(&args.url).unwrap_or(context.country);
     let mut used = Vec::new();
     let insurance = args.insurance.map(Into::into);
@@ -591,6 +639,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             from,
             days,
         } => {
+            note_blocked(&url, format)?;
             let country = Country::of_url(&url).unwrap_or(country);
             let mut used = Vec::new();
             let insurance = insurance.map(Into::into);
@@ -628,7 +677,13 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let result = client.earliest(&query, check, from, &wanted).await?;
             output::show(&result, format, out, text::earliest)
         }
+        Command::Block { url, note } => block(url.as_deref(), note, country, format).await,
+        Command::Unblock { url } => {
+            let entry = blocklist::unblock(&url, &env)?;
+            output::show(&entry, format, out, text::unblocked)
+        }
         Command::Profile { url } => {
+            note_blocked(&url, format)?;
             let result = client_of(&url, country)?.profile(&url).await?;
             output::show(&result, format, out, text::profile)
         }

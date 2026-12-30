@@ -411,6 +411,22 @@ async fn reads_on_until_enough_have_the_gender() {
 }
 
 #[tokio::test]
+async fn spends_no_requests_on_blocked_profiles() {
+    let server = Server::start(answer).await;
+    let mut query = dentists();
+    query.blocked = vec!["praxis-2".to_owned()];
+    // The only one within 3 days is blocked, and comes again within 14.
+    let wanted = wanted(None, false);
+    let found = server.client().earliest(&query, 1, None, &wanted).await;
+    let found = found.unwrap();
+    assert_eq!((found.checked, found.blocked), (1, 1));
+    assert_eq!(found.appointments[0].practitioner.name, "Praxis 1");
+    let requests = server.requests.lock().unwrap();
+    let mut queries = requests.iter().filter_map(|(parts, _)| parts.uri.query());
+    assert!(queries.all(|query| !query.contains("visit_motive_ids=2&")));
+}
+
+#[tokio::test]
 async fn finds_kinds_of_appointments_by_name() {
     let server = Server::start(answer).await;
     let client = server.client();

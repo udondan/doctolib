@@ -21,6 +21,7 @@ Always pass `-o json` for results you parse.
 | When is one free?                                | `doctolib slots <url> --reason <kind>`        |
 | What is a speciality called, where is Dr. X?     | `doctolib keywords <text>`                    |
 | Which appointments does the user have?           | `doctolib appointments`                       |
+| Hide a practice from all searches                | `doctolib block <url> --note "<why>"`         |
 | Book one of the free times                       | `doctolib book <url> "<time>"`                |
 | Cancel an appointment                            | `doctolib cancel "<time>"`                     |
 
@@ -47,6 +48,10 @@ Always pass `-o json` for results you parse.
 - `--gender female` or `male` filters `search` and `earliest`, if the user asks for
   it. It leaves out practices, and whom Doctolib names no gender for. `search` shows
   only those of a page who fit, so read more pages.
+- `search` and `earliest` leave out the profiles on the blocklist of the user, and
+  `blocked` says how many. `doctolib block` lists them, `doctolib unblock <url>` removes
+  one, and `--no-block` includes them once. Blocking suits practices that never fit, like
+  those with only special appointments for the insurance of the user.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
 - `slots` takes `--from` and `--days` (1 to 15). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are

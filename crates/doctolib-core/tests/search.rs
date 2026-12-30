@@ -168,6 +168,18 @@ async fn filters_by_gender() {
 }
 
 #[tokio::test]
+async fn leaves_out_blocked_profiles() {
+    let server = Server::start(answer).await;
+    let query = SearchQuery {
+        gender: Some(Gender::Female),
+        blocked: vec!["erika-muster".to_owned()],
+        ..query("Dermatologe")
+    };
+    let page = server.client().search(&query).await.unwrap();
+    assert_eq!((page.results.len(), page.blocked, page.total), (0, 1, 41));
+}
+
+#[tokio::test]
 async fn searches_a_speciality_at_a_place() {
     let server = Server::start(answer).await;
     let query = SearchQuery {

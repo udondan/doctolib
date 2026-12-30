@@ -5,6 +5,7 @@ mod booking;
 use std::io::Write;
 
 use crate::account::SignedOut;
+use crate::blocklist::{Blocklist, Entry};
 use doctolib_core::Insurance;
 use doctolib_core::model::{
     Address, Earliest, ErrorBody, Keywords, Price, ProfileDetails, Search, SearchResult, SignedIn,
@@ -75,6 +76,44 @@ pub(crate) fn keywords(result: &Keywords, out: &mut impl Write) -> anyhow::Resul
     Ok(())
 }
 
+/// Says how many the blocklist leaves out, so that nobody misses them
+/// without knowing why.
+fn hidden(blocked: usize, out: &mut impl Write) -> anyhow::Result<()> {
+    if blocked > 0 {
+        let how = "use --no-block to include";
+        writeln!(out, "Hidden by your blocklist: {blocked} ({how})")?;
+    }
+    Ok(())
+}
+
+fn entry(entry: &Entry, out: &mut impl Write) -> anyhow::Result<()> {
+    writeln!(out, "{}\n  {}", clean(&entry.name), clean(&entry.url))?;
+    if let Some(note) = &entry.note {
+        writeln!(out, "  note: {}", clean(note))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn blocklist(list: &Blocklist, out: &mut impl Write) -> anyhow::Result<()> {
+    if list.blocked.is_empty() {
+        writeln!(out, "Your blocklist is empty.")?;
+    }
+    for found in &list.blocked {
+        entry(found, out)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn blocked(result: &Entry, out: &mut impl Write) -> anyhow::Result<()> {
+    writeln!(out, "Blocked: {}", clean(&result.name))?;
+    Ok(())
+}
+
+pub(crate) fn unblocked(result: &Entry, out: &mut impl Write) -> anyhow::Result<()> {
+    writeln!(out, "Unblocked: {}", clean(&result.name))?;
+    Ok(())
+}
+
 pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()> {
     let speciality = clean(&result.speciality.name);
     let place = clean(&result.place.name);
@@ -84,6 +123,7 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
         let (count, name) = (result.results.len(), gender.name());
         writeln!(out, "only {name}: {count} on this page")?;
     }
+    hidden(result.blocked, out)?;
     for found in &result.results {
         writeln!(out)?;
         practitioner(found, out)?;
@@ -185,6 +225,7 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     if !only.is_empty() {
         writeln!(out, "Filter: {only} ({} without a match)", result.left_out)?;
     }
+    hidden(result.blocked, out)?;
     if !result.complete {
         let hint = "Others may have earlier appointments. Use --check to check more.";
         writeln!(out, "{hint}")?;
@@ -387,6 +428,7 @@ mod tests {
             total: 2,
             page: 1,
             gender: None,
+            blocked: 0,
             results: vec![erika(), empty],
         };
         assert_eq!(
@@ -458,6 +500,7 @@ mod tests {
             new_patient: false,
             reasons: Vec::new(),
             left_out: 0,
+            blocked: 0,
             complete: false,
             appointments: vec![Appointment {
                 time: "2027-01-21T13:30:00.000+01:00".into(),
@@ -480,10 +523,12 @@ mod tests {
         result.insurance = Some(doctolib_core::Insurance::Public);
         result.new_patient = true;
         result.left_out = 2;
+        result.blocked = 3;
         let text = printed(|out| earliest(&result, out));
         let expected = "checked 10 of 20 with an appointment within 3 days\n\
                         Showing male practitioners only.\n\
                         Filter: for new patients with public insurance (2 without a match)\n\
+                        Hidden by your blocklist: 3 (use --no-block to include)\n\
                         No free appointments.\n";
         assert!(text.ends_with(expected), "{text}");
         result.insurance = None;
@@ -492,6 +537,27 @@ mod tests {
         let text = printed(|out| earliest(&result, out));
         let expected = "\nFilter: Sprechstunde (2 without a match)\n";
         assert!(text.contains(expected), "{text}");
+    }
+
+    #[test]
+    fn prints_the_blocklist() {
+        let mut list = Blocklist::default();
+        let text = printed(|out| blocklist(&list, out));
+        assert_eq!(text, "Your blocklist is empty.\n");
+        list.blocked.push(Entry {
+            url: "https://www.doctolib.de/x".into(),
+            name: "Praxis Muster".into(),
+            note: Some("Botox".into()),
+        });
+        list.blocked.push(Entry {
+            url: "https://www.doctolib.de/y".into(),
+            name: "Praxis Beispiel".into(),
+            note: None,
+        });
+        let text = printed(|out| blocklist(&list, out));
+        let expected = "Praxis Muster\n  https://www.doctolib.de/x\n  note: Botox\n\
+                        Praxis Beispiel\n  https://www.doctolib.de/y\n";
+        assert_eq!(text, expected);
     }
 
     #[test]

@@ -74,6 +74,9 @@ pub struct Search {
     /// `total` counts everybody, and `results` has only those of this page
     /// who fit.
     pub gender: Option<Gender>,
+    /// How many results of this page are left out, since the user blocked
+    /// them.
+    pub blocked: usize,
     pub results: Vec<SearchResult>,
 }
 
@@ -278,6 +281,8 @@ pub struct Earliest {
     /// How many of the checked are left out, since they have no such kind of
     /// appointment, or none for that insurance or for new patients.
     pub left_out: usize,
+    /// How many were not checked, since the user blocked them.
+    pub blocked: usize,
     /// Whether everybody who can have the earliest appointment was checked.
     /// If not, somebody else can have an earlier one.
     pub complete: bool,

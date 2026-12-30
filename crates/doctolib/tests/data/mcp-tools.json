@@ -145,6 +145,123 @@
     }
   },
   {
+    "name": "doctolib_block",
+    "title": "Block a practitioner or a practice",
+    "description": "Puts a profile on the blocklist of the user, so that doctolib_search and doctolib_earliest leave it out from now on. Useful for practices that come up again and again and do not fit, like those that offer nothing for the insurance of the user. A profile that is blocked already gets the new note. It changes only a file on the computer of the user, nothing on Doctolib, and doctolib_unblock undoes it.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "note": {
+          "description": "Why, for the user, like `only for self-payers`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The `url` of a search result, or of any profile on Doctolib.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why it is blocked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The page on Doctolib. It counts for all practices of the profile.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "name"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Block a practitioner or a practice",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_blocklist",
+    "title": "Blocklist of the user",
+    "description": "Lists the practitioners and practices that the user does not want to see in doctolib_search and doctolib_earliest, each with the reason if there is one. Takes no input.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Entry": {
+          "additionalProperties": false,
+          "description": "A blocked profile.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "note": {
+              "description": "Why it is blocked.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "The page on Doctolib. It counts for all practices of the profile.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "blocked": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Entry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "blocked"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Blocklist of the user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "doctolib_book",
     "title": "Book an appointment",
     "description": "Books a free appointment on Doctolib in Germany for the user or a person in their account. This is a real appointment at a practice. Get the time from doctolib_slots or doctolib_earliest first. With `preview`, it books nothing and returns what would be booked, with the price and the notices of the practice. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_booking on`, with login_required without a sign-in, and with needs_website if the practice has questions or wants a referral or a payment: then only the user can book, at the url in the error. After outcome_unknown, look at doctolib_appointments before you call it again, or it can book twice.",
@@ -715,6 +832,11 @@
           ],
           "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
         },
+        "include_blocked": {
+          "default": false,
+          "description": "Whether to include the profiles on the blocklist of the user. Default:\nfalse, and `blocked` in the result says how many are left out.",
+          "type": "boolean"
+        },
         "insurance": {
           "anyOf": [
             {
@@ -1096,6 +1218,12 @@
           },
           "type": "array"
         },
+        "blocked": {
+          "description": "How many were not checked, since the user blocked them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "checked": {
           "description": "How many practitioners were checked.",
           "format": "uint",
@@ -1178,6 +1306,7 @@
         "new_patient",
         "reasons",
         "left_out",
+        "blocked",
         "complete",
         "appointments"
       ],
@@ -1688,6 +1817,11 @@
           ],
           "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
         },
+        "include_blocked": {
+          "default": false,
+          "description": "Whether to include the profiles on the blocklist of the user. Default:\nfalse, and `blocked` in the result says how many are left out.",
+          "type": "boolean"
+        },
         "languages": {
           "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
           "items": {
@@ -2020,6 +2154,12 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "blocked": {
+          "description": "How many results of this page are left out, since the user blocked\nthem.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "gender": {
           "anyOf": [
             {
@@ -2063,6 +2203,7 @@
         "total",
         "page",
         "gender",
+        "blocked",
         "results"
       ],
       "type": "object"
@@ -2220,6 +2361,56 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_unblock",
+    "title": "Unblock a practitioner or a practice",
+    "description": "Takes a profile off the blocklist of the user, so that doctolib_search and doctolib_earliest find it again. Fails with not_found if it is not on the list. To see blocked results once, use `include_blocked` of these tools instead.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "url": {
+          "description": "The `url` of the profile, as in `doctolib_blocklist`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why it is blocked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The page on Doctolib. It counts for all practices of the profile.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "name"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Unblock a practitioner or a practice",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
     }
   }
 ]
