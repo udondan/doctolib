@@ -1,0 +1,384 @@
+//! The earliest free appointments at a place.
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+
+use super::{Calendars, Insurance, MIN_DAYS, Slot, instant, insured};
+use crate::model::{
+    Appointment, Earliest, Keyword, MatchedReason, Place, Search, SearchResult, VisitReason,
+};
+use crate::search::check_within;
+use crate::{Client, Error, SearchQuery};
+
+/// The most practitioners [`Client::earliest`] checks.
+const MAX_CHECK: usize = 50;
+
+/// The days within which [`Client::earliest`] looks for appointments, one
+/// after the other, and then everybody.
+const SOON: [Option<u32>; 4] = [Some(1), Some(3), Some(14), None];
+
+/// Whom [`Client::earliest`] checks.
+struct Candidates {
+    speciality: Keyword,
+    place: Place,
+    practitioners: Vec<SearchResult>,
+    /// How many there are in the last window.
+    total: u64,
+    within: Option<u32>,
+    /// The first window with anybody.
+    first: Option<u32>,
+    /// Whether everybody in the first window is among them.
+    complete: bool,
+}
+
+/// Which appointments [`Client::earliest`] looks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted {
+    /// Only kinds of appointments with one of these in their name, as whole
+    /// words: `Sprechstunde` fits `Dermatologische Sprechstunde`, but not
+    /// `Allergiesprechstunde`. Without any, it is the kind that Doctolib picks
+    /// for the search.
+    pub reasons: Vec<String>,
+    /// Only what can be booked with this insurance.
+    pub insurance: Option<Insurance>,
+    /// Only what new patients of the practice can book.
+    pub new_patient: bool,
+}
+
+/// The first free time of a practitioner.
+enum First {
+    Time(String),
+    /// There is none.
+    Nothing,
+    /// The practitioner has no appointments that are wanted.
+    LeftOut,
+}
+
+/// The time that many days from now.
+fn soon(days: u32) -> Timestamp {
+    Timestamp::now() + Duration::from_hours(24 * u64::from(days))
+}
+
+/// Whether `name` has `text` in it, as whole words.
+fn has_words(name: &str, text: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words = words.filter(|word| !word.is_empty());
+        words.map(str::to_lowercase).collect()
+    };
+    let (name, text) = (words(name), words(text));
+    !text.is_empty() && name.windows(text.len()).any(|part| part == text)
+}
+
+/// Whether a practice takes a kind of appointment for an insurance. If the
+/// profile names no insurances, the search can tell that it is private.
+fn covers(result: &SearchResult, reason: &VisitReason, insurance: Option<Insurance>) -> bool {
+    let sector = result.sector.as_deref().unwrap_or_default();
+    let private = reason.insurances.is_empty() && sector.to_lowercase().starts_with("nur_privat");
+    match insurance {
+        Some(Insurance::Public) if private => false,
+        Some(insurance) => insured(reason, insurance),
+        None => true,
+    }
+}
+
+/// Whether two results are the same practitioner in the same practice.
+/// Without an address, the kind of appointment and its calendars tell.
+fn same(a: &SearchResult, b: &SearchResult) -> bool {
+    let known = a.url.is_some() || a.visit_reason == b.visit_reason;
+    known && (&a.url, a.practice_id) == (&b.url, b.practice_id)
+}
+
+impl Client {
+    /// The earliest free appointments, the earliest first, from today or
+    /// `from` on. Checks at most `check` practitioners.
+    ///
+    /// Starts with those who have an appointment soon, unless the query or
+    /// `from` says otherwise. With an insurance or for new patients, it
+    /// leaves out the appointments that they cannot book, which takes another
+    /// request for each practitioner with a free one. For kinds of
+    /// appointments by name, it checks everybody in the order of the search.
+    pub async fn earliest(
+        &self,
+        query: &SearchQuery,
+        check: usize,
+        from: Option<Date>,
+        wanted: &Wanted,
+    ) -> Result<Earliest, Error> {
+        self.check_insurance(wanted.insurance)?;
+        if !(1..=MAX_CHECK).contains(&check) {
+            let message = format!("the number of practitioners must be 1 to {MAX_CHECK}");
+            return Err(Error::InvalidInput(message));
+        }
+        let today = self.today();
+        let from = from.unwrap_or(today);
+        // Doctolib knows who has an appointment soon only for the kind that it
+        // picks itself.
+        let own = !wanted.reasons.is_empty();
+        check_within(query.within)?;
+        let end = query.within.filter(|_| own).map(soon);
+        let windows = match query.within {
+            _ if own => &[None],
+            Some(_) => &[query.within][..],
+            None if from > today => &[None],
+            None => &SOON,
+        };
+        let candidates = self.candidates(query, check, windows).await?;
+
+        let checked = candidates.practitioners.len();
+        let mut found = Vec::new();
+        let mut left_out = 0;
+        for mut practitioner in candidates.practitioners {
+            let first = if own {
+                self.first_of(&mut practitioner, from, wanted).await?
+            } else {
+                self.first_picked(&practitioner, from, wanted).await?
+            };
+            match first {
+                First::Time(time) => {
+                    found.push((instant(&time)?, Appointment { time, practitioner }));
+                }
+                First::Nothing => {}
+                First::LeftOut => left_out += 1,
+            }
+        }
+        found.retain(|(instant, _)| end.is_none_or(|end| *instant <= end));
+        found.sort_by_key(|(instant, _)| *instant);
+        // An appointment can be gone since the search. Then somebody of a later
+        // window can be the earliest.
+        let confirmed = candidates.first.is_none_or(|days| {
+            let first = found.first();
+            first.is_some_and(|(instant, _)| *instant <= soon(days))
+        });
+        Ok(Earliest {
+            speciality: candidates.speciality,
+            place: candidates.place,
+            checked,
+            total: candidates.total,
+            within: candidates.within,
+            gender: query.gender,
+            insurance: wanted.insurance,
+            new_patient: wanted.new_patient,
+            reasons: wanted.reasons.clone(),
+            left_out,
+            complete: candidates.complete && confirmed,
+            appointments: found.into_iter().map(|(_, found)| found).collect(),
+        })
+    }
+
+    /// The practitioners to check: those of the first window, then those
+    /// that further windows add, until there are `check`.
+    async fn candidates(
+        &self,
+        query: &SearchQuery,
+        check: usize,
+        windows: &[Option<u32>],
+    ) -> Result<Candidates, Error> {
+        let mut query = SearchQuery {
+            within: windows[0],
+            page: 1,
+            ..query.clone()
+        };
+        let mut page = self.search_everybody(&query).await?;
+        let (speciality, place) = (page.speciality.clone(), page.place.clone());
+        let mut practitioners = Vec::new();
+        let mut first = None;
+        let mut windows = windows[1..].iter();
+        loop {
+            let total = page.total;
+            let all = self.collect(page, &mut query, check, &mut practitioners);
+            let all = all.await?;
+            // The first window with anybody has the earliest appointment.
+            if first.is_none() && !(all && practitioners.is_empty()) {
+                first = Some((query.within, all && practitioners.len() <= check));
+            }
+            let next = windows.next().filter(|_| practitioners.len() < check);
+            let Some(next) = next else {
+                practitioners.truncate(check);
+                let (first, complete) = first.unwrap_or((None, true));
+                return Ok(Candidates {
+                    speciality,
+                    place,
+                    practitioners,
+                    total,
+                    within: query.within,
+                    first,
+                    complete,
+                });
+            };
+            // The same search again, without looking up its terms.
+            query.within = *next;
+            query.page = 1;
+            page = self.search_keyword(&speciality, &place, &query).await?;
+        }
+    }
+
+    /// Adds the practitioners of `page` and the pages after it, until there
+    /// are `check`. Returns whether these were all pages.
+    async fn collect(
+        &self,
+        mut page: Search,
+        query: &mut SearchQuery,
+        check: usize,
+        practitioners: &mut Vec<SearchResult>,
+    ) -> Result<bool, Error> {
+        let mut read = 0;
+        loop {
+            let count = page.results.len() as u64;
+            read += count;
+            for result in page.results {
+                // Somebody of an earlier window comes again in a later one.
+                let new = !practitioners.iter().any(|known| same(known, &result));
+                if new && query.fits(&result) {
+                    practitioners.push(result);
+                }
+            }
+            let all = read >= page.total;
+            if all || count == 0 || practitioners.len() >= check {
+                return Ok(all);
+            }
+            query.page += 1;
+            let (speciality, place) = (page.speciality, page.place);
+            page = self.search_keyword(&speciality, &place, query).await?;
+        }
+    }
+
+    /// The calendars of a search result that the patient can book. `None` if
+    /// there is none. Only the profile tells; the search does not. What no
+    /// profile confirms does not count.
+    async fn open(
+        &self,
+        result: &SearchResult,
+        insurance: Option<Insurance>,
+        new_patient: bool,
+    ) -> Result<Option<Vec<u64>>, Error> {
+        let (Some(url), Some(matched)) = (&result.url, &result.visit_reason) else {
+            return Ok(None);
+        };
+        let profile = match self.profile(url).await {
+            Err(Error::NotFound(_) | Error::Gone(_)) => return Ok(None),
+            profile => profile?,
+        };
+        let mut reasons = profile.visit_reasons.iter();
+        let reason =
+            reasons.find(|reason| reason.id == matched.id && covers(result, reason, insurance));
+        Ok(reason.and_then(|reason| {
+            let open = reason.calendars(insurance, new_patient);
+            let closed = |id: &u64| reason.agenda_ids.contains(id) && !open.contains(id);
+            let mut calendars = matched.agenda_ids.clone();
+            calendars.retain(|id| !closed(id));
+            (!open.is_empty() && !calendars.is_empty()).then_some(calendars)
+        }))
+    }
+
+    /// The first time of the kind of appointment that Doctolib picked.
+    async fn first_picked(
+        &self,
+        practitioner: &SearchResult,
+        from: Date,
+        wanted: &Wanted,
+    ) -> Result<First, Error> {
+        let Some(reason) = &practitioner.visit_reason else {
+            return Ok(First::Nothing);
+        };
+        let Wanted {
+            insurance,
+            new_patient,
+            ..
+        } = *wanted;
+        let mut calendars = Calendars {
+            reason: reason.id,
+            agendas: &reason.agenda_ids,
+            practices: practitioner.practice_id.as_slice(),
+            insurance,
+        };
+        let Some(time) = self.first(&calendars, from).await? else {
+            return Ok(First::Nothing);
+        };
+        if insurance.is_none() && !new_patient {
+            return Ok(First::Time(time));
+        }
+        let open = self.open(practitioner, insurance, new_patient).await?;
+        let time = match &open {
+            None => None,
+            Some(open) if open.len() == reason.agenda_ids.len() => Some(time),
+            // The time can be in a calendar that is closed to them.
+            Some(open) => {
+                calendars.agendas = open;
+                self.first(&calendars, from).await?
+            }
+        };
+        Ok(time.map_or(First::LeftOut, First::Time))
+    }
+
+    /// The first time of the kinds of appointments with the names that are
+    /// wanted. Puts the kind into the result.
+    async fn first_of(
+        &self,
+        practitioner: &mut SearchResult,
+        from: Date,
+        wanted: &Wanted,
+    ) -> Result<First, Error> {
+        let Some(url) = &practitioner.url else {
+            return Ok(First::LeftOut);
+        };
+        let profile = match self.profile(url).await {
+            Err(Error::NotFound(_) | Error::Gone(_)) => return Ok(First::LeftOut),
+            profile => profile?,
+        };
+        let practice = practitioner.practice_id;
+        let open = |reason: &VisitReason| reason.calendars(wanted.insurance, wanted.new_patient);
+        let fits = |reason: &VisitReason| {
+            let named = wanted
+                .reasons
+                .iter()
+                .any(|text| has_words(&reason.name, text));
+            named
+                && covers(practitioner, reason, wanted.insurance)
+                && practice.is_none_or(|id| reason.practice_ids.contains(&id))
+                && !open(reason).is_empty()
+        };
+        let mut reasons = profile.visit_reasons;
+        reasons.retain(fits);
+        let nothing = if reasons.is_empty() {
+            First::LeftOut
+        } else {
+            First::Nothing
+        };
+        let mut found = Vec::new();
+        for reason in reasons {
+            let agendas = open(&reason);
+            let practices = practice.map_or(reason.practice_ids, |id| vec![id]);
+            let calendars = Calendars {
+                reason: reason.id,
+                agendas: &agendas,
+                practices: &practices,
+                insurance: wanted.insurance,
+            };
+            if let Some(time) = self.first(&calendars, from).await? {
+                let reason = MatchedReason {
+                    id: reason.id,
+                    name: reason.name,
+                    new_patients: None,
+                    price: reason.price,
+                    agenda_ids: agendas,
+                };
+                found.push((instant(&time)?, time, reason));
+            }
+        }
+        let first = found.into_iter().min_by_key(|(instant, ..)| *instant);
+        Ok(first.map_or(nothing, |(_, time, reason)| {
+            practitioner.visit_reason = Some(reason);
+            First::Time(time)
+        }))
+    }
+
+    /// The first free time in some calendars.
+    async fn first(&self, calendars: &Calendars<'_>, from: Date) -> Result<Option<String>, Error> {
+        let answer = self.availabilities(calendars, from, MIN_DAYS).await?;
+        let slots = answer.availabilities.into_iter().flat_map(|day| day.slots);
+        Ok(slots.map(Slot::time).next().or(answer.next_slot))
+    }
+}

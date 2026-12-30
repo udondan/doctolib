@@ -166,18 +166,20 @@ pub struct VisitReason {
     pub agenda_ids: Vec<u64>,
     /// The practices with these calendars.
     pub practice_ids: Vec<u64>,
-    /// Calendars that new patients of the practice cannot book. Empty if they
-    /// can book all.
-    pub closed_to_new: Vec<ClosedToNew>,
+    /// Calendars that patients with an insurance cannot book, although it is
+    /// one of `insurances`, which other calendars accept.
+    pub closed: Vec<Closed>,
+    /// Calendars that new patients of the practice cannot book.
+    pub closed_to_new: Vec<Closed>,
 }
 
 impl VisitReason {
     /// The calendars that a patient can book with an insurance, or with any.
     pub fn calendars(&self, insurance: Option<Insurance>, new_patient: bool) -> Vec<u64> {
-        let closed = |id: u64, insurance: Insurance| {
-            self.closed_to_new.iter().any(|closed| {
-                let same = closed.insurance.as_deref();
-                same.is_none_or(|name| name == insurance.name()) && closed.agenda_ids.contains(&id)
+        let shut = |list: &[Closed], id: u64, insurance: Insurance| {
+            list.iter().any(|closed| {
+                let name = closed.insurance.as_deref();
+                name.is_none_or(|name| name == insurance.name()) && closed.agenda_ids.contains(&id)
             })
         };
         let accepted = |other: &Insurance| {
@@ -186,14 +188,19 @@ impl VisitReason {
         };
         let mut patients = vec![Insurance::Public, Insurance::Private];
         patients.retain(accepted);
-        let open = |id: &u64| !new_patient || patients.iter().any(|own| !closed(*id, *own));
+        let open = |id: &u64| {
+            patients.iter().any(|own| {
+                let new = new_patient && shut(&self.closed_to_new, *id, *own);
+                !new && !shut(&self.closed, *id, *own)
+            })
+        };
         self.agenda_ids.iter().copied().filter(open).collect()
     }
 }
 
-/// Calendars that new patients cannot book.
+/// Calendars that some patients cannot book.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-pub struct ClosedToNew {
+pub struct Closed {
     /// `public` or `private`, if it is only for patients with this insurance.
     pub insurance: Option<String>,
     pub agenda_ids: Vec<u64>,
@@ -248,8 +255,11 @@ pub struct Earliest {
     pub insurance: Option<Insurance>,
     /// Whether the appointments are only those that new patients can book.
     pub new_patient: bool,
-    /// How many of the checked are left out, since their free appointment
-    /// cannot be booked with that insurance or by new patients.
+    /// The names of the kinds of appointments that were asked for. Empty if
+    /// it is the kind that Doctolib picks for the search.
+    pub reasons: Vec<String>,
+    /// How many of the checked are left out, since they have no such kind of
+    /// appointment, or none for that insurance or for new patients.
     pub left_out: usize,
     /// Whether everybody who can have the earliest appointment was checked.
     /// If not, somebody else can have an earlier one.

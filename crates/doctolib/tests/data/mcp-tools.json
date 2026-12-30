@@ -125,7 +125,7 @@
   {
     "name": "doctolib_earliest",
     "title": "Earliest free appointments",
-    "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks only at the kind of appointment Doctolib picks for the search: check other kinds with doctolib_slots. With `insurance` or `new_patient`, it leaves out appointments that they cannot book and counts them in `left_out`; without, check that with doctolib_profile.",
+    "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kinds of appointments in `reasons`, else at the one Doctolib picks for the search. With `insurance` or `new_patient`, it leaves out appointments that they cannot book and counts them in `left_out`; without, check that with doctolib_profile.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -235,6 +235,14 @@
             "string",
             "null"
           ]
+        },
+        "reasons": {
+          "default": [],
+          "description": "Only kinds of appointments with one of these in their name, as whole\nwords, like `Sprechstunde` or `Neupatient`. Without it, the tool looks\nat the kind that Doctolib picks, which is often a special one, like\n`Behandlung Botox`. So name what the user wants.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "sectors": {
           "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
@@ -609,7 +617,7 @@
           "description": "The insurance the appointments can be booked with, if one was asked\nfor."
         },
         "left_out": {
-          "description": "How many of the checked are left out, since their free appointment\ncannot be booked with that insurance or by new patients.",
+          "description": "How many of the checked are left out, since they have no such kind of\nappointment, or none for that insurance or for new patients.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -620,6 +628,13 @@
         },
         "place": {
           "$ref": "#/$defs/Place"
+        },
+        "reasons": {
+          "description": "The names of the kinds of appointments that were asked for. Empty if\nit is the kind that Doctolib picks for the search.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "speciality": {
           "$ref": "#/$defs/Keyword",
@@ -649,6 +664,7 @@
         "gender",
         "insurance",
         "new_patient",
+        "reasons",
         "left_out",
         "complete",
         "appointments"
@@ -803,7 +819,7 @@
   {
     "name": "doctolib_profile",
     "title": "Practices and kinds of appointments",
-    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+    "description": "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -847,8 +863,8 @@
           ],
           "type": "object"
         },
-        "ClosedToNew": {
-          "description": "Calendars that new patients cannot book.",
+        "Closed": {
+          "description": "Calendars that some patients cannot book.",
           "properties": {
             "agenda_ids": {
               "items": {
@@ -940,10 +956,17 @@
               },
               "type": "array"
             },
-            "closed_to_new": {
-              "description": "Calendars that new patients of the practice cannot book. Empty if they\ncan book all.",
+            "closed": {
+              "description": "Calendars that patients with an insurance cannot book, although it is\none of `insurances`, which other calendars accept.",
               "items": {
-                "$ref": "#/$defs/ClosedToNew"
+                "$ref": "#/$defs/Closed"
+              },
+              "type": "array"
+            },
+            "closed_to_new": {
+              "description": "Calendars that new patients of the practice cannot book.",
+              "items": {
+                "$ref": "#/$defs/Closed"
               },
               "type": "array"
             },
@@ -990,6 +1013,7 @@
             "price",
             "agenda_ids",
             "practice_ids",
+            "closed",
             "closed_to_new"
           ],
           "type": "object"

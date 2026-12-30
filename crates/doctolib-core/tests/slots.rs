@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
-use doctolib_core::{Client, Country, Error, Gender, Insurance, SearchQuery, SlotsQuery};
+use doctolib_core::{Client, Country, Error, Gender, Insurance, SearchQuery, SlotsQuery, Wanted};
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
 
@@ -36,6 +36,7 @@ fn answer(parts: &Parts, body: &str) -> Response {
             return StatusCode::NOT_FOUND.into_response();
         }
         _ if query.contains("profile_slug=praxis-3&") => two_calendars(3),
+        _ if query.contains("profile_slug=praxis-5&") => two_calendars(9),
         _ if query.contains("profile_slug=praxis-9&") => two_calendars(9),
         _ => profile(),
     })
@@ -76,6 +77,7 @@ fn provider(id: u64) -> Value {
     json!({
         "name": format!("Praxis {id}"), "gender": if id == 1 { "male" } else { "female" },
         "references": { "practiceId": 3 },
+        "regulationSector": (id == 5).then_some("nur_privat_versichert_oder_selbstzahler"),
         "link": format!("/x/praxis-{id}"),
         "matchedVisitMotive": { "visitMotiveId": id, "name": "Kontrolle", "agendaIds": [id] },
     })
@@ -91,7 +93,7 @@ fn both(id: u64) -> Value {
 fn two_calendars(id: u64) -> Value {
     json!({ "data": {
         "profile": {}, "places": [],
-        "visit_motives": [{ "id": id, "new_patient_restrictions": [{ "agenda_ids": [13] }] }],
+        "visit_motives": [{ "id": id, "name": "Zwei Kalender", "new_patient_restrictions": [{ "agenda_ids": [13] }] }],
         "agendas": [
             { "id": 12, "practice_id": 3, "visit_motive_ids": [id] },
             { "id": 13, "practice_id": 3, "visit_motive_ids": [id] },
@@ -99,11 +101,13 @@ fn two_calendars(id: u64) -> Value {
     } })
 }
 
-/// Two pages with practitioners, then an empty one, although there are more.
+/// Three pages with practitioners, then an empty one, although there are more.
 fn page(query: &str) -> Value {
     let providers = match query {
         "page=0" => json!([provider(1), provider(2), { "name": "Ohne Termine" }]),
         "page=1" => json!([provider(4), provider(5)]),
+        // Its profile is gone.
+        "page=2" => json!([provider(6)]),
         _ => json!([]),
     };
     json!({ "total": 9, "healthcareProviders": providers })
@@ -166,6 +170,14 @@ fn slots(url: &str, reason: Option<&str>) -> SlotsQuery {
         from: Some(DAY),
         days: 1,
         ..SlotsQuery::default()
+    }
+}
+
+fn wanted(insurance: Option<Insurance>, new_patient: bool) -> Wanted {
+    Wanted {
+        reasons: Vec::new(),
+        insurance,
+        new_patient,
     }
 }
 
@@ -270,7 +282,7 @@ async fn finds_the_earliest_appointments() {
     let server = Server::start(answer).await;
     let client = server.client();
     let found = client
-        .earliest(&dentists(), 3, Some(FAR), None, false)
+        .earliest(&dentists(), 3, Some(FAR), &wanted(None, false))
         .await
         .unwrap();
     assert_eq!((found.total, found.checked), (9, 3));
@@ -287,12 +299,12 @@ async fn finds_the_earliest_appointments() {
 
     // The next page has one without appointments and one with a broken time.
     let found = client
-        .earliest(&dentists(), 4, Some(FAR), None, false)
+        .earliest(&dentists(), 4, Some(FAR), &wanted(None, false))
         .await
         .unwrap();
     assert_eq!((found.checked, found.appointments.len()), (4, 2));
     let error = client
-        .earliest(&dentists(), 9, Some(FAR), None, false)
+        .earliest(&dentists(), 9, Some(FAR), &wanted(None, false))
         .await;
     let error = error.unwrap_err();
     assert!(matches!(error, Error::UnexpectedAnswer { .. }), "{error}");
@@ -311,7 +323,7 @@ async fn starts_with_those_who_have_an_appointment_soon() {
     };
     // The one within 3 days is enough, and nobody is earlier.
     let found = client
-        .earliest(&dentists(), 1, None, None, false)
+        .earliest(&dentists(), 1, None, &wanted(None, false))
         .await
         .unwrap();
     assert_eq!(found.appointments[0].practitioner.name, "Praxis 2");
@@ -321,7 +333,7 @@ async fn starts_with_those_who_have_an_appointment_soon() {
 
     // Later windows add others, but nobody twice.
     let found = client
-        .earliest(&dentists(), 3, None, None, false)
+        .earliest(&dentists(), 3, None, &wanted(None, false))
         .await
         .unwrap();
     let names: Vec<_> = found
@@ -336,24 +348,36 @@ async fn starts_with_those_who_have_an_appointment_soon() {
     // The user can choose the window.
     let mut query = dentists();
     query.within = Some(14);
-    let found = client.earliest(&query, 1, None, None, false).await.unwrap();
+    let found = client
+        .earliest(&query, 1, None, &wanted(None, false))
+        .await
+        .unwrap();
     assert_eq!((found.checked, found.total), (1, 2));
     assert_eq!((found.within, found.complete), (Some(14), false));
     query.within = Some(1);
-    let found = client.earliest(&query, 5, None, None, false).await.unwrap();
+    let found = client
+        .earliest(&query, 5, None, &wanted(None, false))
+        .await
+        .unwrap();
     assert_eq!((found.checked, found.complete), (0, true));
     // An appointment that is gone proves nothing.
     query.within = Some(5);
-    let found = client.earliest(&query, 5, None, None, false).await.unwrap();
+    let found = client
+        .earliest(&query, 5, None, &wanted(None, false))
+        .await
+        .unwrap();
     assert_eq!((found.checked, found.complete), (1, false));
     // Without an address, the calendars tell them apart.
     query.within = Some(6);
-    let found = client.earliest(&query, 5, None, None, false).await.unwrap();
+    let found = client
+        .earliest(&query, 5, None, &wanted(None, false))
+        .await
+        .unwrap();
     assert_eq!((found.checked, found.complete), (2, true));
     for days in [0, 61] {
         query.within = Some(days);
         let error = client
-            .earliest(&query, 1, None, None, false)
+            .earliest(&query, 1, None, &wanted(None, false))
             .await
             .unwrap_err();
         assert_eq!(error.status(), "invalid_input");
@@ -368,7 +392,10 @@ async fn reads_on_until_enough_have_the_gender() {
     query.gender = Some(Gender::Male);
     // Only a woman has an appointment within 3 days. The man is in the next
     // window, and nobody else can be earlier.
-    let found = client.earliest(&query, 1, None, None, false).await.unwrap();
+    let found = client
+        .earliest(&query, 1, None, &wanted(None, false))
+        .await
+        .unwrap();
     let names = found.appointments.iter().map(|a| &*a.practitioner.name);
     assert_eq!(names.collect::<Vec<_>>(), ["Praxis 1"]);
     assert_eq!(found.gender, Some(Gender::Male));
@@ -377,10 +404,66 @@ async fn reads_on_until_enough_have_the_gender() {
     // The second page has two more women.
     query.gender = Some(Gender::Female);
     let found = client
-        .earliest(&query, 2, Some(FAR), None, false)
+        .earliest(&query, 2, Some(FAR), &wanted(None, false))
         .await
         .unwrap();
     assert_eq!(found.checked, 2);
+}
+
+#[tokio::test]
+async fn finds_kinds_of_appointments_by_name() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let mut query = dentists();
+    query.within = Some(8);
+    let public = Some(Insurance::Public);
+    let find = async |query: &SearchQuery, reasons: &[&str], insurance, new_patient| {
+        let wanted = Wanted {
+            reasons: reasons.iter().map(|&name| name.to_owned()).collect(),
+            insurance,
+            new_patient,
+        };
+        client.earliest(query, 9, Some(DAY), &wanted).await.unwrap()
+    };
+    // Three have the same profile, whatever Doctolib picked. The earlier one
+    // of two kinds counts.
+    query.within = None;
+    let found = find(&query, &["reinigung", "KONTROLLE"], None, false).await;
+    let kinds = found.appointments.iter();
+    let kinds: Vec<_> = kinds
+        .map(|a| a.practitioner.visit_reason.as_ref().unwrap().id)
+        .collect();
+    assert_eq!(kinds, [2, 2, 2]);
+    assert_eq!(found.reasons, ["reinigung", "KONTROLLE"]);
+    // Two have no page, and one no such kind.
+    assert_eq!((found.checked, found.left_out), (6, 3));
+
+    // Whole words only, and nothing free is not left out.
+    assert_eq!(find(&query, &["kontroll"], None, false).await.left_out, 6);
+    let found = find(&query, &["Kalender"], None, true).await;
+    assert_eq!((found.appointments.len(), found.left_out), (0, 5));
+    // It names no insurance, and the search says that it is private.
+    let found = find(&query, &["Kalender"], public, true).await;
+    assert_eq!(found.left_out, 6);
+
+    query.within = Some(u32::MAX);
+    let wanted = Wanted {
+        reasons: vec!["Kontrolle".to_owned()],
+        ..Wanted::default()
+    };
+    let error = client.earliest(&query, 9, None, &wanted).await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+
+    // Doctolib does not know these kinds, so the window is checked here.
+    query.within = Some(60);
+    let found = find(&query, &["Kontrolle mit"], None, false).await;
+    assert_eq!(found.within, None);
+    let last = jiff::Timestamp::now() + Duration::from_hours(24 * 60);
+    let soon = "2027-01-20T09:00:00+01:00"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        <= last;
+    assert_eq!(found.appointments.is_empty(), !soon);
 }
 
 #[tokio::test]
@@ -402,7 +485,8 @@ async fn offers_new_patients_only_what_they_can_book() {
 
     let mut query = dentists();
     query.within = Some(8);
-    let found = client.earliest(&query, 5, Some(FAR), Some(Insurance::Public), true);
+    let public = wanted(Some(Insurance::Public), true);
+    let found = client.earliest(&query, 5, Some(FAR), &public);
     let found = found.await.unwrap();
     // The first time was in the closed calendar.
     let shown = found.appointments.iter();
@@ -425,7 +509,8 @@ async fn leaves_out_appointments_for_another_insurance() {
         (Insurance::Public, "Praxis 1"),
         (Insurance::Private, "Praxis 2"),
     ] {
-        let found = client.earliest(&query, 5, Some(FAR), Some(insurance), false);
+        let wanted = wanted(Some(insurance), false);
+        let found = client.earliest(&query, 5, Some(FAR), &wanted);
         let found = found.await.unwrap();
         let names = found.appointments.iter().map(|a| &*a.practitioner.name);
         assert_eq!(names.collect::<Vec<_>>(), [name]);
@@ -447,7 +532,8 @@ async fn knows_the_insurances_of_germany_only() {
     let error = italian.slots(&query).await.unwrap_err();
     assert_eq!(error.status(), "invalid_input");
     let dentists = dentists();
-    let error = italian.earliest(&dentists, 1, None, query.insurance, false);
+    let wanted = wanted(query.insurance, false);
+    let error = italian.earliest(&dentists, 1, None, &wanted);
     assert_eq!(error.await.unwrap_err().status(), "invalid_input");
     query.insurance = None;
     italian.slots(&query).await.unwrap();
@@ -468,7 +554,7 @@ async fn refuses_numbers_out_of_range() {
     }
     for check in [0, 51] {
         let error = client
-            .earliest(&dentists(), check, None, None, false)
+            .earliest(&dentists(), check, None, &wanted(None, false))
             .await
             .unwrap_err();
         assert_eq!(error.status(), "invalid_input");

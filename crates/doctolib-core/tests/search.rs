@@ -6,7 +6,8 @@ use axum::Json;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
-use doctolib_core::{Client, Country, Gender, SearchQuery};
+use doctolib_core::model::Closed;
+use doctolib_core::{Client, Country, Gender, Insurance, SearchQuery};
 use serde_json::{Value, json};
 
 fn answer(parts: &Parts, body: &str) -> Response {
@@ -100,6 +101,15 @@ fn profile() -> Value {
                 { "insurance": "public", "disabled": false, "fee_id": 7 },
                 { "insurance": "private", "disabled": false, "fee_id": 8 },
                 { "insurance": "private", "disabled": false },
+                // A calendar has rules of its own, or takes those of all.
+                { "insurance": "public", "agenda_id": 21, "online_booking_status": "disabled" },
+                { "insurance": "private", "agenda_id": 21 },
+            ] },
+            { "id": 3, "name": "Sprechstunde", "configurations": [
+                { "insurance": "public", "disabled": false, "online_booking_status": "enabled_for_all" },
+                { "insurance": "public", "agenda_id": 20, "online_booking_status": "disabled" },
+                { "insurance": "private", "disabled": true },
+                { "insurance": "private", "agenda_id": 20, "disabled": false },
             ] },
             { "id": 2, "name": "Beratung", "configurations": [
                 { "insurance": "public", "disabled": true },
@@ -112,7 +122,7 @@ fn profile() -> Value {
             { "id": 9, "min_price": "1.0" },
         ],
         "agendas": [
-            { "id": 20, "practice_id": 3, "visit_motive_ids": [1, 2] },
+            { "id": 20, "practice_id": 3, "visit_motive_ids": [1, 2, 3] },
             { "id": 21, "practice_id": 3, "visit_motive_ids": [1] },
         ],
     } })
@@ -332,11 +342,20 @@ async fn reads_a_profile() {
     assert_eq!(found.practices[0].ids, [3]);
     assert_eq!(found.practices[0].name, None);
     // The others are disabled or in no calendar.
-    let [control] = &found.visit_reasons[..] else {
+    let [control, consultation] = &found.visit_reasons[..] else {
         panic!("{found:?}")
     };
     assert_eq!(control.insurances, ["private", "public"]);
     assert_eq!(control.agenda_ids, [20, 21]);
+    let closed = Closed {
+        insurance: Some("public".to_owned()),
+        agenda_ids: vec![21],
+    };
+    assert_eq!(control.closed, [closed]);
+    assert_eq!(control.calendars(Some(Insurance::Public), false), [20]);
+    assert_eq!(control.calendars(None, false), [20, 21]);
+    // Public insurance is allowed in general, but not in its only calendar.
+    assert_eq!(consultation.insurances, ["private"]);
     let price = control.price.unwrap();
     assert_eq!((price.from, price.to), (35.0, Some(70.5)));
     assert_eq!(control.practice_ids, [3]);

@@ -20,6 +20,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::{
     Account, Client, Config, Country, Error, Keychain, Login, SECTORS, SearchQuery, SlotsQuery,
+    Wanted,
 };
 use jiff::civil::Date;
 
@@ -117,6 +118,11 @@ enum Command {
     Earliest {
         #[command(flatten)]
         search: SearchArgs,
+        /// Only kinds of appointments with this in their name, as whole words,
+        /// like `Sprechstunde`. Can be repeated. Default: the kind that
+        /// Doctolib picks, which can be a special one.
+        #[arg(long = "reason", value_name = "NAME")]
+        reasons: Vec<String>,
         /// Only what can be booked with this kind of insurance, in Germany.
         /// Takes about twice as long.
         #[arg(long, value_enum)]
@@ -386,6 +392,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         }
         Command::Earliest {
             search,
+            reasons,
             insurance,
             new_patient,
             check,
@@ -396,8 +403,12 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let insurance = context.settings.insurance(insurance, country, &mut used);
             context.note(&used, format);
             let client = client(country)?;
-            let result = client.earliest(&query, check, from, insurance, new_patient);
-            let result = result.await?;
+            let wanted = Wanted {
+                reasons,
+                insurance,
+                new_patient,
+            };
+            let result = client.earliest(&query, check, from, &wanted).await?;
             output::show(&result, format, out, text::earliest)
         }
         Command::Profile { url } => {
