@@ -4,6 +4,7 @@
 
 mod account;
 mod completion;
+mod firefox;
 mod logging;
 mod mcp;
 mod output;
@@ -23,7 +24,8 @@ use crate::output::Format;
 /// CLI and MCP server for Doctolib (unofficial).
 ///
 /// Reads <https://www.doctolib.de>, without a login except for your own
-/// appointments. All processes together send at most one request per second, 600 per hour and 2000 per day.
+/// appointments. All processes together send at most one request per second,
+/// 600 per hour and 2000 per day.
 #[derive(Debug, Parser)]
 #[command(name = "doctolib", version, about)]
 struct Cli {
@@ -111,11 +113,16 @@ enum Command {
     /// Sign in to Doctolib, for your own appointments.
     ///
     /// On macOS, opens a small window with the page of Doctolib to sign in.
-    /// Elsewhere, or with a pipe, reads a cookie of your browser from stdin.
+    /// With `--from firefox`, takes over the sign-in of Firefox. Else, or with
+    /// a pipe, reads a cookie of your browser from stdin.
     /// Stores the sign-in in the keychain of the system, if Doctolib accepts
     /// it.
     #[command(after_help = account::HOW)]
-    Login,
+    Login {
+        /// Take over the sign-in of this browser, which has to be open.
+        #[arg(long, value_enum, value_name = "BROWSER")]
+        from: Option<Browser>,
+    },
     /// Remove the sign-in from the keychain. Your browser stays signed in.
     Logout,
     /// Serve the same functions as an MCP server, on stdin and stdout.
@@ -157,6 +164,12 @@ impl SearchArgs {
             page,
         }
     }
+}
+
+/// A browser whose sign-in can be taken over.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Browser {
+    Firefox,
 }
 
 /// The kind of insurance of the patient.
@@ -257,7 +270,13 @@ async fn run(command: Command, format: Format) -> anyhow::Result<()> {
             let result = account.appointments().await?;
             output::show(&result, format, out, text::appointments)
         }
-        Command::Login => {
+        Command::Login {
+            from: Some(Browser::Firefox),
+        } => {
+            let cookie = firefox::sign_in(&env)?;
+            account::login(&config(), Keychain::open(&env), &cookie, format, out).await
+        }
+        Command::Login { from: None } => {
             let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
             #[cfg(target_os = "macos")]
             if terminal && keychain.is_ok() && window::possible(&env) {

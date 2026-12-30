@@ -20,6 +20,8 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
     command
         .args(args)
         .env_remove("COMPLETE")
+        // No profiles of browsers either.
+        .env("HOME", state)
         .env("XDG_STATE_HOME", state)
         .env("DOCTOLIB_BASE_URL", url)
         .env("DOCTOLIB_GEOCODER_URL", url)
@@ -245,11 +247,12 @@ async fn lists_free_times() {
 #[test]
 fn needs_a_sign_in_for_own_appointments() {
     for (args, status) in [
-        (["appointments"], "login_required"),
-        (["logout"], "keychain_error"),
-        (["login"], "invalid_input"),
+        (&["appointments"][..], "login_required"),
+        (&["logout"], "keychain_error"),
+        (&["login"], "invalid_input"),
+        (&["login", "--from", "firefox"], "invalid_input"),
     ] {
-        let output = offline(&args);
+        let output = offline(args);
         assert_eq!(output.status.code(), Some(1));
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["status"], status, "{args:?}");
@@ -283,4 +286,24 @@ async fn lists_own_appointments() {
         log.contains("/auth/patient_de") && !log.contains("Geheim"),
         "{log}"
     );
+}
+
+#[test]
+fn takes_over_the_sign_in_of_firefox() {
+    let state = tempfile::tempdir().unwrap();
+    let profile = state.path().join(".mozilla/firefox/x.default");
+    std::fs::create_dir_all(&profile).unwrap();
+    let session =
+        r#"{"cookies":[{"host":"www.doctolib.de","name":"KEYCLOAK_IDENTITY","value":"eyJ.x.y"}]}"#;
+    let size = u32::try_from(session.len()).unwrap().to_le_bytes();
+    let packed = lz4_flex::block::compress(session.as_bytes());
+    let file = [&b"mozLz40\0"[..], &size, &packed].concat();
+    std::fs::write(profile.join("sessionstore.jsonlz4"), file).unwrap();
+    let args = ["login", "--from", "firefox"];
+    let output = command(state.path(), "http://127.0.0.1:1", &args)
+        .output()
+        .unwrap();
+    // The cookie was found; storing it needs a keychain, which tests lack.
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["status"], "keychain_error");
 }
