@@ -87,6 +87,10 @@ Always pass `-o json` for results you parse.
   doctolib.de.
 - `appointments` shows the upcoming ones, and with `--past` only the past ones.
   `--for Mia` keeps those of one person of the account.
+- `people` lists whom the account can book for, with the insurance and the age:
+  the names for `--for`.
+- `appointments -o ics` writes a calendar file, and `book -o ics` one with the new
+  appointment. `--discreet` leaves out everything but the times.
 - `appointments` shows health data: call it only if the task needs it.
 
 ## Errors

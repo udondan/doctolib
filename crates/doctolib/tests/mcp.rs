@@ -144,6 +144,7 @@ async fn describes_the_tools() {
         "earliest",
         "keywords",
         "login",
+        "people",
         "profile",
         "search",
         "slots",
@@ -157,7 +158,7 @@ async fn describes_the_tools() {
         let hints = tool.annotations.as_ref().unwrap();
         let name = tool.name.trim_start_matches("doctolib_");
         let reads = ["appointments", "blocklist", "earliest", "keywords"].contains(&name)
-            || ["profile", "search", "slots", "watches"].contains(&name);
+            || ["people", "profile", "search", "slots", "watches"].contains(&name);
         assert_eq!(hints.read_only_hint, Some(reads), "{}", tool.name);
         let destroys = name == "cancel";
         assert_eq!(hints.destructive_hint, Some(destroys), "{}", tool.name);

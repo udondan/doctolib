@@ -15,7 +15,7 @@ use doctolib_core::model::{
     VisitReason,
 };
 
-pub(crate) use booking::{appointments, booked, canceled, own, plan};
+pub(crate) use booking::{appointments, booked, canceled, own, people, plan};
 pub(crate) use slots::{earliest, slots};
 pub(crate) use watch::{news, removed, saved, watches};
 
@@ -601,6 +601,7 @@ mod tests {
             substitute: Some("Dr. Max Beispiel".into()),
             visit_reason: Some("Kontrolle".into()),
             patient: Some("Mia Muster".into()),
+            address: Some(street()),
             canceled: true,
             url: Some("https://www.doctolib.de/x".into()),
         };
@@ -614,7 +615,7 @@ mod tests {
             printed(|out| appointments(&result, out)),
             "Confirmed:\n\n  2027-01-21 13:30, canceled\n  Dr. Erika Muster, Zahnärztin\n    \
              substitute: Dr. Max Beispiel\n    Kontrolle\n    for Mia Muster\n    \
-             https://www.doctolib.de/x\n\nThere are more appointments on the website.\n"
+             Musterweg 1, 12345 Musterstadt\n    https://www.doctolib.de/x\n\nThere are more appointments on the website.\n"
         );
         result.confirmed.clear();
         result.more = false;

@@ -236,6 +236,8 @@ impl Settings {
             }
             _ => {
                 let format = Format::from_str(value, true).ok();
+                // Most commands have no appointments for a calendar.
+                let format = format.filter(|format| *format != Format::Ics);
                 self.output = Some(format.ok_or_else(|| wrong("text, json or yaml"))?);
             }
         }
@@ -600,6 +602,7 @@ mod tests {
             ("radius", "far"),
             ("sectors", "1"),
             ("output", "xml"),
+            ("output", "ics"),
             ("agent_login", "yes"),
         ] {
             let error = config(dir.path(), set(key, value)).unwrap_err();

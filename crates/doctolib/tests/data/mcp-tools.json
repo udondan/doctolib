@@ -23,9 +23,48 @@
     },
     "outputSchema": {
       "$defs": {
+        "Address": {
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "street": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "zipcode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "street",
+            "zipcode",
+            "city"
+          ],
+          "type": "object"
+        },
         "OwnAppointment": {
           "description": "An appointment of the account.",
           "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Address"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where the practice is."
+            },
             "canceled": {
               "type": "boolean"
             },
@@ -94,6 +133,7 @@
             "substitute",
             "visit_reason",
             "patient",
+            "address",
             "canceled",
             "url"
           ],
@@ -466,6 +506,17 @@
         "OwnAppointment": {
           "description": "An appointment of the account.",
           "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Address"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where the practice is."
+            },
             "canceled": {
               "type": "boolean"
             },
@@ -534,6 +585,7 @@
             "substitute",
             "visit_reason",
             "patient",
+            "address",
             "canceled",
             "url"
           ],
@@ -653,9 +705,48 @@
     },
     "outputSchema": {
       "$defs": {
+        "Address": {
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "street": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "zipcode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "street",
+            "zipcode",
+            "city"
+          ],
+          "type": "object"
+        },
         "OwnAppointment": {
           "description": "An appointment of the account.",
           "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Address"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where the practice is."
+            },
             "canceled": {
               "type": "boolean"
             },
@@ -724,6 +815,7 @@
             "substitute",
             "visit_reason",
             "patient",
+            "address",
             "canceled",
             "url"
           ],
@@ -1865,6 +1957,85 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_people",
+    "title": "People in the account",
+    "description": "Lists the people in the user's account on Doctolib in Germany, with their insurance and age: the user (`main`) and others like their children. Use it to find the name for `person` of doctolib_book and doctolib_appointments, and the age for searches. Takes no input. Without a sign-in it fails with login_required: call doctolib_login.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Insurance": {
+          "description": "The kind of insurance of the patient.",
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
+        },
+        "Person": {
+          "description": "Somebody in the account.",
+          "properties": {
+            "age": {
+              "description": "In years.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "insurance": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Insurance"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "main": {
+              "description": "Whether this is the owner of the account.",
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "main",
+            "insurance",
+            "age"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "people": {
+          "items": {
+            "$ref": "#/$defs/Person"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "people"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "People in the account",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": true
     }
   },

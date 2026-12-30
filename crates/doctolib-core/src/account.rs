@@ -21,8 +21,8 @@ use tokio::sync::{Mutex, MutexGuard};
 use crate::client::USER_AGENT;
 use crate::http::Http;
 use crate::keywords::full_name;
-use crate::model::{Appointments, OwnAppointment, SignedIn};
-use crate::{Client, Config, Error, Keychain};
+use crate::model::{Address, Appointments, OwnAppointment, People, SignedIn};
+use crate::{Client, Config, Country, Error, Keychain};
 
 /// The variable with the cookie, instead of the keychain.
 pub const ENV_SESSION: &str = "DOCTOLIB_SESSION";
@@ -124,6 +124,14 @@ struct Item {
     profile: Option<Profile>,
     visit_motive: Option<Motive>,
     patient: Option<Patient>,
+    practice: Option<Practice>,
+}
+
+#[derive(Deserialize)]
+struct Practice {
+    address: Option<String>,
+    zipcode: Option<String>,
+    city: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +176,11 @@ impl Item {
             substitute: self.substitute_name,
             visit_reason: self.visit_motive.and_then(|motive| motive.name),
             patient: patient.filter(|name| !name.is_empty()),
+            address: self.practice.map(|practice| Address {
+                street: practice.address,
+                zipcode: practice.zipcode,
+                city: practice.city,
+            }),
             canceled: self.canceled.unwrap_or(false),
             url: profile
                 .link
@@ -327,6 +340,26 @@ impl Account {
             }
             list => list,
         }
+    }
+
+    /// The people in the account.
+    pub async fn people(&self) -> Result<People, Error> {
+        let old = self.session.lock().await.fresh();
+        let mut session = self.ready().await?;
+        let people = match self.persons().await {
+            // Doctolib can end a session earlier.
+            Err(Error::LoginRequired) if old => {
+                self.start(&mut session).await?;
+                self.persons().await?
+            }
+            people => people?,
+        };
+        let zone = Country::Germany.time_zone();
+        let today = zone.to_datetime(Timestamp::now()).date();
+        let people = people.iter().map(|person| person.shown(today));
+        Ok(People {
+            people: people.collect(),
+        })
     }
 
     /// Every appointment of the past, in a session that is there.

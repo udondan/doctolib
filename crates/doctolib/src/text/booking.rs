@@ -2,7 +2,8 @@
 
 use std::io::Write;
 
-use doctolib_core::model::{Appointments, BookingPlan, OwnAppointment};
+use doctolib_core::age::counted;
+use doctolib_core::model::{Appointments, BookingPlan, OwnAppointment, People};
 
 use super::{address, clean, join, minute, price};
 use crate::booking::Canceled;
@@ -37,11 +38,23 @@ pub(crate) fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Resul
         ("substitute: ", &found.substitute),
         ("", &found.visit_reason),
         ("for ", &found.patient),
+        ("", &found.address.as_ref().map(address)),
         ("", &found.url),
     ] {
-        if let Some(value) = value {
+        if let Some(value) = value.as_ref().filter(|value| !value.is_empty()) {
             writeln!(out, "    {label}{}", clean(value))?;
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn people(result: &People, out: &mut impl Write) -> anyhow::Result<()> {
+    for person in &result.people {
+        let you = if person.main { " (you)" } else { "" };
+        let age = person.age.map(|age| counted(age, "year"));
+        let insurance = person.insurance.map(doctolib_core::Insurance::name);
+        let name = format!("{}{you}", person.name);
+        writeln!(out, "{}", join(&[Some(&name), age.as_deref(), insurance]))?;
     }
     Ok(())
 }

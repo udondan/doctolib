@@ -73,6 +73,9 @@ async fn books_and_cancels() {
     let ends = Arc::new(AtomicBool::new(true));
     let (url, state) = practice_that_ends(false, false, Arc::clone(&ends)).await;
     let session = Session::start(&url, ON).await;
+    let found = session.call("doctolib_people", json!({})).await;
+    let person = json!({ "name": "Erika", "main": true, "insurance": null, "age": null });
+    assert_eq!(found["people"], json!([person]));
     let booked = session.call("doctolib_book", order(&json!({}))).await;
     assert_eq!(booked["booked"], true, "{booked}");
     assert_eq!(booked["appointment"]["id"], "7");

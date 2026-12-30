@@ -226,6 +226,27 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
 }
 
 #[tokio::test]
+async fn lists_the_people_also_after_the_session_has_ended() {
+    let refused = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&refused);
+    let server = Server::start(move |parts, body| {
+        if parts.uri.path() != "/account/master_patients.json" {
+            return doctolib(parts, body);
+        }
+        if count.fetch_add(1, Ordering::Relaxed) == 0 {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        Json(json!([{ "uuid": "u-1", "kind": "main", "first_name": "Erika" }])).into_response()
+    })
+    .await;
+    let account = account(&server, Login::Given(token("good", LATER).into()));
+    account.appointments(false).await.unwrap();
+    let found = account.people().await.unwrap();
+    assert_eq!(found.people[0].name, "Erika");
+    assert_eq!(refused.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
 async fn reports_what_stops_a_sign_in() {
     let server = Server::start(doctolib).await;
     for (login, status, requests) in [

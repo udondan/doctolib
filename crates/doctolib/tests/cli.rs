@@ -343,7 +343,8 @@ async fn lists_own_appointments() {
         "start_date": "2027-01-21T13:30:00.000+01:00",
         "profile": { "name_with_title": "Dr. Erika Muster" },
         "patient": { "first_name": "Mia", "last_name": "Muster" },
-    }], "done": [{
+        "practice": { "address": "Musterweg 1", "zipcode": "12345", "city": "Musterstadt" },
+    }], "pending": [{ "id": 8, "start_date": "2027-01-22T13:30:00.000+01:00" }], "done": [{
         "start_date": "2020-01-21T13:30:00.000+01:00",
         "patient": { "first_name": "Max" },
     }] } });
@@ -363,6 +364,34 @@ async fn lists_own_appointments() {
         assert!(printed.starts_with(expected), "{printed}");
     }
     command.env("DOCTOLIB_SESSION", "eyJhbGci.Geheim.sig");
+    let calendar = async |args: &[&str]| {
+        let mut calendar = self::command(state.path(), &url, args);
+        calendar.env("DOCTOLIB_SESSION", "eyJhbGci.Geheim.sig");
+        let output = run(calendar).await;
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let (events, _) = calendar(&["-o", "ics", "appointments"]).await;
+    for line in [
+        "SUMMARY:Dr. Erika Muster (Mia Muster)",
+        "LOCATION:Musterweg 1\\, 12345 Musterstadt",
+        "UID:8@doctolib",
+        "STATUS:TENTATIVE",
+    ] {
+        assert!(events.contains(&format!("{line}\r\n")), "{events}");
+    }
+    let (events, _) = calendar(&["-o", "ics", "appointments", "--discreet"]).await;
+    assert!(
+        events.contains("SUMMARY:Appointment") && !events.contains("Muster"),
+        "{events}"
+    );
+    let (_, error) = calendar(&["appointments", "--discreet"]).await;
+    assert!(error.contains("with -o ics"), "{error}");
+    let (_, error) = calendar(&["-o", "ics", "cancel", "8", "--yes"]).await;
+    assert!(
+        error.contains("only for `appointments` and `book`"),
+        "{error}"
+    );
     let output = run(command).await;
     let printed = String::from_utf8(output.stdout).unwrap();
     assert!(
@@ -576,6 +605,19 @@ async fn books_only_after_a_yes() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
+    let calendar = async {
+        let (url, state) = practice(false, false).await;
+        let args = [&["-o", "ics"], &BOOK[2..]].concat();
+        let output = answered(&url, &args, Some("y\n")).await;
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("UID:7@doctolib\r\n"), "{text}");
+        assert_eq!(*state.lock().unwrap(), (1, false, true));
+        let people = ["-o", "text", "people"];
+        let home = tempfile::tempdir().unwrap();
+        let mut people = command(home.path(), &url, &people);
+        people.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
+        assert_eq!(run(people).await.stdout, b"Erika (you)\n");
+    };
     let yes = async {
         let (url, state) = practice(false, false).await;
         let output = answered(&url, &BOOK, Some("y\n")).await;
@@ -624,7 +666,7 @@ async fn books_only_after_a_yes() {
         assert_eq!(ended.await.unwrap().code(), Some(1));
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
-    tokio::join!(no, interrupted, yes, stuck, early);
+    tokio::join!(no, interrupted, calendar, yes, stuck, early);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use doctolib_core::model::{
-    Appointments, Earliest, Keywords, ProfileDetails, Search, SignedIn, Slots,
+    Appointments, Earliest, Keywords, People, ProfileDetails, Search, SignedIn, Slots,
 };
 use doctolib_core::{
     Account, Age, Client, Country, Error, Gender, Hours, Insurance, SearchQuery, SlotsQuery,
@@ -635,6 +635,24 @@ impl Server {
             format!("checked {}, earliest: {first}{rest}", found.checked)
         });
         self.note(&used, result)
+    }
+
+    #[tool(
+        title = "People in the account",
+        description = "Lists the people in the user's account on Doctolib in Germany, with their insurance and age: the user (`main`) and others like their children. Use it to find the name for `person` of doctolib_book and doctolib_appointments, and the age for searches. Takes no input. Without a sign-in it fails with login_required: call doctolib_login.",
+        annotations(
+            title = "People in the account",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        output_schema = schema_for_output::<People>()
+    )]
+    async fn doctolib_people(&self) -> CallToolResult {
+        respond(self.account.people().await, |found| {
+            format!("{} people", found.people.len())
+        })
     }
 
     #[tool(
