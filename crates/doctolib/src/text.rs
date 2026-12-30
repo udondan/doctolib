@@ -309,14 +309,14 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
     writeln!(out, "\nbookable online:")?;
     for reason in &result.visit_reasons {
         let insurances = Some(reason.insurances.join(", ")).filter(|list| !list.is_empty());
-        let insurances = insurances.map(|list| format!("[{list}]"));
+        let insurances = insurances.map(|list| format!(" [{list}]"));
+        let name = format!("{}{}", reason.name, insurances.unwrap_or_default());
         let closed = closed_to_new(reason);
         let price = price(reason.price);
         let ages = ages(reason);
-        let details = [&insurances, &ages, &price, &closed];
+        let details = [&Some(name), &ages, &price, &closed];
         let details = join(&details.map(Option::as_deref));
-        let (id, name) = (reason.id, clean(&reason.name));
-        writeln!(out, "  {id}  {}", format!("{name} {details}").trim_end())?;
+        writeln!(out, "  {}  {details}", reason.id)?;
     }
     Ok(())
 }
@@ -620,7 +620,7 @@ mod tests {
                     practice_ids: vec![3],
                     closed: Vec::new(),
                     closed_to_new: Vec::new(),
-                    ages: Vec::new(),
+                    ages: vec![limit(2, None, Some(227))],
                 },
             ],
         };
@@ -632,7 +632,7 @@ mod tests {
              payment: card\n    stations: U Musterplatz (U6)\n    \
              access: Erdgeschoss, Barrierefreier Zugang\n  languages: de, en\n  \
              about: Wort {}… (all of it with -o json)\n\
-             \nbookable online:\n  1  Kontrolle [private, public], from 35 years, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung\n",
+             \nbookable online:\n  1  Kontrolle [private, public], from 35 years, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung, up to 18 years\n",
                 "Wort ".repeat(59)
             )
         );
