@@ -47,7 +47,8 @@ impl Insurance {
 }
 
 /// Which free appointments of a profile to list.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(default)]
 pub struct SlotsQuery {
     /// The address of the profile. With `pid` in it, as in search results,
     /// only the appointments in that practice count.
@@ -196,7 +197,7 @@ impl Client {
     }
 
     /// Today at the practices.
-    fn today(&self) -> Date {
+    pub fn today(&self) -> Date {
         let zone = self.country.time_zone();
         zone.to_datetime(Timestamp::now()).date()
     }

@@ -60,7 +60,7 @@ impl Weekday {
 }
 
 /// Which appointments fit, by their start in the local time of the practice.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Hours {
     /// Not earlier than this, like `17:00`.
     #[serde(serialize_with = "minute")]
@@ -158,6 +158,7 @@ mod tests {
         let json = serde_json::to_string(&hours).unwrap();
         let expected = r#"{"after":"17:00","before":"18:00","weekdays":["fri","thu"]}"#;
         assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<Hours>(&json).unwrap(), hours);
         hours.after = hours.before;
         assert!(hours.check().is_err());
     }

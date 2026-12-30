@@ -14,6 +14,7 @@ mod output;
 mod settings;
 mod terminal;
 mod text;
+mod watch;
 #[cfg(target_os = "macos")]
 mod window;
 
@@ -32,6 +33,7 @@ use jiff::civil::{Date, Time};
 use crate::blocklist::Blocklist;
 use crate::output::Format;
 use crate::settings::{ConfigCommand, Given, Settings};
+use crate::watch::What;
 
 /// CLI and MCP server for Doctolib (unofficial).
 ///
@@ -124,24 +126,8 @@ enum Command {
     Earliest {
         #[command(flatten)]
         search: SearchArgs,
-        /// Only appointment types with these words in their name, e.g.
-        /// `Sprechstunde`. Repeat it to allow several. Default: the type
-        /// Doctolib suggests, which may be a special one.
-        #[arg(long = "reason", value_name = "NAME")]
-        reasons: Vec<String>,
-        /// Only appointments for this type of insurance (Germany only). Takes
-        /// about twice as long.
-        #[arg(long, value_enum)]
-        insurance: Option<Insurance>,
-        /// Only appointments that new patients can book.
-        #[arg(long = "new")]
-        new_patient: bool,
-        /// Number of practitioners to check, 1 to 50.
-        #[arg(long, default_value_t = 10)]
-        check: usize,
-        /// Looks for them in the next 60 days, or as many as `--within` says.
         #[command(flatten)]
-        hours: HoursArgs,
+        wanted: WantedArgs,
         /// First day, e.g. 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
@@ -150,6 +136,14 @@ enum Command {
     Profile {
         /// URL of the profile, as shown by `search`.
         url: String,
+    },
+    /// Save a search and see what is new since you last checked.
+    ///
+    /// Without a command, it lists the saved searches. `check` searches once
+    /// and prints only new appointments. To repeat it, use cron or an agent.
+    Watch {
+        #[command(subcommand)]
+        command: Option<WatchCommand>,
     },
     /// Hide a practitioner or practice from `search` and `earliest`.
     ///
@@ -245,6 +239,78 @@ struct LoginArgs {
     /// The process with the window, which `--agent` starts.
     #[arg(long, hide = true, conflicts_with_all = ["from", "agent", "code"])]
     window: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum WatchCommand {
+    /// Save a search for a speciality and place, or for one profile.
+    ///
+    /// Takes the options of `earliest`. For a profile, pass its URL instead of
+    /// a speciality.
+    Add(Box<WatchArgs>),
+    /// List the saved searches.
+    List,
+    /// Search once and print the appointments that are new.
+    ///
+    /// The first check prints everything it finds. An appointment that was
+    /// gone and is free again counts as new.
+    Check {
+        /// Number of the saved search. Default: all.
+        id: Option<u32>,
+    },
+    /// Remove a saved search.
+    Remove {
+        /// Number of the saved search, as shown by `watch`.
+        id: u32,
+    },
+}
+
+/// What to watch.
+#[derive(Debug, Args)]
+struct WatchArgs {
+    #[command(flatten)]
+    search: SearchArgs,
+    #[command(flatten)]
+    wanted: WantedArgs,
+    /// Only appointments up to this day, e.g. 2027-01-31.
+    #[arg(long, value_name = "DAY")]
+    until: Option<Date>,
+}
+
+/// Which appointments to look for at a place.
+#[derive(Debug, Args)]
+struct WantedArgs {
+    /// Only appointment types with these words in their name, e.g.
+    /// `Sprechstunde`. Repeat it to allow several. Default: the type
+    /// Doctolib suggests, which may be a special one.
+    #[arg(long = "reason", value_name = "NAME")]
+    reasons: Vec<String>,
+    /// Only appointments for this type of insurance (Germany only). Takes
+    /// about twice as long.
+    #[arg(long, value_enum)]
+    insurance: Option<Insurance>,
+    /// Only appointments that new patients can book.
+    #[arg(long = "new")]
+    new_patient: bool,
+    /// Number of practitioners to check, 1 to 50.
+    #[arg(long, default_value_t = 10)]
+    check: usize,
+    /// Looks for them in the next 60 days, or as many as `--within` says.
+    #[command(flatten)]
+    hours: HoursArgs,
+}
+
+impl WantedArgs {
+    /// What to look for, with the settings where the command says nothing.
+    fn wanted(self, context: &Context, country: Country, used: &mut Vec<&'static str>) -> Wanted {
+        let settings = &context.settings;
+        Wanted {
+            insurance: settings.insurance(self.insurance.map(Into::into), country, used),
+            hours: settings.hours(self.hours.into(), used),
+            reasons: self.reasons,
+            new_patient: self.new_patient,
+        }
+    }
 }
 
 /// When the user has time.
@@ -409,6 +475,71 @@ impl Context {
         if let Some(note) = self.settings.note(used).filter(|_| text) {
             eprintln!("{note}");
         }
+    }
+}
+
+async fn watched(command: WatchCommand, context: &Context, format: Format) -> anyhow::Result<()> {
+    let out = &mut io::stdout();
+    match command {
+        WatchCommand::Add(args) => {
+            let url = Some(args.search.speciality.clone()).filter(|text| text.contains('/'));
+            let own = url.as_deref().and_then(Country::of_url);
+            let country = own.unwrap_or(context.country);
+            let until = args.until;
+            let (what, used) = args.what(url, country, context)?;
+            context.note(&used, format);
+            let saved = watch::add(&client(country)?, country, what, until).await?;
+            output::show(&saved, format, out, text::saved)
+        }
+        WatchCommand::List => output::show(&watch::list()?, format, out, text::watches),
+        WatchCommand::Check { id } => {
+            let found = watch::check(&client(context.country)?, id).await?;
+            output::show(&found, format, out, text::news)?;
+            let failed = found.results.iter().any(|result| result.error.is_some());
+            anyhow::ensure!(!failed, "not every saved search could be checked");
+            Ok(())
+        }
+        WatchCommand::Remove { id } => {
+            output::show(&watch::remove(id)?, format, out, text::removed)
+        }
+    }
+}
+
+impl WatchArgs {
+    fn what(
+        self,
+        url: Option<String>,
+        country: Country,
+        context: &Context,
+    ) -> anyhow::Result<(What, Vec<&'static str>)> {
+        let check = self.wanted.check;
+        let Some(url) = url else {
+            let block = !self.search.no_block;
+            let (query, mut used) = self.search.query(1, context)?;
+            let wanted = self.wanted.wanted(context, country, &mut used);
+            let what = What::Search {
+                query,
+                wanted,
+                check,
+                block,
+            };
+            return Ok((what, used));
+        };
+        let mut used = Vec::new();
+        let mut wanted = self.wanted.wanted(context, country, &mut used);
+        let query = SlotsQuery {
+            url,
+            reason: wanted.reasons.pop(),
+            insurance: wanted.insurance,
+            new_patient: wanted.new_patient,
+            hours: wanted.hours,
+            ..SlotsQuery::default()
+        };
+        if self.search.place.is_some() || !wanted.reasons.is_empty() {
+            let message = "a profile takes no place and only one --reason";
+            return Err(Error::InvalidInput(message.to_owned()).into());
+        }
+        Ok((What::Profile { query }, used))
     }
 }
 
@@ -696,27 +827,19 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let result = client(country)?.slots(&query).await?;
             output::show(&result, format, out, text::slots)
         }
+        Command::Watch { command } => {
+            watched(command.unwrap_or(WatchCommand::List), &context, format).await
+        }
         Command::Earliest {
             search,
-            reasons,
-            insurance,
-            new_patient,
-            check,
+            wanted,
             from,
-            hours,
         } => {
             let (query, mut used) = search.query(1, &context)?;
-            let insurance = insurance.map(Into::into);
-            let insurance = context.settings.insurance(insurance, country, &mut used);
-            let hours = context.settings.hours(hours.into(), &mut used);
+            let check = wanted.check;
+            let wanted = wanted.wanted(&context, country, &mut used);
             context.note(&used, format);
             let client = client(country)?;
-            let wanted = Wanted {
-                hours,
-                reasons,
-                insurance,
-                new_patient,
-            };
             let result = client.earliest(&query, check, from, &wanted).await?;
             output::show(&result, format, out, text::earliest)
         }

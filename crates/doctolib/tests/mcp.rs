@@ -140,6 +140,7 @@ async fn describes_the_tools() {
         "blocklist",
         "book",
         "cancel",
+        "check_watches",
         "earliest",
         "keywords",
         "login",
@@ -147,12 +148,16 @@ async fn describes_the_tools() {
         "search",
         "slots",
         "unblock",
+        "unwatch",
+        "watch",
+        "watches",
     ];
     assert_eq!(names, expected.map(|name| format!("doctolib_{name}")));
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
         let name = tool.name.trim_start_matches("doctolib_");
-        let reads = !["login", "book", "cancel", "block", "unblock"].contains(&name);
+        let reads = ["appointments", "blocklist", "earliest", "keywords"].contains(&name)
+            || ["profile", "search", "slots", "watches"].contains(&name);
         assert_eq!(hints.read_only_hint, Some(reads), "{}", tool.name);
         let destroys = name == "cancel";
         assert_eq!(hints.destructive_hint, Some(destroys), "{}", tool.name);
@@ -336,4 +341,42 @@ async fn hides_what_the_user_blocked() {
     query["include_blocked"] = json!(true);
     let (_, found) = session.call("doctolib_search", query).await;
     assert_eq!(found["results"][0]["name"], "Praxis Muster");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tells_what_is_new_in_saved_searches() {
+    let session = Session::start().await;
+    let place =
+        json!({ "speciality": "Zahnarzt", "place": "Musterstadt", "reasons": ["Kontrolle"] });
+    let search = json!({ "search": place });
+    let (summary, _) = session.call("doctolib_watch", search.clone()).await;
+    assert_eq!(summary, "saved as 1: Zahnarzt, Musterstadt, Kontrolle");
+    let profile = json!({ "profile": { "url": "/x/erika-muster" }, "until": "2026-01-01" });
+    let (summary, _) = session.call("doctolib_watch", profile).await;
+    assert_eq!(summary, "saved as 2: Dr. Erika Muster, Kontrolle");
+    let (summary, _) = session.call("doctolib_watches", json!({})).await;
+    assert_eq!(summary, "2 saved");
+
+    let (summary, found) = session.call("doctolib_check_watches", json!({})).await;
+    assert_eq!(summary, "checked 2: 1 new");
+    assert_eq!(found["results"][0]["new"][0]["name"], "Praxis Muster");
+    let one = json!({ "id": 1 });
+    let (summary, _) = session.call("doctolib_check_watches", one.clone()).await;
+    assert_eq!(summary, "checked 1: 0 new");
+    let (summary, _) = session.call("doctolib_unwatch", one).await;
+    assert_eq!(summary, "removed 1: Zahnarzt, Musterstadt, Kontrolle");
+
+    // Everything is after its last day, and the blocklist does not count.
+    let mut soon = search.clone();
+    soon["until"] = json!("2098-12-31");
+    soon["search"]["include_blocked"] = json!(true);
+    session.call("doctolib_watch", soon).await;
+    let id = json!({ "id": 3 });
+    let (summary, _) = session.call("doctolib_check_watches", id).await;
+    assert_eq!(summary, "checked 1: 0 new");
+
+    let mut both = search;
+    both["profile"] = json!({ "url": "/x/erika-muster" });
+    let (_, error) = session.call("doctolib_watch", both).await;
+    assert_eq!(error["status"], "invalid_input");
 }

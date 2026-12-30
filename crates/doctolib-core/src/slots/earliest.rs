@@ -41,7 +41,8 @@ struct Candidates {
 }
 
 /// Which appointments [`Client::earliest`] looks for.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Wanted {
     /// Only kinds of appointments with one of these in their name, as whole
     /// words: `Sprechstunde` fits `Dermatologische Sprechstunde`, but not

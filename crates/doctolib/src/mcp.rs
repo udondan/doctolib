@@ -7,6 +7,7 @@
 
 mod blocklist;
 mod booking;
+mod watch;
 
 use std::sync::Arc;
 
@@ -58,7 +59,10 @@ pub(crate) async fn serve(
         account: Arc::clone(&account),
         context: Arc::new(context),
         changes: Arc::default(),
-        tool_router: Server::tool_router() + Server::booking_router() + Server::blocklist_router(),
+        tool_router: Server::tool_router()
+            + Server::booking_router()
+            + Server::blocklist_router()
+            + Server::watch_router(),
     };
     let server = server.serve(rmcp::transport::stdio()).await;
     let server = server.context("cannot start the MCP server")?;
@@ -381,28 +385,39 @@ impl Server {
         self.client(country)?.search(&query).await
     }
 
-    async fn find_slots(&self, params: SlotsParams, used: &mut Used) -> Result<Slots, Error> {
+    /// The country and the query of a call for free times.
+    fn slots_query(
+        &self,
+        params: SlotsParams,
+        used: &mut Used,
+    ) -> Result<(Country, SlotsQuery), Error> {
         let country = self.country(Country::of_url(&params.url));
         let settings = &self.context.settings;
+        let hours = hours(params.after, params.before, params.weekdays)?;
         let query = SlotsQuery {
             url: params.url,
             reason: params.reason,
             insurance: settings.insurance(params.insurance, country, used),
-            hours: settings.hours(hours(params.after, params.before, params.weekdays)?, used),
+            hours: settings.hours(hours, used),
             new_patient: params.new_patient,
             from: day(params.from.as_deref())?,
             days: params.days,
         };
+        Ok((country, query))
+    }
+
+    async fn find_slots(&self, params: SlotsParams, used: &mut Used) -> Result<Slots, Error> {
+        let (country, query) = self.slots_query(params, used)?;
         self.client(country)?.slots(&query).await
     }
 
-    async fn find_earliest(
+    /// The search of a call for the earliest appointments.
+    fn earliest_query(
         &self,
         params: EarliestParams,
+        country: Country,
         used: &mut Used,
-    ) -> Result<Earliest, Error> {
-        let from = day(params.from.as_deref())?;
-        let country = self.country(params.country);
+    ) -> Result<(SearchQuery, Wanted), Error> {
         let mut query = SearchQuery {
             speciality: params.speciality,
             telehealth: params.telehealth,
@@ -420,16 +435,26 @@ impl Server {
         let settings = &self.context.settings;
         *used = settings.search(given, country, &mut query)?;
         query.blocked = blocked(params.include_blocked, country)?;
-        let insurance = settings.insurance(params.insurance, country, used);
-        let client = self.client(country)?;
         let hours = hours(params.after, params.before, params.weekdays)?;
         let wanted = Wanted {
+            insurance: settings.insurance(params.insurance, country, used),
             hours: settings.hours(hours, used),
             reasons: params.reasons,
-            insurance,
             new_patient: params.new_patient,
         };
-        client.earliest(&query, params.check, from, &wanted).await
+        Ok((query, wanted))
+    }
+
+    async fn find_earliest(
+        &self,
+        params: EarliestParams,
+        used: &mut Used,
+    ) -> Result<Earliest, Error> {
+        let from = day(params.from.as_deref())?;
+        let (country, check) = (self.country(params.country), params.check);
+        let (query, wanted) = self.earliest_query(params, country, used)?;
+        let client = self.client(country)?;
+        client.earliest(&query, check, from, &wanted).await
     }
 
     /// Signs in, and asks the user for a code if the client can.

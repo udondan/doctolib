@@ -752,6 +752,206 @@
     }
   },
   {
+    "name": "doctolib_check_watches",
+    "title": "Check the saved searches",
+    "description": "Runs the saved searches once and returns only the appointments that are new since the last check: `new` is empty if there are none. The first check returns everything it finds. One that was gone and is free again counts as new. A search takes about a second for each practitioner, so pass `id` to check only one. A search that failed has an `error`, and the others still count.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "description": "The number of one saved search. Default: all, one after the other.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Address": {
+          "properties": {
+            "city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "street": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "zipcode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "street",
+            "zipcode",
+            "city"
+          ],
+          "type": "object"
+        },
+        "Checked": {
+          "description": "What a check of a saved search found.",
+          "properties": {
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ErrorBody"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why it could not be checked."
+            },
+            "id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "new": {
+              "description": "The appointments that are new since the last check, the earliest first.\nFor a search, the first one of each practitioner, if it is new or\nearlier than before.",
+              "items": {
+                "$ref": "#/$defs/News"
+              },
+              "type": "array"
+            },
+            "over": {
+              "description": "Whether its last day has passed. It can be removed.",
+              "type": "boolean"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "new",
+            "over",
+            "error"
+          ],
+          "type": "object"
+        },
+        "ErrorBody": {
+          "description": "An error for machines.",
+          "properties": {
+            "candidates": {
+              "description": "What fits, if the error is about a choice.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "error": {
+              "type": "string"
+            },
+            "retry_after": {
+              "description": "When requests are allowed again, if the error is about that.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "A stable name of the kind of error, like `blocked`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "status"
+          ],
+          "type": "object"
+        },
+        "News": {
+          "description": "A free appointment that was not there at the last check.",
+          "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Address"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "distance": {
+              "description": "In km from the place of the search.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "The practitioner or the practice.",
+              "type": "string"
+            },
+            "time": {
+              "description": "In the local time of the practice.",
+              "type": "string"
+            },
+            "url": {
+              "description": "The page on Doctolib, where appointments are booked.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "visit_reason": {
+              "description": "The kind of appointment.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "time",
+            "name",
+            "visit_reason",
+            "address",
+            "distance",
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "results": {
+          "items": {
+            "$ref": "#/$defs/Checked"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Check the saved searches",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "doctolib_earliest",
     "title": "Earliest free appointments",
     "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kinds of appointments in `reasons`, else at the one Doctolib picks for the search. With `insurance` or `new_patient`, it leaves out appointments that they cannot book and counts them in `left_out`; without, check that with doctolib_profile.",
@@ -2658,6 +2858,488 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "doctolib_unwatch",
+    "title": "Remove a saved search",
+    "description": "Removes a saved search by its number from doctolib_watches. Changes nothing on Doctolib and no appointment.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "description": "The number of the saved search, from `doctolib_watches`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "checked": {
+          "description": "When it was checked last.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "until": {
+          "description": "The last day that matters, if there is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "until",
+        "checked"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Remove a saved search",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "doctolib_watch",
+    "title": "Save a search",
+    "description": "Saves a search for free appointments, so that doctolib_check_watches can tell what is new since the last time. Use it when nothing fits now and the user waits for a cancellation. It does not search on its own: somebody has to call doctolib_check_watches from time to time. Saves only on the computer of the user.",
+    "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        },
+        "EarliestParams": {
+          "description": "The input of `doctolib_earliest`.",
+          "properties": {
+            "after": {
+              "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "check": {
+              "default": 10,
+              "description": "How many practitioners to check, 1 to 50. Each takes a second.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "country": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Country"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
+            },
+            "from": {
+              "description": "The first day, like `2027-01-31`. Default today.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "gender": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Gender"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
+            },
+            "include_blocked": {
+              "default": false,
+              "description": "Whether to include the profiles on the blocklist of the user. Default:\nfalse, and `blocked` in the result says how many are left out.",
+              "type": "boolean"
+            },
+            "insurance": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Insurance"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
+            },
+            "languages": {
+              "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "new_patient": {
+              "default": false,
+              "description": "Only what the patient can book if they were never at the practice\nbefore. Many consultations are closed to new patients with public\ninsurance, so ask the user if you do not know.",
+              "type": "boolean"
+            },
+            "place": {
+              "description": "A town, a postal code or an address in the country. Default: the one\nin the settings of the user, if they set it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "radius": {
+              "description": "Only within this many km of the place, 1 to 100, as the crow flies.\nDefault: the one in the settings of the user. 0 for no limit.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reasons": {
+              "default": [],
+              "description": "Only kinds of appointments with one of these in their name, as whole\nwords, like `Sprechstunde` or `Neupatient`. Without it, the tool looks\nat the kind that Doctolib picks, which is often a special one, like\n`Behandlung Botox`. So name what the user wants.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sectors": {
+              "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "speciality": {
+              "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
+              "type": "string"
+            },
+            "telehealth": {
+              "default": false,
+              "description": "Only who offers video consultations.",
+              "type": "boolean"
+            },
+            "weekdays": {
+              "default": [],
+              "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+              "items": {
+                "$ref": "#/$defs/Weekday"
+              },
+              "type": "array"
+            },
+            "within": {
+              "description": "Only who has a free appointment within this many days, 1 to 60.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "speciality"
+          ],
+          "type": "object"
+        },
+        "Gender": {
+          "description": "The gender of a practitioner, as Doctolib names it.",
+          "enum": [
+            "female",
+            "male"
+          ],
+          "type": "string"
+        },
+        "Insurance": {
+          "description": "The kind of insurance of the patient.",
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
+        },
+        "SlotsParams": {
+          "description": "The input of `doctolib_slots`.",
+          "properties": {
+            "after": {
+              "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "days": {
+              "default": 7,
+              "description": "The number of days, 1 to 180. Each 15 days take about a second.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "description": "The first day, like `2027-01-31`. Default today.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "insurance": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Insurance"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
+            },
+            "new_patient": {
+              "default": false,
+              "description": "Only what the patient can book if they were never at the practice\nbefore. Many consultations are closed to new patients with public\ninsurance, so ask the user if you do not know.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "The kind of appointment: its number or a part of its name, from\n`doctolib_profile`. Not needed if there is only one; else the tool\nfails with `ambiguous_reason` and lists the `candidates`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "The `url` of a search result, or of any profile on Doctolib. With\n`pid` in it, only the appointments in that practice count.",
+              "type": "string"
+            },
+            "weekdays": {
+              "default": [],
+              "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+              "items": {
+                "$ref": "#/$defs/Weekday"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "Weekday": {
+          "description": "A day of the week.",
+          "enum": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlotsParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The free times of one profile, like the input of `doctolib_slots`.\n`from` and `days` do not count."
+        },
+        "search": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EarliestParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A search at a place, like the input of `doctolib_earliest`. `from` does\nnot count. Either this or `profile`."
+        },
+        "until": {
+          "description": "Only appointments up to this day, like `2027-01-31`. Default: 60 days\nfrom each check.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "checked": {
+          "description": "When it was checked last.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "until": {
+          "description": "The last day that matters, if there is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "until",
+        "checked"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Save a search",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_watches",
+    "title": "Saved searches",
+    "description": "Lists the saved searches with their numbers and when they were checked last. Takes no input, and does not search.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Listed": {
+          "description": "A saved search in a list.",
+          "properties": {
+            "checked": {
+              "description": "When it was checked last.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "until": {
+              "description": "The last day that matters, if there is one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "until",
+            "checked"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "watches": {
+          "items": {
+            "$ref": "#/$defs/Listed"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "watches"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Saved searches",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": false
     }
   }

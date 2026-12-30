@@ -401,13 +401,14 @@ pub struct SignedIn {
 }
 
 /// An error for machines.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ErrorBody {
     pub error: String,
     /// A stable name of the kind of error, like `blocked`.
     pub status: String,
     /// When requests are allowed again, if the error is about that.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
     pub retry_after: Option<Timestamp>,
     /// What fits, if the error is about a choice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
