@@ -22,7 +22,7 @@ Always pass `-o json` for results you parse.
 | What is a speciality called, where is Dr. X?     | `doctolib keywords <text>`                    |
 | Which appointments does the user have?           | `doctolib appointments`                       |
 | Book one of the free times                       | `doctolib book <url> "<time>"`                |
-| Cancel an appointment                            | `doctolib cancel <id>`                        |
+| Cancel an appointment                            | `doctolib cancel "<time>"`                     |
 
 - `--country fr` or `--country it` for France or Italy; urls name their country
   themselves. Own appointments work in Germany only.

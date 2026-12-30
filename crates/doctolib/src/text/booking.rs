@@ -37,7 +37,6 @@ pub(crate) fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Resul
         ("substitute: ", &found.substitute),
         ("", &found.visit_reason),
         ("for ", &found.patient),
-        ("number ", &found.id),
         ("", &found.url),
     ] {
         if let Some(value) = value {

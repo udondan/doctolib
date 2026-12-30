@@ -184,8 +184,8 @@ an MCP server that has it.
 doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --reason Kontrolle
 doctolib book https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster "2027-01-31 09:00" \
   --reason Kontrolle --insurance public
-doctolib appointments      # shows the numbers of your appointments
-doctolib cancel <number>
+doctolib appointments
+doctolib cancel "2027-01-31 09:00"
 ```
 
 `book` reserves the appointment, shows the practice, the time, the patient and the

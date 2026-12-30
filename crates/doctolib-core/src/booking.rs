@@ -6,6 +6,7 @@
 //! released. A confirmation is never sent twice. Whether it worked is read
 //! from the appointments of the account.
 
+mod cancel;
 mod form;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,8 +15,8 @@ use jiff::Timestamp;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::MutexGuard;
 
+pub use self::cancel::CANCEL_REASONS;
 use self::form::{Patient, blank, complete_address, confirmation, notices, obstacle};
 use crate::account::{Account, Session};
 use crate::http::Reply;
@@ -36,16 +37,6 @@ static RESERVATIONS: AtomicU64 = AtomicU64::new(0);
 
 /// How often to look for a new appointment, which can take a moment.
 const LOOKS: usize = 3;
-
-/// The reasons to cancel an appointment that Doctolib knows.
-pub const CANCEL_REASONS: [&str; 6] = [
-    "unspecified",
-    "emergency",
-    "sickness",
-    "logistical_issue",
-    "holidays",
-    "commuting_issue",
-];
 
 /// An appointment to book.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -471,41 +462,6 @@ impl Account {
     async fn find(&self, start: Timestamp) -> Result<Option<OwnAppointment>, Error> {
         let mut all = coming(self.list().await?);
         Ok(all.find(|own| instant(&own.start).ok() == Some(start)))
-    }
-
-    /// The next appointment of the user with that number.
-    pub async fn appointment(&self, id: &str) -> Result<OwnAppointment, Error> {
-        let _session = self.ready().await?;
-        let mut all = coming(self.list().await?);
-        let own = all.find(|own| own.id.as_deref() == Some(id));
-        own.ok_or_else(|| {
-            let message = format!("no coming appointment has the number {id:?}");
-            Error::NotFound(message)
-        })
-    }
-
-    /// Cancels an appointment of [`Self::appointment`]. `reason` is one of
-    /// [`CANCEL_REASONS`], and the practice can read `message`.
-    pub async fn cancel(&self, id: &str, reason: &str, message: &str) -> Result<(), Error> {
-        let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-        if !plain || !CANCEL_REASONS.contains(&reason) {
-            let message = format!("the reason must be one of {}", CANCEL_REASONS.join(", "));
-            return Err(Error::InvalidInput(message));
-        }
-        let mut session: MutexGuard<'_, Session> = self.ready().await?;
-        let path = format!("/account/appointments/{id}");
-        let body = json!({ "reason": reason, "message": message });
-        let sent = self.exchange(&mut session, Method::DELETE, &path, &[], Some(&body));
-        let done = unless_unsent(sent.await)?.is_some_and(|reply| reply.success);
-        let list = self.list().await.map_err(|_| Error::OutcomeUnknown)?;
-        // The list tells whether it worked. If it is not whole, only together
-        // with the answer.
-        let more = list.more;
-        match coming(list).find(|own| own.id.as_deref() == Some(id)) {
-            Some(_) => Err(Error::NotCanceled),
-            None if more && !done => Err(Error::OutcomeUnknown),
-            None => Ok(()),
-        }
     }
 }
 

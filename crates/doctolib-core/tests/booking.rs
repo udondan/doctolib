@@ -56,6 +56,8 @@ enum Case {
     SameTime,
     /// The appointment is only for public insurance.
     PublicOnly,
+    /// Two people have an appointment at the same time.
+    Twice,
     /// The session ends.
     Expired,
     /// A draft of the user is open already.
@@ -111,7 +113,12 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         }
         "/account/appointments.json" => {
             let own = json!({ "id": "a-1", "start_date": "2099-01-20T08:00:00Z" });
-            let list = if state.booked { vec![own] } else { vec![] };
+            let other = json!({ "id": "a-9", "start_date": "2099-01-20T08:00:00Z" });
+            let list = match (state.booked, case) {
+                (false, _) => vec![],
+                (true, Case::Twice) => vec![own, other],
+                (true, _) => vec![own],
+            };
             let more = case == Case::Partial;
             Json(json!({ "data": { "confirmed": list, "has_next_page": more } })).into_response()
         }
@@ -535,6 +542,16 @@ async fn cancels_an_appointment() {
     let account = doctolib.account();
     let error = account.appointment("a-2").await.unwrap_err();
     assert_eq!(error.status(), "not_found");
+    // The time is enough, as Doctolib or a person writes it.
+    doctolib.state.lock().unwrap().booked = true;
+    for which in ["2099-01-20 08:00", " 2099-01-20T08:00:00Z", "a-1"] {
+        let own = account.appointment(which).await.unwrap();
+        assert_eq!(own.id.as_deref(), Some("a-1"));
+    }
+    let doctolib = Doctolib::start(Case::Twice).await;
+    doctolib.state.lock().unwrap().booked = true;
+    let error = doctolib.account().appointment("2099-01-20 08:00").await;
+    assert_eq!(error.unwrap_err().status(), "invalid_input");
     for (id, reason) in [("a-1", "bored"), ("../x", "sickness"), ("", "sickness")] {
         let error = account.cancel(id, reason, "").await.unwrap_err();
         assert_eq!(error.status(), "invalid_input");

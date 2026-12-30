@@ -289,8 +289,9 @@ struct BookArgs {
 /// What to cancel.
 #[derive(Debug, Args)]
 struct CancelArgs {
-    /// The number of the appointment, as printed by `appointments`.
-    id: String,
+    /// The time of the appointment, like "2027-01-31 09:00", or its id in the
+    /// JSON of `appointments`.
+    appointment: String,
     /// Why, for the practice.
     #[arg(long, default_value = CANCEL_REASONS[0], value_parser = CANCEL_REASONS)]
     reason: String,
@@ -451,8 +452,8 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
 
 async fn cancel(args: CancelArgs, country: Country, format: Format) -> anyhow::Result<()> {
     let (_, account) = account(country)?;
-    let (id, reason, message) = (&args.id, &args.reason, &args.message);
-    let canceled = booking::cancel(&account, id, reason, message, args.yes).await?;
+    let (which, reason, message) = (&args.appointment, &args.reason, &args.message);
+    let canceled = booking::cancel(&account, which, reason, message, args.yes).await?;
     let Some(canceled) = canceled else {
         std::process::exit(1);
     };

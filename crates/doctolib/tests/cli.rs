@@ -523,7 +523,7 @@ async fn books_only_after_a_yes() {
         );
         assert_eq!(*state.lock().unwrap(), (1, false, true));
 
-        let cancel = ["-o", "text", "cancel", "7"];
+        let cancel = ["-o", "text", "cancel", "2099-01-20 09:00"];
         let output = answered(&url, &cancel, Some("\n")).await;
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(*state.lock().unwrap(), (1, false, true));

@@ -105,12 +105,12 @@ pub(crate) async fn book(
 /// Shows the appointment, and cancels it after a yes.
 pub(crate) async fn cancel(
     account: &Account,
-    id: &str,
+    which: &str,
     reason: &str,
     message: &str,
     yes: bool,
 ) -> anyhow::Result<Option<Canceled>> {
-    let mut own = account.appointment(id).await?;
+    let mut own = account.appointment(which).await?;
     show(|out| text::own(&own, out))?;
     let start: jiff::Timestamp = own.start.parse().context("the time is not readable")?;
     if start.duration_since(jiff::Timestamp::now()).as_hours() < 48 {
@@ -120,6 +120,7 @@ pub(crate) async fn cancel(
         eprintln!("\nnothing is canceled");
         return Ok(None);
     }
+    let id = own.id.as_deref().context("the appointment has no number")?;
     account.cancel(id, reason, message).await?;
     own.canceled = true;
     Ok(Some(Canceled { canceled: own }))
