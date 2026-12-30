@@ -244,6 +244,8 @@ impl Account {
             reason: order.reason.clone(),
             insurance: order.insurance,
             new_patient: !order.known,
+            // The practice says itself which ages it takes.
+            age: None,
             from: Some(day),
             hours: Hours::default(),
             days: 1,
@@ -269,7 +271,7 @@ impl Account {
 
         let insurance = person.insurance(order);
         // The insurance in the account can be another one than the search had.
-        let agendas = reason.calendars(insurance, !order.known);
+        let agendas = reason.calendars(insurance, !order.known, None);
         if agendas.is_empty() || insurance.is_some_and(|own| !insured(reason, own)) {
             let message =
                 "this appointment type is not available for the insurance in your account";

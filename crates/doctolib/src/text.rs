@@ -9,6 +9,7 @@ use std::io::Write;
 use crate::account::SignedOut;
 use crate::blocklist::{Blocklist, Entry};
 use doctolib_core::Insurance;
+use doctolib_core::age::{AgeLimit, counted};
 use doctolib_core::model::{
     Address, ErrorBody, Keywords, Price, ProfileDetails, Search, SearchResult, SignedIn,
     VisitReason,
@@ -208,11 +209,57 @@ fn closed_to_new(reason: &VisitReason) -> Option<String> {
     let closed = |insurance: &Insurance| {
         let insured = reason.insurances.iter().any(|i| i == insurance.name());
         (insured || reason.insurances.is_empty())
-            && reason.calendars(Some(*insurance), true).is_empty()
+            && reason.calendars(Some(*insurance), true, None).is_empty()
     };
     let all = [Insurance::Public, Insurance::Private];
     let names: Vec<_> = all.iter().filter(|i| closed(i)).map(|i| i.name()).collect();
     (!names.is_empty()).then(|| format!("no new patients ({})", names.join(", ")))
+}
+
+/// The ages that a kind of appointment is for, like `up to 18 years`. They can
+/// differ between the insurances.
+fn ages(reason: &VisitReason) -> Option<String> {
+    let known = |name: &&str| {
+        let all = &reason.insurances;
+        all.is_empty() || all.iter().any(|one| one == name)
+    };
+    let names = [Insurance::Public, Insurance::Private].map(Insurance::name);
+    let names = names.into_iter().filter(known);
+    let ages: Vec<_> = names.map(|name| (name, ages_with(reason, name))).collect();
+    let (_, first) = ages.first()?;
+    if ages.iter().all(|(_, text)| text == first) {
+        return first.clone();
+    }
+    let ages = ages.iter().filter_map(|(name, text)| {
+        let text = text.as_ref()?;
+        Some(format!("{text} ({name})"))
+    });
+    Some(ages.collect::<Vec<_>>().join(", "))
+}
+
+/// The ages for patients with one insurance.
+fn ages_with(reason: &VisitReason, insurance: &str) -> Option<String> {
+    let applies = |limit: &&AgeLimit| limit.insurance.as_deref().is_none_or(|i| i == insurance);
+    let limits: Vec<_> = reason.ages.iter().filter(applies).collect();
+    let every = |limit: &&AgeLimit| {
+        let mut ids = reason.agenda_ids.iter();
+        ids.all(|id| limit.agenda_ids.contains(id))
+    };
+    if !limits.iter().all(every) {
+        return Some("age limits in some calendars".to_owned());
+    }
+    let from = limits.iter().filter_map(|limit| limit.from_months);
+    let to = limits.iter().filter_map(|limit| limit.to_months);
+    let from = from.max().map(|months| match months % 12 {
+        0 => format!("from {}", counted(months / 12, "year")),
+        _ => format!("from {}", counted(months, "month")),
+    });
+    let to = to.min().map(|months| match (months + 1) % 12 {
+        0 => format!("up to {}", counted((months + 1) / 12 - 1, "year")),
+        _ => format!("up to {}", counted(months, "month")),
+    });
+    let parts: Vec<String> = [from, to].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::Result<()> {
@@ -233,7 +280,9 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
         let insurances = insurances.map(|list| format!("[{list}]"));
         let closed = closed_to_new(reason);
         let price = price(reason.price);
-        let details = join(&[insurances.as_deref(), price.as_deref(), closed.as_deref()]);
+        let ages = ages(reason);
+        let details = [&insurances, &ages, &price, &closed];
+        let details = join(&details.map(Option::as_deref));
         let (id, name) = (reason.id, clean(&reason.name));
         writeln!(out, "  {id}  {}", format!("{name} {details}").trim_end())?;
     }
@@ -444,6 +493,50 @@ mod tests {
         assert_eq!(price(None), None);
     }
 
+    fn limit(calendar: u64, from_months: Option<u32>, to_months: Option<u32>) -> AgeLimit {
+        AgeLimit {
+            insurance: None,
+            agenda_ids: vec![calendar],
+            from_months,
+            to_months,
+        }
+    }
+
+    #[test]
+    fn names_the_ages() {
+        let mut reason = VisitReason {
+            id: 1,
+            name: "Kontrolle".into(),
+            insurances: Vec::new(),
+            price: None,
+            agenda_ids: vec![2],
+            practice_ids: vec![3],
+            closed: Vec::new(),
+            closed_to_new: Vec::new(),
+            ages: vec![limit(2, Some(1), None), limit(2, None, Some(8))],
+        };
+        let expected = "from 1 month up to 8 months";
+        assert_eq!(ages(&reason).as_deref(), Some(expected));
+        reason.ages = vec![limit(2, None, Some(227)), limit(2, None, Some(300))];
+        assert_eq!(ages(&reason).as_deref(), Some("up to 18 years"));
+        // Only for one insurance, and different for both.
+        let only = |insurance: &str, from| AgeLimit {
+            insurance: Some(insurance.into()),
+            ..limit(2, Some(from), None)
+        };
+        reason.ages = vec![only("public", 216)];
+        let expected = "from 18 years (public)";
+        assert_eq!(ages(&reason).as_deref(), Some(expected));
+        reason.ages.push(only("private", 72));
+        let expected = "from 18 years (public), from 6 years (private)";
+        assert_eq!(ages(&reason).as_deref(), Some(expected));
+        reason.insurances = vec!["private".into()];
+        assert_eq!(ages(&reason).as_deref(), Some("from 6 years"));
+        reason.agenda_ids.push(3);
+        let expected = "age limits in some calendars";
+        assert_eq!(ages(&reason).as_deref(), Some(expected));
+    }
+
     #[test]
     fn prints_profiles() {
         let result = ProfileDetails {
@@ -474,6 +567,7 @@ mod tests {
                         insurance: Some("public".into()),
                         agenda_ids: vec![2],
                     }],
+                    ages: vec![limit(2, Some(420), None)],
                 },
                 VisitReason {
                     id: 4,
@@ -484,6 +578,7 @@ mod tests {
                     practice_ids: vec![3],
                     closed: Vec::new(),
                     closed_to_new: Vec::new(),
+                    ages: Vec::new(),
                 },
             ],
         };
@@ -491,7 +586,7 @@ mod tests {
             printed(|out| profile(&result, out)),
             "Dr. Erika Muster, Zahnärztin\n  https://www.doctolib.de/x\n  \
              Praxis Muster, Musterweg 1, 12345 Musterstadt\n\
-             \nbookable online:\n  1  Kontrolle [private, public], 35 to 50.5 EUR, no new patients (public)\n  4  Beratung\n"
+             \nbookable online:\n  1  Kontrolle [private, public], from 35 years, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung\n"
         );
     }
 

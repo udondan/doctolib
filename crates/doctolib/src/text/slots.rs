@@ -76,6 +76,7 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     }
     let who = [
         result.new_patient.then(|| "new patients".to_owned()),
+        result.age.as_ref().map(|age| format!("age {age}")),
         result
             .insurance
             .map(|insurance| format!("{} insurance", insurance.name())),
@@ -227,6 +228,7 @@ mod tests {
             radius: None,
             insurance: None,
             new_patient: false,
+            age: None,
             reasons: Vec::new(),
             hours: None,
             until: None,
@@ -261,6 +263,7 @@ mod tests {
         result.gender = Some(doctolib_core::Gender::Male);
         result.insurance = Some(doctolib_core::Insurance::Public);
         result.new_patient = true;
+        result.age = Some("6 years".into());
         result.left_out = 2;
         result.blocked = 3;
         result.hours = Some(Hours {
@@ -274,13 +277,14 @@ mod tests {
         let expected = "checked 10 of 20 with an appointment within 3 days\n\
                         Showing male practitioners only.\n\
                         Within 10 km of the place only.\n\
-                        Filter: for new patients with public insurance (2 without a match)\n\
+                        Filter: for new patients with age 6 years with public insurance (2 without a match)\n\
                         Hidden by your blocklist: 3 (use --no-block to include)\n\
                         Only appointments from 09:00 before 12:00 on mon, fri, until 2027-03-20.\n\
                         No free appointments.\n";
         assert!(text.ends_with(expected), "{text}");
         result.insurance = None;
         result.new_patient = false;
+        result.age = None;
         result.reasons = vec!["Sprechstunde".into()];
         let text = printed(|out| earliest(&result, out));
         let expected = "\nFilter: Sprechstunde (2 without a match)\n";

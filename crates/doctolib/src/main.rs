@@ -25,7 +25,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::model::Address;
 use doctolib_core::{
-    Account, CANCEL_REASONS, Client, Config, Country, Error, Hours, Keychain, Login, Order,
+    Account, Age, CANCEL_REASONS, Client, Config, Country, Error, Hours, Keychain, Login, Order,
     SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
 };
 use jiff::civil::{Date, Time};
@@ -110,6 +110,9 @@ enum Command {
         /// Only appointments that new patients can book.
         #[arg(long = "new")]
         new_patient: bool,
+        /// Only appointments for this age in years, or in months, e.g. 6 or 18m.
+        #[arg(long, value_parser = age)]
+        age: Option<Age>,
         /// First day, e.g. 2027-01-31. Default: today.
         #[arg(long)]
         from: Option<Date>,
@@ -293,6 +296,10 @@ struct WantedArgs {
     /// Only appointments that new patients can book.
     #[arg(long = "new")]
     new_patient: bool,
+    /// Only appointments for this age in years, or in months, e.g. 6 or 18m.
+    /// Takes about twice as long.
+    #[arg(long, value_parser = age)]
+    age: Option<Age>,
     /// Number of practitioners to check, 1 to 50.
     #[arg(long, default_value_t = 10)]
     check: usize,
@@ -310,6 +317,7 @@ impl WantedArgs {
             hours: settings.hours(self.hours.into(), used),
             reasons: self.reasons,
             new_patient: self.new_patient,
+            age: self.age,
         }
     }
 }
@@ -336,6 +344,11 @@ impl From<HoursArgs> for Hours {
             weekdays: args.weekdays,
         }
     }
+}
+
+/// Reads the age of a patient.
+fn age(text: &str) -> Result<Age, String> {
+    Age::parse(text).ok_or_else(|| "it has to be like 6 or 18m".to_owned())
 }
 
 fn weekday(text: &str) -> Result<Weekday, String> {
@@ -535,6 +548,7 @@ impl WatchArgs {
             reason: wanted.reasons.pop(),
             insurance: wanted.insurance,
             new_patient: wanted.new_patient,
+            age: wanted.age,
             hours: wanted.hours,
             ..SlotsQuery::default()
         };
@@ -807,6 +821,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             reason,
             insurance,
             new_patient,
+            age,
             from,
             days,
             hours,
@@ -824,6 +839,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
                 reason,
                 insurance,
                 new_patient,
+                age,
                 from,
                 days,
             };

@@ -493,6 +493,7 @@ mod tests {
                 radius: None,
                 insurance: None,
                 new_patient: false,
+                age: None,
                 reasons: Vec::new(),
                 hours: None,
                 until: None,

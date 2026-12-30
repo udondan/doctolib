@@ -11,7 +11,7 @@ pub use earliest::Wanted;
 
 use crate::keywords::full_name;
 use crate::model::{ProfileDetails, ReasonName, Slots, Substitute, VisitReason};
-use crate::{Client, Country, Error, Hours};
+use crate::{Age, Client, Country, Error, Hours};
 
 const PATH: &str = "/availabilities.json";
 
@@ -61,6 +61,8 @@ pub struct SlotsQuery {
     pub insurance: Option<Insurance>,
     /// Whether to list only what new patients of the practice can book.
     pub new_patient: bool,
+    /// Only what somebody of this age can book.
+    pub age: Option<Age>,
     /// The first day. Default today.
     pub from: Option<Date>,
     /// Only appointments when the user has time.
@@ -189,7 +191,7 @@ pub(crate) fn choose<'a>(
             .insurance
             .is_none_or(|insurance| insured(reason, insurance));
         let open = !reason
-            .calendars(query.insurance, query.new_patient)
+            .calendars(query.insurance, query.new_patient, query.age)
             .is_empty();
         insured && open && practice.is_none_or(|id| reason.practice_ids.contains(&id))
     };
@@ -299,7 +301,7 @@ impl Client {
     ) -> Result<Slots, Error> {
         let calendars = Calendars {
             reason: reason.id,
-            agendas: &reason.calendars(query.insurance, query.new_patient),
+            agendas: &reason.calendars(query.insurance, query.new_patient, query.age),
             practices: match &practice {
                 Some(practice) => std::slice::from_ref(practice),
                 None => &reason.practice_ids,
