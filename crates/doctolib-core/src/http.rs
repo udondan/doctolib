@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use reqwest::cookie::Jar;
 use reqwest::header::{self, HeaderMap, HeaderValue};
-use reqwest::{RequestBuilder, Response, StatusCode, Url};
+use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use rustls::{ClientConfig, RootCertStore};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::limit::{Limiter, Limits};
 use crate::{Config, Error};
@@ -32,6 +33,26 @@ pub(crate) struct Step {
     pub next: Option<Url>,
     /// The names and values of the cookies it sets.
     pub cookies: Vec<(String, String)>,
+}
+
+/// The header with the token that requests that change something need.
+const CSRF: &str = "x-csrf-token";
+
+/// An answer to a request that belongs to a booking.
+pub(crate) struct Reply {
+    pub success: bool,
+    pub status: StatusCode,
+    /// Whether there is no such thing.
+    pub missing: bool,
+    /// The token for the next request, if it changed.
+    pub token: Option<String>,
+    pub body: Value,
+}
+
+/// The new token in an answer.
+fn token(response: &Response) -> Option<String> {
+    let token = response.headers().get(CSRF)?;
+    Some(token.to_str().ok()?.to_owned())
 }
 
 impl Http {
@@ -129,6 +150,90 @@ impl Http {
         })
     }
 
+    /// The token on a page, which requests that change something need.
+    pub async fn token(&self, path: &str) -> Result<Option<String>, Error> {
+        let page = self.client.get(self.url(path));
+        let response = self.answer(page.header(header::ACCEPT, "text/html"), path);
+        let response = response.await?;
+        if let Some(token) = token(&response) {
+            return Ok(Some(token));
+        }
+        let page = response.text().await;
+        let page = page.map_err(|e| Error::from_reqwest(self.service, e))?;
+        let mut tags = page.split('<');
+        let tag = tags.find(|tag| tag.starts_with("meta") && tag.contains("\"csrf-token\""));
+        let value = tag.and_then(|tag| tag.split_once("content=\"")?.1.split_once('"'));
+        Ok(value.map(|(token, _)| token.replace("&#43;", "+").replace("&amp;", "&")))
+    }
+
+    /// Sends a request once and returns the answer also if it is an error of
+    /// the request, which the caller has to understand.
+    pub async fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        csrf: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<Reply, Error> {
+        let reads = method == Method::GET;
+        let mut request = self.client.request(method, self.url(path)).query(query);
+        if let Some(csrf) = csrf {
+            request = request.header(CSRF, csrf);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = self.answer(request, path).await?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(Error::LoginRequired);
+        }
+        if status.is_server_error() || status.is_redirection() {
+            return Err(self.unavailable(status, path));
+        }
+        let token = token(&response);
+        let body = response.bytes().await;
+        let body = body.map_err(|e| Error::from_reqwest(self.service, e))?;
+        Ok(Reply {
+            success: status.is_success(),
+            status,
+            missing: status == StatusCode::NOT_FOUND,
+            token,
+            body: match serde_json::from_slice(&body) {
+                Ok(body) => body,
+                // Some answers have none.
+                Err(_) if !reads || body.is_empty() || !status.is_success() => Value::Null,
+                Err(error) => {
+                    return Err(Error::UnexpectedAnswer {
+                        path: path.to_owned(),
+                        reason: error.to_string(),
+                    });
+                }
+            },
+        })
+    }
+
+    /// Sends a request within the limits, and stops after a refusal.
+    async fn answer(&self, request: RequestBuilder, path: &str) -> Result<Response, Error> {
+        let service = self.service;
+        self.limiter.wait().await?;
+        let response = request.send().await;
+        let response = response.map_err(|e| Error::from_reqwest(service, e))?;
+        tracing::info!(service, path, status = %response.status(), "response");
+        if forbidden(&response) {
+            return Err(self.limiter.block(retry_after(&response)));
+        }
+        Ok(response)
+    }
+
+    fn unavailable(&self, status: StatusCode, path: &str) -> Error {
+        Error::Unavailable {
+            service: self.service,
+            reason: format!("{status} for {path}"),
+        }
+    }
+
     /// Sends `body` as JSON and reads the JSON of the answer.
     pub async fn post<T: DeserializeOwned>(
         &self,
@@ -162,13 +267,8 @@ impl Http {
         path: &str,
     ) -> Result<T, Error> {
         let service = self.service;
-        self.limiter.wait().await?;
-        let response = request
-            .send()
-            .await
-            .map_err(|e| Error::from_reqwest(service, e))?;
+        let response = self.answer(request, path).await?;
         let status = response.status();
-        tracing::info!(service, path, %status, "response");
         if refused(&response) {
             return Err(self.limiter.block(retry_after(&response)));
         }
@@ -182,10 +282,7 @@ impl Http {
             return Err(Error::Gone(path.to_owned()));
         }
         if !status.is_success() {
-            return Err(Error::Unavailable {
-                service,
-                reason: format!("{status} for {path}"),
-            });
+            return Err(self.unavailable(status, path));
         }
         let body = response.bytes().await;
         let body = body.map_err(|e| Error::from_reqwest(service, e))?;

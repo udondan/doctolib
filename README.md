@@ -14,9 +14,8 @@ Unofficial CLI and MCP server for Doctolib.
 > The name only describes what the tool works with.
 
 `doctolib` finds practitioners and practices and their free appointments,
-in Germany, France and Italy, without a login. With a login, it lists your own
-appointments in Germany. It only reads. Until
-booking is supported, results link to the booking page of the practice.
+in Germany, France and Italy, without a login. With a login, it lists, books and
+cancels your own appointments in Germany.
 
 ## Installation
 
@@ -108,7 +107,7 @@ doctolib earliest Zahnarzt               # uses them
 | Setting     | Values                       | Applies to                               |
 | ----------- | ---------------------------- | ---------------------------------------- |
 | `country`   | `de`, `fr`, `it`             | all commands                             |
-| `insurance` | `public`, `private`          | `slots` and `earliest`, in Germany       |
+| `insurance` | `public`, `private`          | `slots`, `earliest`, `book`, in Germany  |
 | `languages` | codes like `en,tr`           | `search` and `earliest`                  |
 | `place`     | a town, postal code, address | `search` and `earliest` without a place  |
 | `sectors`   | like `contracted_1`          | `search` and `earliest`, in France       |
@@ -158,9 +157,9 @@ doctolib logout
 On macOS, `doctolib login` opens a small window with the page of Doctolib, where
 you sign in as usual. It uses the web engine of macOS, so no browser is needed.
 The window closes by itself, and from then on `doctolib` works without it: it
-starts its own sessions with the cookie that keeps a browser signed in. The
-cookie lasts about 30 days, and Doctolib usually replaces it when it is used.
-When it has ended, commands fail with the status `login_required`: sign in again.
+starts its own sessions with the cookie that keeps a browser signed in. Doctolib
+ends the sign-in when it is not used for a while, which can be less than an hour.
+Commands then fail with the status `login_required`: sign in again.
 
 On Linux and Windows, `doctolib login --from firefox` takes over the sign-in of
 Firefox, which has to be open and signed in to Doctolib for half a minute. It
@@ -179,11 +178,36 @@ It wins over the keychain, so when it has ended, replace or unset it, and restar
 an MCP server that has it.
 `DOCTOLIB_NO_KEYCHAIN=1` turns the keychain off.
 
+### Book and cancel
+
+```sh
+doctolib slots https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --reason Kontrolle
+doctolib book https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster "2027-01-31 09:00" \
+  --reason Kontrolle --insurance public
+doctolib appointments
+doctolib cancel "2027-01-31 09:00"
+```
+
+`book` reserves the appointment, shows the practice, the time, the patient and the
+notices of the practice, and asks. Without a yes, it gives the appointment back.
+`--known` says that the patient was there before, and `--for Mia` books for another
+person of your account. If the practice wants your address and your account has none,
+`book` asks for it, or takes it from `--address "Musterweg 1, 12345 Musterstadt"`.
+`cancel` also shows the appointment and asks first. `--yes`
+skips the question.
+
+`book` never guesses: if the practice has questions, wants a referral or a
+payment, or has to accept the appointment first, it books nothing and links to the
+website. It sends a booking only once. If the answer gets lost, it looks at your
+appointments, and if that does not tell, it fails with `outcome_unknown`: check
+your appointments before you try again.
+
 ## MCP server
 
 `doctolib mcp` serves the same functions as MCP tools on stdin and stdout:
 `doctolib_earliest`, `doctolib_search`, `doctolib_profile`, `doctolib_slots`,
-`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments`. Your
+`doctolib_keywords` and, after `doctolib login`, `doctolib_appointments`. The tools
+only read: they cannot book or cancel. Your
 appointments are health data: the tool passes them to the model you use. For
 Claude Code:
 

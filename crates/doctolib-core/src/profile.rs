@@ -25,6 +25,7 @@ struct Data {
 
 #[derive(Deserialize)]
 struct Profile {
+    id: Option<u64>,
     name_with_title: Option<String>,
     speciality: Option<Speciality>,
 }
@@ -227,6 +228,7 @@ impl Client {
         let Answer { data } = self.doctolib.get(PATH, &query).await?;
         let reasons = data.visit_motives.into_iter();
         Ok(ProfileDetails {
+            id: data.profile.id,
             name: full_name(&[data.profile.name_with_title]),
             speciality: data.profile.speciality.and_then(|s| s.name),
             url: page.into(),

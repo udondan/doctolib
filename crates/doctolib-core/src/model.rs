@@ -111,6 +111,21 @@ pub struct Address {
     pub city: Option<String>,
 }
 
+impl Address {
+    /// Reads an address like `Musterweg 1, 12345 Musterstadt`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (street, town) = text.trim().rsplit_once(',')?;
+        let (zipcode, city) = town.trim().split_once(' ')?;
+        let part = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+        let digits = zipcode.len() == 5 && zipcode.chars().all(|c| c.is_ascii_digit());
+        digits.then_some(Self {
+            street: Some(part(street)?),
+            zipcode: part(zipcode),
+            city: Some(part(city)?),
+        })
+    }
+}
+
 /// The kind of appointment that fits a search.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct MatchedReason {
@@ -135,6 +150,8 @@ pub struct Price {
 /// The practices and the kinds of appointments of a profile.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct ProfileDetails {
+    /// Its number on Doctolib.
+    pub id: Option<u64>,
     /// The name, with the title.
     pub name: String,
     pub speciality: Option<String>,
@@ -293,6 +310,8 @@ pub struct Appointments {
 /// An appointment of the account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct OwnAppointment {
+    /// Its number, to cancel it.
+    pub id: Option<String>,
     /// In the local time of the practice.
     pub start: String,
     pub end: Option<String>,
@@ -308,6 +327,28 @@ pub struct OwnAppointment {
     pub canceled: bool,
     /// The page of the practitioner on Doctolib.
     pub url: Option<String>,
+}
+
+/// An appointment that Doctolib holds for the user, before it is booked.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct BookingPlan {
+    /// In the local time of the practice.
+    pub start: String,
+    /// The name of the practitioner or the practice.
+    pub name: String,
+    pub address: Address,
+    pub visit_reason: ReasonName,
+    /// Whom the appointment is for.
+    pub patient: String,
+    /// The address of the patient, if the practice wants it.
+    pub patient_address: Option<Address>,
+    pub new_patient: bool,
+    pub insurance: Option<Insurance>,
+    pub price: Option<Price>,
+    /// What the practice wants the patient to know.
+    pub notices: Vec<String>,
+    /// The page on Doctolib.
+    pub url: String,
 }
 
 /// A successful sign-in.

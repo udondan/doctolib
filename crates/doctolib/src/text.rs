@@ -1,13 +1,17 @@
 //! The results as text for a terminal.
 
+mod booking;
+
 use std::io::Write;
 
 use crate::account::SignedOut;
 use doctolib_core::Insurance;
 use doctolib_core::model::{
-    Address, Appointments, Earliest, ErrorBody, Keywords, OwnAppointment, Price, ProfileDetails,
-    Search, SearchResult, SignedIn, Slots, VisitReason,
+    Address, Earliest, ErrorBody, Keywords, Price, ProfileDetails, Search, SearchResult, SignedIn,
+    Slots, VisitReason,
 };
+
+pub(crate) use booking::{appointments, booked, canceled, own, plan};
 
 /// `text` without control characters, so that a text from Doctolib cannot
 /// move the cursor or change the terminal.
@@ -29,6 +33,24 @@ fn address(address: &Address) -> String {
 
 pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()> {
     writeln!(out, "error: {}", clean(&body.error))?;
+    if body.candidates.is_empty() {
+        return Ok(());
+    }
+    let times = body.status == "slot_taken";
+    let hint = if times {
+        "Free on that day:"
+    } else {
+        "Choose one with --reason and its number:"
+    };
+    writeln!(out, "\n{hint}")?;
+    for candidate in &body.candidates {
+        let candidate = if times {
+            minute(candidate)
+        } else {
+            clean(candidate)
+        };
+        writeln!(out, "  {candidate}")?;
+    }
     Ok(())
 }
 
@@ -177,45 +199,6 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     Ok(())
 }
 
-pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyhow::Result<()> {
-    let lists = [
-        ("confirmed", &result.confirmed),
-        ("pending", &result.pending),
-        ("past", &result.past),
-    ];
-    for (title, list) in lists.iter().filter(|(_, list)| !list.is_empty()) {
-        writeln!(out, "{title}:")?;
-        for found in *list {
-            own(found, out)?;
-        }
-    }
-    if lists.iter().all(|(_, list)| list.is_empty()) {
-        writeln!(out, "no appointments")?;
-    }
-    if result.more {
-        writeln!(out, "Doctolib has more appointments than these")?;
-    }
-    Ok(())
-}
-
-fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
-    let canceled = if found.canceled { ", canceled" } else { "" };
-    writeln!(out, "\n  {}{canceled}", minute(&found.start))?;
-    let who = join(&[Some(&found.practitioner), found.speciality.as_deref()]);
-    writeln!(out, "  {who}")?;
-    for (label, value) in [
-        ("substitute: ", &found.substitute),
-        ("", &found.visit_reason),
-        ("for ", &found.patient),
-        ("", &found.url),
-    ] {
-        if let Some(value) = value {
-            writeln!(out, "    {label}{}", clean(value))?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn signed_in(result: &SignedIn, out: &mut impl Write) -> anyhow::Result<()> {
     match result.until {
         Some(until) => writeln!(out, "signed in, at least until {until}")?,
@@ -274,8 +257,8 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
 #[cfg(test)]
 mod tests {
     use doctolib_core::model::{
-        Appointment, Area, Closed, Keyword, MatchedReason, Place, Practice, Profile, ReasonName,
-        VisitReason,
+        Appointment, Appointments, Area, Closed, Keyword, MatchedReason, OwnAppointment, Place,
+        Practice, Profile, ReasonName, VisitReason,
     };
 
     use super::*;
@@ -507,6 +490,22 @@ mod tests {
     }
 
     #[test]
+    fn prints_choices_one_per_line() {
+        let print = |found: doctolib_core::Error| printed(|out| error(&found.body(), out));
+        let candidates = vec!["1 Kontrolle".into(), "2 Schmerzen".into()];
+        let text = print(doctolib_core::Error::AmbiguousReason { candidates });
+        let end = "choose one\n\nChoose one with --reason and its number:\n  1 Kontrolle\n  \
+                   2 Schmerzen\n";
+        assert!(text.ends_with(end), "{text}");
+        let candidates = vec!["2027-01-21T13:30:00.000+01:00".into()];
+        let text = print(doctolib_core::Error::SlotTaken { candidates });
+        assert_eq!(
+            text,
+            "error: that time is not free\n\nFree on that day:\n  2027-01-21 13:30\n"
+        );
+    }
+
+    #[test]
     fn prints_prices() {
         let shown = |from, to| price(Some(Price { from, to }));
         assert_eq!(shown(35.0, None).as_deref(), Some("from 35 EUR"));
@@ -516,6 +515,7 @@ mod tests {
     #[test]
     fn prints_profiles() {
         let result = ProfileDetails {
+            id: Some(9),
             name: "Dr. Erika Muster".into(),
             speciality: Some("Zahnärztin".into()),
             url: "https://www.doctolib.de/x".into(),
@@ -565,6 +565,7 @@ mod tests {
     #[test]
     fn prints_own_appointments() {
         let full = OwnAppointment {
+            id: None,
             start: "2027-01-21T13:30:00.000+01:00".into(),
             end: None,
             practitioner: "Dr. Erika Muster".into(),

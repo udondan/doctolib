@@ -16,7 +16,7 @@ use jiff::Timestamp;
 use reqwest::cookie::Jar;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::client::USER_AGENT;
 use crate::http::Http;
@@ -112,6 +112,8 @@ struct Data {
 
 #[derive(Deserialize)]
 struct Item {
+    #[serde(default)]
+    id: serde_json::Value,
     start_date: String,
     end_date: Option<String>,
     canceled: Option<bool>,
@@ -149,7 +151,13 @@ impl Item {
         let patient = self
             .patient
             .map(|p| full_name(&[p.first_name, p.last_name]));
+        let id = match self.id {
+            serde_json::Value::String(id) => Some(id),
+            serde_json::Value::Number(id) => Some(id.to_string()),
+            _ => None,
+        };
         OwnAppointment {
+            id,
             start: self.start_date,
             end: self.end_date,
             practitioner: full_name(&[profile.name_with_title]),
@@ -168,17 +176,29 @@ impl Item {
 
 /// The account of the user.
 pub struct Account {
-    http: Http,
+    pub(crate) http: Http,
     jar: Arc<Jar>,
     login: Login,
-    session: Mutex<Session>,
+    pub(crate) session: Mutex<Session>,
+    /// How long to wait before looking for a change again.
+    pub(crate) pause: Duration,
 }
 
 #[derive(Default)]
-struct Session {
+pub(crate) struct Session {
     start: Option<Instant>,
+    /// What requests that change something need.
+    pub(crate) token: Option<String>,
+    /// The number of the reservation that Doctolib holds in this session.
+    pub(crate) held: Option<u64>,
     /// The cookie that replaced the given one, which cannot be stored.
     newest: Option<SecretString>,
+}
+
+impl Session {
+    pub(crate) fn fresh(&self) -> bool {
+        self.start.is_some_and(|start| start.elapsed() < SESSION)
+    }
 }
 
 impl fmt::Debug for Account {
@@ -200,6 +220,7 @@ impl Account {
             jar,
             login,
             session: Mutex::default(),
+            pause: config.limits.interval * 2,
         })
     }
 
@@ -272,30 +293,41 @@ impl Account {
         }
         renewed?;
         session.start = Some(Instant::now());
+        session.token = None;
         Ok(())
+    }
+
+    /// A session that Doctolib accepts, for several requests.
+    pub(crate) async fn ready(&self) -> Result<MutexGuard<'_, Session>, Error> {
+        let mut session = self.session.lock().await;
+        if !session.fresh() {
+            self.start(&mut session).await?;
+        }
+        Ok(session)
     }
 
     /// The appointments of the account.
     pub async fn appointments(&self) -> Result<Appointments, Error> {
-        let mut session = self.session.lock().await;
-        let fresh = session.start.is_some_and(|start| start.elapsed() < SESSION);
-        if !fresh {
-            self.start(&mut session).await?;
-        }
-        let answer = match self.http.get::<Answer>(PATH, &[]).await {
+        let old = self.session.lock().await.fresh();
+        let mut session = self.ready().await?;
+        match self.list().await {
             // Doctolib can end a session earlier.
-            Err(Error::LoginRequired) if fresh => {
+            Err(Error::LoginRequired) if old => {
                 self.start(&mut session).await?;
-                self.http.get(PATH, &[]).await?
+                self.list().await
             }
-            answer => answer?,
-        };
+            list => list,
+        }
+    }
+
+    /// The appointments, in a session that is there.
+    pub(crate) async fn list(&self) -> Result<Appointments, Error> {
         let Data {
             confirmed,
             pending,
             done,
             has_next_page,
-        } = answer.data;
+        } = self.http.get::<Answer>(PATH, &[]).await?.data;
         let list = |items: Vec<Item>| {
             let items = items.into_iter();
             items.map(|item| item.appointment(&self.http)).collect()
