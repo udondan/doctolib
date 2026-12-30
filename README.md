@@ -80,6 +80,8 @@ check can have an earlier one. It looks at the kind of appointment that Doctolib
 picks for the search; `slots` lists the others. In Germany, `--insurance public`
 or `--insurance private` leaves out appointments that cannot be booked with that
 insurance, which takes another request for each practitioner with a free one.
+Many consultations are closed to new patients: `--new` leaves those out, also for
+`slots`, and `profile` shows them.
 `--within 7` keeps only practitioners with an appointment in the next
 7 days, also for `search`.
 Times are in the local time of the practice.

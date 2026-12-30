@@ -127,6 +127,11 @@ struct SlotsParams {
     /// (gesetzlich) or `private` (privat). Only in Germany. Default: the one
     /// in the settings of the user.
     insurance: Option<Insurance>,
+    /// Only what the patient can book if they were never at the practice
+    /// before. Many consultations are closed to new patients with public
+    /// insurance, so ask the user if you do not know.
+    #[serde(default)]
+    new_patient: bool,
     /// The first day, like `2027-01-31`. Default today.
     from: Option<String>,
     /// The number of days, 1 to 15.
@@ -167,6 +172,11 @@ struct EarliestParams {
     /// (gesetzlich) or `private` (privat). Only in Germany. Default: the one
     /// in the settings of the user.
     insurance: Option<Insurance>,
+    /// Only what the patient can book if they were never at the practice
+    /// before. Many consultations are closed to new patients with public
+    /// insurance, so ask the user if you do not know.
+    #[serde(default)]
+    new_patient: bool,
     /// How many practitioners to check, 1 to 50. Each takes a second.
     #[serde(default = "ten")]
     check: usize,
@@ -242,6 +252,7 @@ impl Server {
             url: params.url,
             reason: params.reason,
             insurance: settings.insurance(params.insurance, country, used),
+            new_patient: params.new_patient,
             from: day(params.from.as_deref())?,
             days: params.days,
         };
@@ -272,7 +283,8 @@ impl Server {
         *used = settings.search(given, country, &mut query)?;
         let insurance = settings.insurance(params.insurance, country, used);
         let client = self.client(country)?;
-        client.earliest(&query, params.check, from, insurance).await
+        let (check, new) = (params.check, params.new_patient);
+        client.earliest(&query, check, from, insurance, new).await
     }
 
     /// Adds which settings of the user a call used, also to an error.
@@ -337,7 +349,7 @@ impl Server {
 
     #[tool(
         title = "Practices and kinds of appointments",
-        description = "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
+        description = "Returns the practices of a profile with address and phone, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds.",
         annotations(
             title = "Practices and kinds of appointments",
             read_only_hint = true,
@@ -380,7 +392,7 @@ impl Server {
 
     #[tool(
         title = "Earliest free appointments",
-        description = "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks only at the kind of appointment Doctolib picks for the search: check other kinds with doctolib_slots. With `insurance`, it leaves out appointments that cannot be booked with it and counts them in `not_insured`; without, check that with doctolib_profile.",
+        description = "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks only at the kind of appointment Doctolib picks for the search: check other kinds with doctolib_slots. With `insurance` or `new_patient`, it leaves out appointments that they cannot book and counts them in `left_out`; without, check that with doctolib_profile.",
         annotations(
             title = "Earliest free appointments",
             read_only_hint = true,

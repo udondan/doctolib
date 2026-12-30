@@ -3,9 +3,10 @@
 use std::io::Write;
 
 use crate::account::SignedOut;
+use doctolib_core::Insurance;
 use doctolib_core::model::{
     Address, Appointments, Earliest, ErrorBody, Keywords, OwnAppointment, Price, ProfileDetails,
-    Search, SearchResult, SignedIn, Slots,
+    Search, SearchResult, SignedIn, Slots, VisitReason,
 };
 
 /// `text` without control characters, so that a text from Doctolib cannot
@@ -145,9 +146,16 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     if let Some(gender) = result.gender {
         writeln!(out, "only {}, out of these", gender.name())?;
     }
-    if let Some(insurance) = result.insurance {
-        let (count, name) = (result.not_insured, insurance.name());
-        writeln!(out, "only for {name} insurance: {count} left out")?;
+    let who = [
+        result.new_patient.then(|| "new patients".to_owned()),
+        result
+            .insurance
+            .map(|insurance| format!("{} insurance", insurance.name())),
+    ];
+    let who: Vec<String> = who.into_iter().flatten().collect();
+    if !who.is_empty() {
+        let (who, count) = (who.join(" with "), result.left_out);
+        writeln!(out, "only for {who}: {count} left out")?;
     }
     if !result.complete {
         let hint = "others can have earlier appointments, check more with --check";
@@ -220,6 +228,18 @@ pub(crate) fn signed_out(result: &SignedOut, out: &mut impl Write) -> anyhow::Re
     Ok(())
 }
 
+/// Which new patients cannot book a kind of appointment in any calendar.
+fn closed_to_new(reason: &VisitReason) -> Option<String> {
+    let closed = |insurance: &Insurance| {
+        let insured = reason.insurances.iter().any(|i| i == insurance.name());
+        (insured || reason.insurances.is_empty())
+            && reason.calendars(Some(*insurance), true).is_empty()
+    };
+    let all = [Insurance::Public, Insurance::Private];
+    let names: Vec<_> = all.iter().filter(|i| closed(i)).map(|i| i.name()).collect();
+    (!names.is_empty()).then(|| format!("no new patients ({})", names.join(", ")))
+}
+
 pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::Result<()> {
     let title = join(&[Some(&result.name), result.speciality.as_deref()]);
     writeln!(out, "{title}\n  {}", result.url)?;
@@ -236,7 +256,9 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
     for reason in &result.visit_reasons {
         let insurances = Some(reason.insurances.join(", ")).filter(|list| !list.is_empty());
         let insurances = insurances.map(|list| format!("[{list}]"));
-        let details = join(&[insurances.as_deref(), price(reason.price).as_deref()]);
+        let closed = closed_to_new(reason);
+        let price = price(reason.price);
+        let details = join(&[insurances.as_deref(), price.as_deref(), closed.as_deref()]);
         let (id, name) = (reason.id, clean(&reason.name));
         writeln!(out, "  {id}  {}", format!("{name} {details}").trim_end())?;
     }
@@ -246,8 +268,8 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
 #[cfg(test)]
 mod tests {
     use doctolib_core::model::{
-        Appointment, Area, Keyword, MatchedReason, Place, Practice, Profile, ReasonName,
-        VisitReason,
+        Appointment, Area, ClosedToNew, Keyword, MatchedReason, Place, Practice, Profile,
+        ReasonName, VisitReason,
     };
 
     use super::*;
@@ -443,7 +465,8 @@ mod tests {
             within: None,
             gender: None,
             insurance: None,
-            not_insured: 0,
+            new_patient: false,
+            left_out: 0,
             complete: false,
             appointments: vec![Appointment {
                 time: "2027-01-21T13:30:00.000+01:00".into(),
@@ -461,11 +484,12 @@ mod tests {
         result.within = Some(3);
         result.gender = Some(doctolib_core::Gender::Male);
         result.insurance = Some(doctolib_core::Insurance::Public);
-        result.not_insured = 2;
+        result.new_patient = true;
+        result.left_out = 2;
         let text = printed(|out| earliest(&result, out));
         let expected = "checked 10 of 20 with an appointment within 3 days\n\
                         only male, out of these\n\
-                        only for public insurance: 2 left out\nno free appointments\n";
+                        only for new patients with public insurance: 2 left out\nno free appointments\n";
         assert!(text.ends_with(expected), "{text}");
     }
 
@@ -499,6 +523,10 @@ mod tests {
                     }),
                     agenda_ids: vec![2],
                     practice_ids: vec![3],
+                    closed_to_new: vec![ClosedToNew {
+                        insurance: Some("public".into()),
+                        agenda_ids: vec![2],
+                    }],
                 },
                 VisitReason {
                     id: 4,
@@ -507,6 +535,7 @@ mod tests {
                     price: None,
                     agenda_ids: vec![2],
                     practice_ids: vec![3],
+                    closed_to_new: Vec::new(),
                 },
             ],
         };
@@ -514,7 +543,7 @@ mod tests {
             printed(|out| profile(&result, out)),
             "Dr. Erika Muster, Zahnärztin\n  https://www.doctolib.de/x\n  \
              Praxis Muster, Musterweg 1, 12345 Musterstadt\n\
-             \nbookable online:\n  1  Kontrolle [private, public], 35 to 50.5 EUR\n  4  Beratung\n"
+             \nbookable online:\n  1  Kontrolle [private, public], 35 to 50.5 EUR, no new patients (public)\n  4  Beratung\n"
         );
     }
 

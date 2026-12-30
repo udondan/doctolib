@@ -75,6 +75,8 @@ pub struct SlotsQuery {
     /// if there is only one.
     pub reason: Option<String>,
     pub insurance: Option<Insurance>,
+    /// Whether to list only what new patients of the practice can book.
+    pub new_patient: bool,
     /// The first day. Default today.
     pub from: Option<Date>,
     /// The number of days, 1 to 15.
@@ -148,7 +150,10 @@ fn choose<'a>(
         let insured = query
             .insurance
             .is_none_or(|insurance| insured(reason, insurance));
-        insured && practice.is_none_or(|id| reason.practice_ids.contains(&id))
+        let open = !reason
+            .calendars(query.insurance, query.new_patient)
+            .is_empty();
+        insured && open && practice.is_none_or(|id| reason.practice_ids.contains(&id))
     };
     let all: Vec<&VisitReason> = profile.visit_reasons.iter().filter(bookable).collect();
     let text = query.reason.as_deref().unwrap_or_default();
@@ -202,20 +207,33 @@ impl Client {
         Ok(())
     }
 
-    /// Whether the kind of appointment of a search result can be booked with
-    /// an insurance. Only the profile tells; the search does not. What no
+    /// The calendars of a search result that the patient can book. `None` if
+    /// there is none. Only the profile tells; the search does not. What no
     /// profile confirms does not count.
-    async fn accepts(&self, result: &SearchResult, insurance: Insurance) -> Result<bool, Error> {
-        let Some(url) = &result.url else {
-            return Ok(false);
+    async fn open(
+        &self,
+        result: &SearchResult,
+        insurance: Option<Insurance>,
+        new_patient: bool,
+    ) -> Result<Option<Vec<u64>>, Error> {
+        let (Some(url), Some(matched)) = (&result.url, &result.visit_reason) else {
+            return Ok(None);
         };
         let profile = match self.profile(url).await {
-            Err(Error::NotFound(_) | Error::Gone(_)) => return Ok(false),
+            Err(Error::NotFound(_) | Error::Gone(_)) => return Ok(None),
             profile => profile?,
         };
-        let id = result.visit_reason.as_ref().map(|reason| reason.id);
         let mut reasons = profile.visit_reasons.iter();
-        Ok(reasons.any(|reason| Some(reason.id) == id && insured(reason, insurance)))
+        let reason = reasons.find(|reason| {
+            reason.id == matched.id && insurance.is_none_or(|insurance| insured(reason, insurance))
+        });
+        Ok(reason.and_then(|reason| {
+            let open = reason.calendars(insurance, new_patient);
+            let closed = |id: &u64| reason.agenda_ids.contains(id) && !open.contains(id);
+            let mut calendars = matched.agenda_ids.clone();
+            calendars.retain(|id| !closed(id));
+            (!open.is_empty() && !calendars.is_empty()).then_some(calendars)
+        }))
     }
 
     /// Today at the practices.
@@ -243,6 +261,13 @@ impl Client {
         self.doctolib.get(PATH, &query).await
     }
 
+    /// The first free time in some calendars.
+    async fn first(&self, calendars: &Calendars<'_>, from: Date) -> Result<Option<String>, Error> {
+        let answer = self.availabilities(calendars, from, MIN_DAYS).await?;
+        let slots = answer.availabilities.into_iter().flat_map(|day| day.slots);
+        Ok(slots.map(Slot::time).next().or(answer.next_slot))
+    }
+
     /// The free appointments of a profile.
     pub async fn slots(&self, query: &SlotsQuery) -> Result<Slots, Error> {
         if !DAYS.contains(&query.days) {
@@ -254,7 +279,7 @@ impl Client {
         let reason = choose(&profile, query, practice)?;
         let calendars = Calendars {
             reason: reason.id,
-            agendas: &reason.agenda_ids,
+            agendas: &reason.calendars(query.insurance, query.new_patient),
             practices: match &practice {
                 Some(practice) => std::slice::from_ref(practice),
                 None => &reason.practice_ids,
@@ -287,15 +312,16 @@ impl Client {
     /// `from` on. Checks at most `check` practitioners.
     ///
     /// Starts with those who have an appointment soon, unless the query or
-    /// `from` says otherwise. With an insurance, it leaves out the
-    /// appointments that cannot be booked with it, which takes another request
-    /// for each practitioner with a free one.
+    /// `from` says otherwise. With an insurance or for new patients, it
+    /// leaves out the appointments that they cannot book, which takes another
+    /// request for each practitioner with a free one.
     pub async fn earliest(
         &self,
         query: &SearchQuery,
         check: usize,
         from: Option<Date>,
         insurance: Option<Insurance>,
+        new_patient: bool,
     ) -> Result<Earliest, Error> {
         self.check_insurance(insurance)?;
         if !(1..=MAX_CHECK).contains(&check) {
@@ -313,29 +339,34 @@ impl Client {
 
         let checked = candidates.practitioners.len();
         let mut found = Vec::new();
-        let mut not_insured = 0;
+        let mut left_out = 0;
         for practitioner in candidates.practitioners {
             let Some(reason) = &practitioner.visit_reason else {
                 continue;
             };
-            let calendars = Calendars {
+            let mut calendars = Calendars {
                 reason: reason.id,
                 agendas: &reason.agenda_ids,
                 practices: practitioner.practice_id.as_slice(),
                 insurance,
             };
-            let answer = self.availabilities(&calendars, from, MIN_DAYS).await?;
-            let slots = answer.availabilities.into_iter().flat_map(|day| day.slots);
-            let Some(time) = slots.map(Slot::time).next().or(answer.next_slot) else {
-                continue;
-            };
-            if let Some(insurance) = insurance
-                && !self.accepts(&practitioner, insurance).await?
-            {
-                not_insured += 1;
-                continue;
+            let mut time = self.first(&calendars, from).await?;
+            if time.is_some() && (insurance.is_some() || new_patient) {
+                let open = self.open(&practitioner, insurance, new_patient).await?;
+                // The time can be in a calendar that is closed to them.
+                time = match &open {
+                    None => None,
+                    Some(open) if open.len() == reason.agenda_ids.len() => time,
+                    Some(open) => {
+                        calendars.agendas = open;
+                        self.first(&calendars, from).await?
+                    }
+                };
+                left_out += usize::from(time.is_none());
             }
-            found.push((instant(&time)?, Appointment { time, practitioner }));
+            if let Some(time) = time {
+                found.push((instant(&time)?, Appointment { time, practitioner }));
+            }
         }
         found.sort_by_key(|(instant, _)| *instant);
         // An appointment can be gone since the search. Then somebody of a later
@@ -352,7 +383,8 @@ impl Client {
             within: candidates.within,
             gender: query.gender,
             insurance,
-            not_insured,
+            new_patient,
+            left_out,
             complete: candidates.complete && confirmed,
             appointments: found.into_iter().map(|(_, found)| found).collect(),
         })
