@@ -171,8 +171,14 @@ pub struct Account {
     http: Http,
     jar: Arc<Jar>,
     login: Login,
-    /// When the session started.
-    session: Mutex<Option<Instant>>,
+    session: Mutex<Session>,
+}
+
+#[derive(Default)]
+struct Session {
+    start: Option<Instant>,
+    /// The cookie that replaced the given one, which cannot be stored.
+    newest: Option<SecretString>,
 }
 
 impl fmt::Debug for Account {
@@ -193,7 +199,7 @@ impl Account {
             http,
             jar,
             login,
-            session: Mutex::new(None),
+            session: Mutex::default(),
         })
     }
 
@@ -210,19 +216,19 @@ impl Account {
             return Err(Error::InvalidInput(message));
         };
         let account = Self::new(client, config, Login::Given(given.clone()))?;
-        let newest = account.renew().await?.unwrap_or(given);
+        let newest = account.renew(None).await?.unwrap_or(given);
         keychain.set(&newest)?;
         Ok(SignedIn {
             until: end(&newest),
         })
     }
 
-    /// Starts a new session. Returns the cookie that replaces the used one,
-    /// if there is one.
-    async fn renew(&self) -> Result<Option<SecretString>, Error> {
+    /// Starts a new session, with `newest` instead of a given cookie. Returns
+    /// the cookie that replaces the used one, if there is one.
+    async fn renew(&self, newest: Option<&SecretString>) -> Result<Option<SecretString>, Error> {
         let identity = match &self.login {
             Login::Keychain(keychain) => keychain.get()?,
-            Login::Given(cookie) => Some(cookie.clone()),
+            Login::Given(cookie) => Some(newest.unwrap_or(cookie).clone()),
             Login::None => None,
         };
         let identity = identity.ok_or(Error::LoginRequired)?;
@@ -255,20 +261,22 @@ impl Account {
         Err(Error::LoginRequired)
     }
 
-    /// Starts a new session and stores the replaced cookie.
-    async fn start(&self, session: &mut Option<Instant>) -> Result<(), Error> {
-        let newest = self.renew().await?;
-        if let (Some(newest), Login::Keychain(keychain)) = (&newest, &self.login) {
-            keychain.set(newest)?;
+    /// Starts a new session and keeps the replaced cookie.
+    async fn start(&self, session: &mut Session) -> Result<(), Error> {
+        if let Some(newest) = self.renew(session.newest.as_ref()).await? {
+            match &self.login {
+                Login::Keychain(keychain) => keychain.set(&newest)?,
+                _ => session.newest = Some(newest),
+            }
         }
-        *session = Some(Instant::now());
+        session.start = Some(Instant::now());
         Ok(())
     }
 
     /// The appointments of the account.
     pub async fn appointments(&self) -> Result<Appointments, Error> {
         let mut session = self.session.lock().await;
-        let fresh = session.is_some_and(|start| start.elapsed() < SESSION);
+        let fresh = session.start.is_some_and(|start| start.elapsed() < SESSION);
         if !fresh {
             self.start(&mut session).await?;
         }

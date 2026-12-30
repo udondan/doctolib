@@ -52,7 +52,8 @@ fn doctolib(parts: &Parts, _: &str) -> Response {
             &["_doctolib_session=a; Path=/"],
         ),
         REALM if sent.contains(".good") || sent.contains(".newer") => {
-            let newer = format!("KEYCLOAK_IDENTITY={}; Path=/authn", token("newer", LATER));
+            let path = "/authn/patient/realms/doctolib-patient/";
+            let newer = format!("KEYCLOAK_IDENTITY={}; Path={path}", token("newer", LATER));
             redirect("/auth/patient_de/callback?code=1", &[&newer])
         }
         REALM if sent.contains(".away") => redirect("https://example.org/", &[]),
@@ -159,6 +160,7 @@ async fn sends_the_cookie_only_to_the_identity_service() {
 #[tokio::test]
 async fn starts_a_new_session_when_doctolib_ends_it() {
     let refused = Arc::new(AtomicUsize::new(0));
+    let used = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&refused);
     let server = Server::start(move |parts, body| {
         // The second time, the session has ended.
@@ -166,6 +168,11 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
             && count.fetch_add(1, Ordering::Relaxed) == 1
         {
             return StatusCode::UNAUTHORIZED.into_response();
+        }
+        // A cookie that was replaced does not work again.
+        let replaced = parts.uri.path() == REALM && cookies(parts).contains(".good");
+        if replaced && used.fetch_add(1, Ordering::Relaxed) > 0 {
+            return axum::response::Html("the page to sign in").into_response();
         }
         doctolib(parts, body)
     })
