@@ -312,6 +312,17 @@ async fn hides_what_the_user_blocked() {
     // A broken list is no reason to show what it hides.
     let file = session.state.path().join("doctolib/blocklist.toml");
     std::fs::write(file, "nonsense").unwrap();
-    let (_, error) = session.call("doctolib_blocklist", json!({})).await;
-    assert_eq!(error["status"], "invalid_input");
+    let mut query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    for tool in ["doctolib_blocklist", "doctolib_search", "doctolib_earliest"] {
+        let input = if tool == "doctolib_blocklist" {
+            json!({})
+        } else {
+            query.clone()
+        };
+        let (_, error) = session.call(tool, input).await;
+        assert_eq!(error["status"], "invalid_input", "{tool}");
+    }
+    query["include_blocked"] = json!(true);
+    let (_, found) = session.call("doctolib_search", query).await;
+    assert_eq!(found["results"][0]["name"], "Praxis Muster");
 }
