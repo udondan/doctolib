@@ -40,7 +40,9 @@ struct Candidates {
 }
 
 /// The kind of insurance of the patient.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Insurance {
     Public,
@@ -54,6 +56,12 @@ impl Insurance {
             Self::Public => "public",
             Self::Private => "private",
         }
+    }
+
+    /// The insurance with that name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let all = [Self::Public, Self::Private];
+        all.into_iter().find(|insurance| insurance.name() == name)
     }
 }
 
@@ -137,9 +145,9 @@ fn choose<'a>(
     practice: Option<u64>,
 ) -> Result<&'a VisitReason, Error> {
     let bookable = |reason: &&VisitReason| {
-        let insured = query.insurance.is_none_or(|insurance| {
-            reason.insurances.is_empty() || reason.insurances.iter().any(|i| i == insurance.name())
-        });
+        let insured = query
+            .insurance
+            .is_none_or(|insurance| insured(reason, insurance));
         insured && practice.is_none_or(|id| reason.practice_ids.contains(&id))
     };
     let all: Vec<&VisitReason> = profile.visit_reasons.iter().filter(bookable).collect();
@@ -179,7 +187,37 @@ fn practice_in(url: &str) -> Option<u64> {
     id[..end].parse().ok()
 }
 
+/// Whether a kind of appointment can be booked with an insurance.
+fn insured(reason: &VisitReason, insurance: Insurance) -> bool {
+    reason.insurances.is_empty() || reason.insurances.iter().any(|i| i == insurance.name())
+}
+
 impl Client {
+    /// Only Germany has kinds of insurances.
+    fn check_insurance(&self, insurance: Option<Insurance>) -> Result<(), Error> {
+        if insurance.is_some() && self.country != Country::Germany {
+            let message = "only Germany has appointments by the kind of insurance";
+            return Err(Error::InvalidInput(message.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Whether the kind of appointment of a search result can be booked with
+    /// an insurance. Only the profile tells; the search does not. What no
+    /// profile confirms does not count.
+    async fn accepts(&self, result: &SearchResult, insurance: Insurance) -> Result<bool, Error> {
+        let Some(url) = &result.url else {
+            return Ok(false);
+        };
+        let profile = match self.profile(url).await {
+            Err(Error::NotFound(_) | Error::Gone(_)) => return Ok(false),
+            profile => profile?,
+        };
+        let id = result.visit_reason.as_ref().map(|reason| reason.id);
+        let mut reasons = profile.visit_reasons.iter();
+        Ok(reasons.any(|reason| Some(reason.id) == id && insured(reason, insurance)))
+    }
+
     /// Today at the practices.
     fn today(&self) -> Date {
         let zone = self.country.time_zone();
@@ -210,10 +248,7 @@ impl Client {
         if !DAYS.contains(&query.days) {
             return Err(Error::InvalidInput("the days must be 1 to 15".to_owned()));
         }
-        if query.insurance.is_some() && self.country != Country::Germany {
-            let message = "only Germany has appointments by the kind of insurance";
-            return Err(Error::InvalidInput(message.to_owned()));
-        }
+        self.check_insurance(query.insurance)?;
         let profile = self.profile(&query.url).await?;
         let practice = practice_in(&query.url);
         let reason = choose(&profile, query, practice)?;
@@ -252,13 +287,17 @@ impl Client {
     /// `from` on. Checks at most `check` practitioners.
     ///
     /// Starts with those who have an appointment soon, unless the query or
-    /// `from` says otherwise.
+    /// `from` says otherwise. With an insurance, it leaves out the
+    /// appointments that cannot be booked with it, which takes another request
+    /// for each practitioner with a free one.
     pub async fn earliest(
         &self,
         query: &SearchQuery,
         check: usize,
         from: Option<Date>,
+        insurance: Option<Insurance>,
     ) -> Result<Earliest, Error> {
+        self.check_insurance(insurance)?;
         if !(1..=MAX_CHECK).contains(&check) {
             let message = format!("the number of practitioners must be 1 to {MAX_CHECK}");
             return Err(Error::InvalidInput(message));
@@ -274,6 +313,7 @@ impl Client {
 
         let checked = candidates.practitioners.len();
         let mut found = Vec::new();
+        let mut not_insured = 0;
         for practitioner in candidates.practitioners {
             let Some(reason) = &practitioner.visit_reason else {
                 continue;
@@ -282,13 +322,20 @@ impl Client {
                 reason: reason.id,
                 agendas: &reason.agenda_ids,
                 practices: practitioner.practice_id.as_slice(),
-                insurance: None,
+                insurance,
             };
             let answer = self.availabilities(&calendars, from, MIN_DAYS).await?;
             let slots = answer.availabilities.into_iter().flat_map(|day| day.slots);
-            if let Some(time) = slots.map(Slot::time).next().or(answer.next_slot) {
-                found.push((instant(&time)?, Appointment { time, practitioner }));
+            let Some(time) = slots.map(Slot::time).next().or(answer.next_slot) else {
+                continue;
+            };
+            if let Some(insurance) = insurance
+                && !self.accepts(&practitioner, insurance).await?
+            {
+                not_insured += 1;
+                continue;
             }
+            found.push((instant(&time)?, Appointment { time, practitioner }));
         }
         found.sort_by_key(|(instant, _)| *instant);
         // An appointment can be gone since the search. Then somebody of a later
@@ -303,6 +350,8 @@ impl Client {
             checked,
             total: candidates.total,
             within: candidates.within,
+            insurance,
+            not_insured,
             complete: candidates.complete && confirmed,
             appointments: found.into_iter().map(|(_, found)| found).collect(),
         })

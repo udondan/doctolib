@@ -1,0 +1,521 @@
+//! The settings of the user, which apply when a command does not say
+//! otherwise, and `doctolib config`, which shows and changes them.
+//!
+//! ```toml
+//! country = "de"
+//! insurance = "public"
+//! languages = ["en"]
+//! place = "Musterstadt"
+//! ```
+//!
+//! The file never has secrets: the sign-in is in the keychain.
+
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, ensure};
+use clap::ValueEnum as _;
+use doctolib_core::{Country, Error, Insurance, SECTORS, SearchQuery, dirs};
+use serde::{Deserialize, Serialize};
+
+use crate::output::{self, Format};
+
+/// The variable that names another file.
+pub(crate) const ENV_FILE: &str = "DOCTOLIB_CONFIG";
+
+/// The names of the settings.
+pub(crate) const KEYS: [&str; 6] = [
+    "country",
+    "insurance",
+    "languages",
+    "place",
+    "sectors",
+    "output",
+];
+
+/// The contents of the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Settings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) country: Option<Country>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) insurance: Option<Insurance>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) languages: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) place: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sectors: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) output: Option<Format>,
+}
+
+fn invalid(message: String) -> anyhow::Error {
+    Error::InvalidInput(message).into()
+}
+
+/// The parts of a list like `en, tr`.
+fn list(value: &str) -> Vec<String> {
+    let parts = value.split(',').map(|part| part.trim().to_lowercase());
+    parts.filter(|part| !part.is_empty()).collect()
+}
+
+impl Settings {
+    /// The file: the one [`ENV_FILE`] names, else `config.toml` in the
+    /// directory of the configuration.
+    pub(crate) fn path(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+        let named = env(ENV_FILE).filter(|path| !path.is_empty());
+        let usual = || dirs::config().map(|dir| dir.join("config.toml"));
+        named.map(PathBuf::from).or_else(usual)
+    }
+
+    /// The settings in effect, none without a file.
+    pub(crate) fn load(env: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        Self::path(env).map_or_else(|| Ok(Self::default()), |path| Self::read(&path))
+    }
+
+    fn read(path: &Path) -> anyhow::Result<Self> {
+        let text = match fs::read_to_string(path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            text => text.with_context(|| format!("cannot read {}", path.display()))?,
+        };
+        let settings: Self = toml::from_str(&text)
+            .with_context(|| format!("{} is not a valid configuration", path.display()))?;
+        // The file can be edited by hand.
+        for key in KEYS {
+            if let Some(value) = settings.get(key) {
+                let check = Self::default().set(key, &value);
+                check.with_context(|| format!("{} is not valid", path.display()))?;
+            }
+        }
+        Ok(settings)
+    }
+
+    /// Replaces the file at once, so that a failure leaves the old one.
+    fn write(&self, path: &Path) -> anyhow::Result<()> {
+        let text = toml::to_string(self)?;
+        // A link stays one, for those who keep the file elsewhere.
+        let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let temporary = path.with_extension("tmp");
+        let write = || {
+            fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
+            fs::write(&temporary, text)?;
+            fs::rename(&temporary, path)
+        };
+        write().with_context(|| format!("cannot write {}", path.display()))
+    }
+
+    /// The value of a setting as text, if it is set.
+    fn get(&self, key: &str) -> Option<String> {
+        let list = |values: &[String]| Some(values.join(",")).filter(|text| !text.is_empty());
+        match key {
+            "country" => self.country.map(|country| country.code().to_owned()),
+            "insurance" => self.insurance.map(|insurance| insurance.name().to_owned()),
+            "languages" => list(&self.languages),
+            "place" => self.place.clone(),
+            "sectors" => list(&self.sectors),
+            _ => self.output.map(|format| format.name().to_owned()),
+        }
+    }
+
+    /// Sets a setting from text, after checking it.
+    fn set(&mut self, key: &str, value: &str) -> anyhow::Result<()> {
+        let value = value.trim();
+        let wrong = |expected: &str| invalid(format!("{key} must be {expected}, not {value:?}"));
+        match key {
+            "country" => {
+                let country = Country::from_code(value);
+                self.country = Some(country.ok_or_else(|| wrong("de, fr or it"))?);
+            }
+            "insurance" => {
+                let insurance = Insurance::from_name(value);
+                self.insurance = Some(insurance.ok_or_else(|| wrong("public or private"))?);
+            }
+            "languages" => {
+                let languages = list(value);
+                let code = |code: &String| {
+                    matches!(code.len(), 2 | 3) && code.chars().all(|c| c.is_ascii_lowercase())
+                };
+                ensure!(
+                    !languages.is_empty() && languages.iter().all(code),
+                    wrong("codes like en,tr")
+                );
+                self.languages = languages;
+            }
+            "place" => {
+                ensure!(
+                    !value.is_empty(),
+                    wrong("a town, a postal code or an address")
+                );
+                self.place = Some(value.to_owned());
+            }
+            "sectors" => {
+                let sectors = list(value);
+                let known = |sector: &String| SECTORS.contains(&sector.as_str());
+                ensure!(
+                    !sectors.is_empty() && sectors.iter().all(known),
+                    wrong(&format!("some of {}", SECTORS.join(", ")))
+                );
+                self.sectors = sectors;
+            }
+            _ => {
+                let format = Format::from_str(value, true).ok();
+                self.output = Some(format.ok_or_else(|| wrong("text, json or yaml"))?);
+            }
+        }
+        Ok(())
+    }
+
+    fn unset(&mut self, key: &str) {
+        match key {
+            "country" => self.country = None,
+            "insurance" => self.insurance = None,
+            "languages" => self.languages.clear(),
+            "place" => self.place = None,
+            "sectors" => self.sectors.clear(),
+            _ => self.output = None,
+        }
+    }
+
+    /// The country in effect, `chosen` by an option or the environment.
+    pub(crate) fn country(&self, chosen: Option<Country>) -> Country {
+        chosen.or(self.country).unwrap_or_default()
+    }
+
+    /// Fills in what the command leaves open of a search, and returns the
+    /// names of the settings that it used.
+    ///
+    /// The place of the settings is in the country of the settings.
+    pub(crate) fn search(
+        &self,
+        given: Given,
+        country: Country,
+        query: &mut SearchQuery,
+    ) -> Result<Vec<&'static str>, Error> {
+        let mut used = Vec::new();
+        query.place = if let Some(place) = given.place {
+            place
+        } else {
+            let usual = self.place.clone().filter(|_| country == self.country(None));
+            used.push("place");
+            usual.ok_or_else(|| {
+                let message = "the place is missing: name one, or set yours with \
+                               `doctolib config set place <place>`";
+                Error::InvalidInput(message.to_owned())
+            })?
+        };
+        query.languages = given.languages.unwrap_or_else(|| {
+            used.push("languages");
+            self.languages.clone()
+        });
+        query.sectors = given.sectors.unwrap_or_else(|| match country {
+            Country::France => {
+                used.push("sectors");
+                self.sectors.clone()
+            }
+            _ => Vec::new(),
+        });
+        Ok(used)
+    }
+
+    /// The insurance, `chosen` by the command, else the one of the settings,
+    /// which is added to `used`. Only Germany has any.
+    pub(crate) fn insurance(
+        &self,
+        chosen: Option<Insurance>,
+        country: Country,
+        used: &mut Vec<&'static str>,
+    ) -> Option<Insurance> {
+        if chosen.is_some() || country != Country::Germany {
+            return chosen;
+        }
+        used.push("insurance");
+        self.insurance
+    }
+
+    /// Names the settings that a command used, so that nobody misses results
+    /// without knowing why. `None` if none of them is set.
+    pub(crate) fn note(&self, used: &[&str]) -> Option<String> {
+        let set = used
+            .iter()
+            .filter_map(|key| Some(format!("{key} {}", self.get(key)?)));
+        let set = set.collect::<Vec<_>>().join("; ");
+        (!set.is_empty()).then(|| format!("from your settings: {set}"))
+    }
+}
+
+/// What a command says about a search. `None` leaves it to the settings, and
+/// an empty list means no filter.
+#[derive(Debug, Default)]
+pub(crate) struct Given {
+    pub(crate) place: Option<String>,
+    pub(crate) languages: Option<Vec<String>>,
+    pub(crate) sectors: Option<Vec<String>>,
+}
+
+/// `doctolib config`.
+#[derive(Debug, clap::Subcommand)]
+pub(crate) enum ConfigCommand {
+    /// Show the settings and where they come from. The default.
+    Show,
+    /// Print the value of one setting. Prints nothing if it is unset.
+    Get {
+        #[arg(value_parser = KEYS)]
+        key: String,
+    },
+    /// Set a setting, like `insurance public` or `languages en,tr`.
+    Set {
+        #[arg(value_parser = KEYS)]
+        key: String,
+        value: String,
+    },
+    /// Remove a setting.
+    Unset {
+        #[arg(value_parser = KEYS)]
+        key: String,
+    },
+    /// Print the path of the file.
+    Path,
+}
+
+/// A setting in effect.
+#[derive(Debug, Serialize)]
+struct Shown {
+    key: &'static str,
+    value: Option<String>,
+    /// `environment`, `file` or `default`; `None` if it is unset.
+    source: Option<&'static str>,
+}
+
+/// The settings in effect. `env` has some of them too.
+fn shown(settings: &Settings, env: &impl Fn(&str) -> Option<String>) -> Vec<Shown> {
+    let setting = |key: &'static str| {
+        let variable = match key {
+            "country" => "DOCTOLIB_COUNTRY",
+            "output" => "DOCTOLIB_OUTPUT",
+            _ => "",
+        };
+        let environment = env(variable).filter(|value| !value.is_empty());
+        let default = (key == "country").then(|| Country::default().code().to_owned());
+        let (value, source) = match (environment, settings.get(key), default) {
+            (Some(value), ..) => (Some(value), Some("environment")),
+            (_, Some(value), _) => (Some(value), Some("file")),
+            (.., Some(value)) => (Some(value), Some("default")),
+            _ => (None, None),
+        };
+        Shown { key, value, source }
+    };
+    KEYS.map(setting).into()
+}
+
+pub(crate) fn run(
+    command: ConfigCommand,
+    env: &impl Fn(&str) -> Option<String>,
+    format: Format,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let path = Settings::path(env).context("the home directory is unknown: set DOCTOLIB_CONFIG")?;
+    // A file that is not valid can still be found.
+    if let ConfigCommand::Path = command {
+        return Ok(writeln!(out, "{}", path.display())?);
+    }
+    let mut settings = Settings::read(&path)?;
+    match command {
+        ConfigCommand::Set { key, value } => {
+            settings.set(&key, &value)?;
+            settings.write(&path)?;
+            let value = settings.get(&key).unwrap_or_default();
+            writeln!(out, "{key} is now {value}")?;
+        }
+        ConfigCommand::Unset { key } => {
+            settings.unset(&key);
+            settings.write(&path)?;
+            writeln!(out, "{key} is now unset")?;
+        }
+        ConfigCommand::Get { key } => {
+            if let Some(value) = settings.get(&key) {
+                writeln!(out, "{value}")?;
+            }
+        }
+        ConfigCommand::Show | ConfigCommand::Path => {
+            output::show(&shown(&settings, env), format, out, |list, out| {
+                for Shown { key, value, source } in list {
+                    let value = value.as_deref().unwrap_or("-");
+                    let source = source.map_or(String::new(), |source| format!("  ({source})"));
+                    writeln!(out, "{key:<10} {value}{source}")?;
+                }
+                writeln!(out, "\nfile: {}", path.display())?;
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs a command with the file in `dir`, and returns what it prints.
+    fn config(dir: &Path, command: ConfigCommand) -> anyhow::Result<String> {
+        let file = dir.join("sub/config.toml").display().to_string();
+        let env = |name: &str| match name {
+            ENV_FILE => Some(file.clone()),
+            "DOCTOLIB_OUTPUT" => Some("yaml".to_owned()),
+            _ => None,
+        };
+        let mut out = Vec::new();
+        run(command, &env, Format::Text, &mut out)?;
+        Ok(String::from_utf8(out)?)
+    }
+
+    fn set(key: &str, value: &str) -> ConfigCommand {
+        ConfigCommand::Set {
+            key: key.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
+    #[test]
+    fn stores_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        for (key, value, stored) in [
+            ("country", "fr", "fr"),
+            ("insurance", "public", "public"),
+            ("languages", " EN, tr,", "en,tr"),
+            ("place", " Musterstadt ", "Musterstadt"),
+            ("sectors", "contracted_1", "contracted_1"),
+            ("output", "text", "text"),
+            ("output", "yaml", "yaml"),
+            ("output", "JSON", "json"),
+        ] {
+            let done = config(dir.path(), set(key, value)).unwrap();
+            assert_eq!(done, format!("{key} is now {stored}\n"));
+            let get = ConfigCommand::Get {
+                key: key.to_owned(),
+            };
+            assert_eq!(config(dir.path(), get).unwrap(), format!("{stored}\n"));
+        }
+        let file = dir.path().join("sub/config.toml");
+        let settings = Settings::read(&file).unwrap();
+        assert_eq!(
+            settings.note(&["place", "languages"]).unwrap(),
+            "from your settings: place Musterstadt; languages en,tr"
+        );
+        let shown = config(dir.path(), ConfigCommand::Show).unwrap();
+        assert!(shown.starts_with("country    fr  (file)\n"), "{shown}");
+        assert!(
+            shown.contains("output     yaml  (environment)\n"),
+            "{shown}"
+        );
+        let path = config(dir.path(), ConfigCommand::Path).unwrap();
+        assert!(shown.ends_with(&format!("\nfile: {path}")), "{shown}");
+
+        for key in KEYS {
+            let key = key.to_owned();
+            config(dir.path(), ConfigCommand::Unset { key }).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), "");
+        let shown = config(dir.path(), ConfigCommand::Show).unwrap();
+        assert!(
+            shown.starts_with("country    de  (default)\ninsurance  -\n"),
+            "{shown}"
+        );
+        let key = "place".to_owned();
+        assert_eq!(config(dir.path(), ConfigCommand::Get { key }).unwrap(), "");
+    }
+
+    #[test]
+    fn refuses_wrong_values() {
+        let dir = tempfile::tempdir().unwrap();
+        for (key, value) in [
+            ("country", "at"),
+            ("insurance", "none"),
+            ("languages", "english"),
+            ("languages", ","),
+            ("place", " "),
+            ("sectors", "1"),
+            ("output", "xml"),
+        ] {
+            let error = config(dir.path(), set(key, value)).unwrap_err();
+            assert_eq!(output::failure(&error).status, "invalid_input", "{key}");
+            assert!(error.to_string().starts_with(&format!("{key} must be ")));
+        }
+        assert!(!dir.path().join("sub").exists());
+    }
+
+    #[test]
+    fn reports_files_it_cannot_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        for text in [
+            "nonsense",
+            "password = 'x'",
+            "country = 'at'",
+            "languages = ['english']",
+        ] {
+            fs::write(&file, text).unwrap();
+            let error = Settings::read(&file).unwrap_err();
+            assert!(error.to_string().contains("valid"), "{text}: {error}");
+        }
+        assert!(Settings::read(dir.path()).is_err());
+        assert!(Settings::default().write(&file.join("x")).is_err());
+    }
+
+    #[test]
+    fn applies_only_where_it_fits() {
+        let settings = Settings {
+            country: Some(Country::France),
+            insurance: Some(Insurance::Public),
+            place: Some("Lyon".to_owned()),
+            languages: vec!["en".to_owned()],
+            sectors: vec!["contracted_1".to_owned()],
+            output: None,
+        };
+        let (fr, de) = (Country::France, Country::Germany);
+        assert_eq!(settings.country(None), fr);
+        assert_eq!(settings.country(Some(de)), de);
+
+        let mut query = SearchQuery::default();
+        let used = settings.search(Given::default(), fr, &mut query).unwrap();
+        assert_eq!(used, ["place", "languages", "sectors"]);
+        assert_eq!(query.place, "Lyon");
+        assert_eq!(query.languages, ["en"]);
+        assert_eq!(query.sectors, ["contracted_1"]);
+
+        // Lyon is not in Germany.
+        let error = settings.search(Given::default(), de, &mut query);
+        assert_eq!(error.unwrap_err().status(), "invalid_input");
+
+        // An empty list switches the filter off, and Germany has no sectors.
+        let given = Given {
+            place: Some("Musterstadt".to_owned()),
+            languages: Some(Vec::new()),
+            sectors: None,
+        };
+        let used = settings.search(given, de, &mut query).unwrap();
+        assert_eq!(used, [""; 0]);
+        assert_eq!(query.place, "Musterstadt");
+        assert!(query.languages.is_empty() && query.sectors.is_empty());
+
+        let mut used = Vec::new();
+        let private = Some(Insurance::Private);
+        assert_eq!(settings.insurance(None, fr, &mut used), None);
+        assert_eq!(settings.insurance(private, de, &mut used), private);
+        assert_eq!(settings.note(&used), None);
+        let usual = settings.insurance(None, de, &mut used);
+        assert_eq!(usual, Some(Insurance::Public));
+        let note = settings.note(&used).unwrap();
+        assert_eq!(note, "from your settings: insurance public");
+        assert_eq!(Settings::default().note(&used), None);
+    }
+
+    #[test]
+    fn has_a_usual_place() {
+        let path = Settings::path(&|_| None).unwrap();
+        assert!(path.ends_with("config.toml"));
+        assert!(path.display().to_string().contains("doctolib"));
+    }
+}

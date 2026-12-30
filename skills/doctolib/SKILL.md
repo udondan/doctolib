@@ -28,12 +28,17 @@ Always pass `-o json` for results you parse.
   `dentista`. `speciality` in the result names
   what was searched; check that it is what the user meant.
 - `--language en` and `--telehealth` filter `search` and `earliest`.
+- `--insurance public` (gesetzlich) or `private` limits `slots` and `earliest` to what can be
+  booked with it, in Germany.
+- The user can have settings for country, insurance, languages, place and
+  sectors: `doctolib -o json config` shows them. They apply when an option is
+  missing; tell the user when they limit a search. `--no-config` ignores them.
+  Change them with `doctolib config set` only if the user asks.
 - `earliest` starts with practitioners who have an appointment soon. It checks 10,
-  with `--check` up to 50, and ignores the insurance. If `complete` is false,
+  with `--check` up to 50. If `complete` is false,
   somebody else can have an earlier appointment: tell the user.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
-- `slots` takes `--insurance public` (gesetzlich) or `private` in Germany, `--from` and
-  `--days` (1 to 15). Quote the url, it contains a `?`.
+- `slots` takes `--from` and `--days` (1 to 15). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are
   several kinds of appointments, and lists them as `candidates`.
 - `not_yet_open` means that the days are not open for booking yet, not that

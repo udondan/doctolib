@@ -52,7 +52,7 @@ doctolib earliest Zahnarzt "Frankfurt am Main" --check 20
 ```
 
 `--country fr` and `--country it` search in France and Italy, and
-`DOCTOLIB_COUNTRY` sets the country for all commands. Specialities are in the
+`DOCTOLIB_COUNTRY` or a [setting](#settings) sets the country for all commands. Specialities are in the
 language of the country:
 
 ```sh
@@ -74,10 +74,44 @@ insurance; `profile` shows it for each kind of appointment.
 most 50. It starts with everybody who has an appointment until tomorrow, then
 those within 3 and 14 days, then the others, and says whether somebody it did not
 check can have an earlier one. It looks at the kind of appointment that Doctolib
-picks for the search, which can be for one kind of insurance only; `slots` lists
-the others. `--within 7` keeps only practitioners with an appointment in the next
+picks for the search; `slots` lists the others. In Germany, `--insurance public`
+or `--insurance private` leaves out appointments that cannot be booked with that
+insurance, which takes another request for each practitioner with a free one.
+`--within 7` keeps only practitioners with an appointment in the next
 7 days, also for `search`.
 Times are in the local time of the practice.
+
+## Settings
+
+Set once what you would otherwise repeat for every search:
+
+```sh
+doctolib config set insurance public
+doctolib config set languages en,tr
+doctolib config set place "Frankfurt am Main"
+doctolib config                          # shows all, and where they come from
+doctolib earliest Zahnarzt               # uses them
+```
+
+| Setting     | Values                       | Applies to                               |
+| ----------- | ---------------------------- | ---------------------------------------- |
+| `country`   | `de`, `fr`, `it`             | all commands                             |
+| `insurance` | `public`, `private`          | `slots` and `earliest`, in Germany       |
+| `languages` | codes like `en,tr`           | `search` and `earliest`                  |
+| `place`     | a town, postal code, address | `search` and `earliest` without a place  |
+| `sectors`   | like `contracted_1`          | `search` and `earliest`, in France       |
+| `output`    | `text`, `json`, `yaml`       | the output of all commands               |
+
+An option wins over an environment variable, and that over the settings.
+`--no-config` ignores them for one command. `place` applies only in the country of
+the settings. When settings change a search, text output says so on stderr, and
+the MCP server, which uses the same settings, tells the model.
+
+`doctolib config unset <setting>` removes one, and `doctolib config path` prints
+where the file is: `~/.config/doctolib/config.toml`, or below `$XDG_CONFIG_HOME`
+or `%APPDATA%`. `DOCTOLIB_CONFIG` names another file. It never has your sign-in.
+
+## Output and limits
 
 The output is text on a terminal and JSON otherwise; `-o text`, `-o json` and
 `-o yaml` choose the format. Errors have a stable `status`, like `blocked`.
@@ -167,6 +201,9 @@ volume keeps the times of the requests, so that all containers share the limits:
 docker run --rm -i -v doctolib:/state udondan/doctolib
 docker run --rm -v doctolib:/state udondan/doctolib earliest Zahnarzt Frankfurt
 ```
+
+To use your settings in the container, mount the file and name it with
+`-v ~/.config/doctolib/config.toml:/config.toml:ro -e DOCTOLIB_CONFIG=/config.toml`.
 
 The image is signed with cosign by the release workflow:
 

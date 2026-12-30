@@ -5,6 +5,8 @@ use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::Insurance;
+
 /// What a text can be searched with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Keywords {
@@ -200,6 +202,12 @@ pub struct Earliest {
     /// `within` days, or all if that is `null`.
     pub total: u64,
     pub within: Option<u32>,
+    /// The insurance the appointments can be booked with, if one was asked
+    /// for.
+    pub insurance: Option<Insurance>,
+    /// How many of the checked are left out, since their free appointment
+    /// cannot be booked with that insurance.
+    pub not_insured: usize,
     /// Whether everybody who can have the earliest appointment was checked.
     /// If not, somebody else can have an earlier one.
     pub complete: bool,

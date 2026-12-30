@@ -47,6 +47,11 @@ impl Session {
     }
 
     async fn with_login(cookie: &str) -> Self {
+        Self::with(cookie, "").await
+    }
+
+    /// With a sign-in and settings.
+    async fn with(cookie: &str, settings: &str) -> Self {
         let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
         let app =
             axum::Router::new().fallback(move || async move { (session, axum::Json(answer())) });
@@ -65,6 +70,8 @@ impl Session {
         let places = json!({ "musterstadt": place }).to_string();
         std::fs::write(dir.join("places.json"), places).unwrap();
 
+        std::fs::write(dir.join("config.toml"), settings).unwrap();
+
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_doctolib"));
         for (name, _) in std::env::vars().filter(|(n, _)| n.starts_with("DOCTOLIB_")) {
             command.env_remove(name);
@@ -72,6 +79,7 @@ impl Session {
         command
             .arg("mcp")
             .env("XDG_STATE_HOME", state.path())
+            .env("XDG_CONFIG_HOME", state.path())
             .env("DOCTOLIB_BASE_URL", &url)
             .env("DOCTOLIB_GEOCODER_URL", &url)
             .env("DOCTOLIB_NO_KEYCHAIN", "1")
@@ -86,16 +94,28 @@ impl Session {
     /// Calls a tool. Returns its summary and its JSON, or `error` and the
     /// JSON of the error.
     async fn call(&self, tool: &'static str, arguments: Value) -> (String, Value) {
+        let (summary, value, _) = self.call_noted(tool, arguments).await;
+        (summary, value)
+    }
+
+    /// Like `call`, with the note about the settings, if there is one.
+    async fn call_noted(
+        &self,
+        tool: &'static str,
+        arguments: Value,
+    ) -> (String, Value, Option<String>) {
         let arguments = arguments.as_object().unwrap().clone();
         let params = CallToolRequestParams::new(tool).with_arguments(arguments);
         let result = self.client.call_tool(params).await.unwrap();
         let text = |i: usize| result.content[i].as_text().unwrap().text.clone();
+        let note = |i: usize| (result.content.len() > i).then(|| text(i));
         if result.is_error == Some(true) {
-            return ("error".to_owned(), serde_json::from_str(&text(0)).unwrap());
+            let error = serde_json::from_str(&text(0)).unwrap();
+            return ("error".to_owned(), error, note(1));
         }
         let value = result.structured_content.clone().unwrap();
         assert_eq!(serde_json::from_str::<Value>(&text(1)).unwrap(), value);
-        (text(0), value)
+        (text(0), value, note(2))
     }
 }
 
@@ -205,5 +225,30 @@ async fn finds_the_earliest() {
     assert_eq!(
         (&*summary, &error["status"]),
         ("error", &json!("invalid_input"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn applies_the_settings_of_the_user() {
+    let settings = "insurance = 'public'\nlanguages = ['en']\nplace = 'Musterstadt'\n";
+    let session = Session::with("", settings).await;
+    let query = json!({ "speciality": "Zahnarzt" });
+    let (_, found, note) = session.call_noted("doctolib_earliest", query).await;
+    assert_eq!(found["insurance"], "public");
+    let expected = "from your settings: place Musterstadt; languages en; insurance public";
+    assert_eq!(note.as_deref(), Some(expected));
+
+    // The call wins.
+    let query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt", "languages": [] });
+    let (_, _, note) = session.call_noted("doctolib_search", query).await;
+    assert_eq!(note, None);
+
+    // An error names them too.
+    let query = json!({ "url": "/x/erika-muster", "reason": "Beratung" });
+    let (_, error, note) = session.call_noted("doctolib_slots", query).await;
+    assert_eq!(error["status"], "unknown_reason");
+    assert_eq!(
+        note.as_deref(),
+        Some("from your settings: insurance public")
     );
 }

@@ -33,6 +33,13 @@ password:
 - `doctolib logout` removes it from the keychain. If it got into wrong hands,
   sign out of Doctolib in the browser and change your password.
 
+## Settings
+
+`doctolib config` keeps your settings, like your place and your kind of
+insurance, in a plain file. It never has a password or a cookie. The MCP server
+uses them and names those it used to the model of your client, but has no tool to
+change them.
+
 ## Health data
 
 Your appointments, always those at doctolib.de, are health data. `doctolib` prints them and stores nothing.

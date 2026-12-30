@@ -23,6 +23,7 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
         // No profiles of browsers either.
         .env("HOME", state)
         .env("XDG_STATE_HOME", state)
+        .env("XDG_CONFIG_HOME", state.join("config"))
         .env("DOCTOLIB_BASE_URL", url)
         .env("DOCTOLIB_GEOCODER_URL", url)
         // Tests never touch the keychain of the machine.
@@ -98,6 +99,47 @@ fn completes_in_the_shell() {
         .unwrap();
     let words = String::from_utf8(output.stdout).unwrap();
     assert!(words.contains("earliest"), "{words}");
+}
+
+#[test]
+fn keeps_settings() {
+    let state = tempfile::tempdir().unwrap();
+    let doctolib = |args: &[&str]| {
+        let mut command = command(state.path(), "http://127.0.0.1:1", args);
+        let output = command.output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let (path, _) = doctolib(&["config", "path"]);
+    let file = state.path().join("config/doctolib/config.toml");
+    assert_eq!(path.trim_end(), file.display().to_string());
+    doctolib(&["config", "set", "country", "fr"]);
+    doctolib(&["config", "set", "insurance", "private"]);
+    doctolib(&["config", "set", "output", "text"]);
+    let (shown, _) = doctolib(&["config"]);
+    assert!(shown.starts_with("country    fr  (file)\n"), "{shown}");
+
+    // Germany has insurances, and the option for the country wins.
+    let slots = ["--country", "de", "slots", "/x/erika-muster"];
+    let (_, error) = doctolib(&slots);
+    let note = "from your settings: insurance private\n";
+    assert!(error.starts_with(note), "{error}");
+    // France has none.
+    let (_, error) = doctolib(&slots[2..]);
+    assert!(error.starts_with("error: "), "{error}");
+    let ignored = ["-o", "text", "--no-config", "slots", "/x/erika-muster"];
+    let (_, error) = doctolib(&ignored);
+    assert!(error.starts_with("error: "), "{error}");
+    let (_, error) = doctolib(&["earliest", "dentiste"]);
+    assert!(error.contains("the place is missing"), "{error}");
+
+    // A broken file can still be found, and nothing ignores it.
+    std::fs::write(&file, "country = 'at'").unwrap();
+    assert_eq!(doctolib(&["config", "path"]).0, path);
+    for args in [&["config"][..], &["-o", "text", "keywords", "x"]] {
+        let (_, error) = doctolib(args);
+        assert!(error.contains("is not a valid configuration"), "{error}");
+    }
 }
 
 #[test]

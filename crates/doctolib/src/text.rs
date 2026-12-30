@@ -138,6 +138,10 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
         None => total.to_string(),
     };
     writeln!(out, "{speciality}, {place}: checked {checked} of {who}")?;
+    if let Some(insurance) = result.insurance {
+        let (count, name) = (result.not_insured, insurance.name());
+        writeln!(out, "only for {name} insurance: {count} left out")?;
+    }
     if !result.complete {
         let hint = "others can have earlier appointments, check more with --check";
         writeln!(out, "{hint}")?;
@@ -420,6 +424,8 @@ mod tests {
             checked: 10,
             total: 20,
             within: None,
+            insurance: None,
+            not_insured: 0,
             complete: false,
             appointments: vec![Appointment {
                 time: "2027-01-21T13:30:00.000+01:00".into(),
@@ -435,8 +441,11 @@ mod tests {
         assert!(text.ends_with("--check\nno free appointments\n"), "{text}");
         result.complete = true;
         result.within = Some(3);
+        result.insurance = Some(doctolib_core::Insurance::Public);
+        result.not_insured = 2;
         let text = printed(|out| earliest(&result, out));
-        let expected = "checked 10 of 20 with an appointment within 3 days\nno free appointments\n";
+        let expected = "checked 10 of 20 with an appointment within 3 days\n\
+                        only for public insurance: 2 left out\nno free appointments\n";
         assert!(text.ends_with(expected), "{text}");
     }
 

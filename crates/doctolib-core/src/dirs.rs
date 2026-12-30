@@ -1,6 +1,8 @@
-//! Where `doctolib` keeps its state, like the times of its requests: on Linux
-//! and macOS in `~/.local/state/doctolib` or below `$XDG_STATE_HOME`, on
-//! Windows below `%LOCALAPPDATA%`.
+//! Where `doctolib` keeps its files. On Linux and macOS, the configuration is
+//! in `~/.config/doctolib` or below `$XDG_CONFIG_HOME`, and the state, like the
+//! times of the requests, in `~/.local/state/doctolib` or below
+//! `$XDG_STATE_HOME`. On Windows, they are below `%APPDATA%` and
+//! `%LOCALAPPDATA%`.
 
 #[cfg(not(windows))]
 use std::ffi::OsString;
@@ -9,6 +11,26 @@ use std::path::Path;
 use std::path::PathBuf;
 
 const NAME: &str = "doctolib";
+
+/// The directory of the configuration. `None` if the home directory is
+/// unknown.
+#[cfg(not(windows))]
+pub fn config() -> Option<PathBuf> {
+    xdg(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        directories::BaseDirs::new()
+            .map(|dirs| dirs.home_dir().to_owned())
+            .as_deref(),
+        ".config",
+    )
+}
+
+/// The directory of the configuration. `None` if the home directory is
+/// unknown.
+#[cfg(windows)]
+pub fn config() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", NAME).map(|dirs| dirs.config_dir().to_owned())
+}
 
 /// The directory of the state, like the times of the requests. `None` if the home
 /// directory is unknown.
@@ -76,7 +98,8 @@ mod tests {
 
     #[test]
     fn lies_in_its_own_directory() {
-        let dir = state().unwrap();
-        assert!(dir.components().any(|part| part.as_os_str() == NAME));
+        for dir in [config().unwrap(), state().unwrap()] {
+            assert!(dir.components().any(|part| part.as_os_str() == NAME));
+        }
     }
 }
