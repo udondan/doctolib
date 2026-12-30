@@ -26,6 +26,6 @@ pub use client::Client;
 pub use config::Config;
 pub use country::Country;
 pub use error::Error;
-pub use search::{MAX_WITHIN, SECTORS, SearchQuery};
+pub use search::{Gender, MAX_WITHIN, SECTORS, SearchQuery};
 pub use secrets::Keychain;
 pub use slots::{Insurance, SlotsQuery};

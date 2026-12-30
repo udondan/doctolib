@@ -6,7 +6,7 @@ use axum::Json;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
-use doctolib_core::{Client, Country, SearchQuery};
+use doctolib_core::{Client, Country, Gender, SearchQuery};
 use serde_json::{Value, json};
 
 fn answer(parts: &Parts, body: &str) -> Response {
@@ -65,7 +65,7 @@ fn found(body: &Value) -> Value {
     }
     json!({ "total": 41, "healthcareProviders": [
         {
-            "title": "Dr.", "firstName": "Erika", "name": "Muster",
+            "title": "Dr.", "firstName": "Erika", "name": "Muster", "gender": "female",
             "speciality": { "name": "Hautärztin", "slug": "hautarzt" },
             "location": { "address": "Musterweg 1", "zipcode": "12345", "city": "Musterstadt" },
             "languages": ["de", "gb"],
@@ -136,6 +136,25 @@ fn received(server: &Server) -> Vec<(String, String)> {
 
 async fn status(client: &Client, query: &SearchQuery) -> &'static str {
     client.search(query).await.unwrap_err().status()
+}
+
+#[tokio::test]
+async fn filters_by_gender() {
+    let server = Server::start(answer).await;
+    let names = async |gender| {
+        let query = SearchQuery {
+            gender: Some(gender),
+            ..query("Dermatologe")
+        };
+        let page = server.client().search(&query).await.unwrap();
+        // Doctolib counts everybody.
+        assert_eq!((page.total, page.gender), (41, Some(gender)));
+        let names = page.results.into_iter().map(|result| result.name);
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(names(Gender::Female).await, ["Dr. Erika Muster"]);
+    // Nobody knows about the practices.
+    assert_eq!(names(Gender::Male).await, [""; 0]);
 }
 
 #[tokio::test]

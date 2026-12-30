@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use doctolib_core::model::{Appointments, Earliest, Keywords, ProfileDetails, Search, Slots};
-use doctolib_core::{Account, Client, Country, Error, Insurance, SearchQuery, SlotsQuery};
+use doctolib_core::{Account, Client, Country, Error, Gender, Insurance, SearchQuery, SlotsQuery};
 use jiff::civil::Date;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::schema_for_output;
@@ -97,6 +97,10 @@ struct SearchParams {
     sectors: Option<Vec<String>>,
     /// Only who has a free appointment within this many days, 1 to 60.
     within: Option<u32>,
+    /// Only practitioners of this gender: `female` or `male`. Leaves out
+    /// practices, and whom Doctolib names no gender for. Use it only if the
+    /// user asks for it.
+    gender: Option<Gender>,
     /// The page of 20 results, from 1.
     #[serde(default = "first_page")]
     page: u32,
@@ -155,6 +159,10 @@ struct EarliestParams {
     sectors: Option<Vec<String>>,
     /// Only who has a free appointment within this many days, 1 to 60.
     within: Option<u32>,
+    /// Only practitioners of this gender: `female` or `male`. Leaves out
+    /// practices, and whom Doctolib names no gender for. Use it only if the
+    /// user asks for it.
+    gender: Option<Gender>,
     /// Only what can be booked with the insurance of the patient: `public`
     /// (gesetzlich) or `private` (privat). Only in Germany. Default: the one
     /// in the settings of the user.
@@ -214,6 +222,7 @@ impl Server {
             speciality: params.speciality,
             telehealth: params.telehealth,
             within: params.within,
+            gender: params.gender,
             page: params.page,
             ..SearchQuery::default()
         };
@@ -250,6 +259,7 @@ impl Server {
             speciality: params.speciality,
             telehealth: params.telehealth,
             within: params.within,
+            gender: params.gender,
             page: 1,
             ..SearchQuery::default()
         };
@@ -302,7 +312,7 @@ impl Server {
 
     #[tool(
         title = "Search practitioners",
-        description = "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. `within` keeps only those with a free appointment soon, but the result does not say when: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
+        description = "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. `within` keeps only those with a free appointment soon, but the result does not say when: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that. With `gender`, a page has only those of its 20 who fit, so read the next pages for more.",
         annotations(
             title = "Search practitioners",
             read_only_hint = true,

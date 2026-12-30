@@ -57,6 +57,10 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
     let place = clean(&result.place.name);
     let (total, page) = (result.total, result.page);
     writeln!(out, "{speciality}, {place}: {total} results, page {page}")?;
+    if let Some(gender) = result.gender {
+        let (count, name) = (result.results.len(), gender.name());
+        writeln!(out, "only {name}: {count} on this page")?;
+    }
     for found in &result.results {
         writeln!(out)?;
         practitioner(found, out)?;
@@ -138,6 +142,9 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
         None => total.to_string(),
     };
     writeln!(out, "{speciality}, {place}: checked {checked} of {who}")?;
+    if let Some(gender) = result.gender {
+        writeln!(out, "only {}, out of these", gender.name())?;
+    }
     if let Some(insurance) = result.insurance {
         let (count, name) = (result.not_insured, insurance.name());
         writeln!(out, "only for {name} insurance: {count} left out")?;
@@ -306,6 +313,7 @@ mod tests {
         SearchResult {
             name: "Dr. Erika Muster".into(),
             speciality: Some("Zahnärztin".into()),
+            gender: Some(doctolib_core::Gender::Female),
             address: street(),
             languages: vec!["de".into(), "en".into()],
             telehealth: false,
@@ -352,6 +360,7 @@ mod tests {
         let empty = SearchResult {
             name: "Praxis Beispiel".into(),
             speciality: None,
+            gender: None,
             address: Address::default(),
             languages: Vec::new(),
             sector: None,
@@ -360,11 +369,12 @@ mod tests {
             url: None,
             ..erika()
         };
-        let result = Search {
+        let mut result = Search {
             speciality: dentist(),
             place: town(),
             total: 2,
             page: 1,
+            gender: None,
             results: vec![erika(), empty],
         };
         assert_eq!(
@@ -376,6 +386,13 @@ mod tests {
              books: Kontrolle, 35 EUR, no new patients\n  \
              https://www.doctolib.de/x\n\
              \nPraxis Beispiel\n  no online booking\n"
+        );
+        result.gender = Some(doctolib_core::Gender::Female);
+        result.results.pop();
+        let text = printed(|out| search(&result, out));
+        assert!(
+            text.contains("page 1\nonly female: 1 on this page\n"),
+            "{text}"
         );
     }
 
@@ -424,6 +441,7 @@ mod tests {
             checked: 10,
             total: 20,
             within: None,
+            gender: None,
             insurance: None,
             not_insured: 0,
             complete: false,
@@ -441,10 +459,12 @@ mod tests {
         assert!(text.ends_with("--check\nno free appointments\n"), "{text}");
         result.complete = true;
         result.within = Some(3);
+        result.gender = Some(doctolib_core::Gender::Male);
         result.insurance = Some(doctolib_core::Insurance::Public);
         result.not_insured = 2;
         let text = printed(|out| earliest(&result, out));
         let expected = "checked 10 of 20 with an appointment within 3 days\n\
+                        only male, out of these\n\
                         only for public insurance: 2 left out\nno free appointments\n";
         assert!(text.ends_with(expected), "{text}");
     }

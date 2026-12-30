@@ -148,6 +148,14 @@
             }
           ]
         },
+        "Gender": {
+          "description": "The gender of a practitioner, as Doctolib names it.",
+          "enum": [
+            "female",
+            "male"
+          ],
+          "type": "string"
+        },
         "Insurance": {
           "description": "The kind of insurance of the patient.",
           "enum": [
@@ -183,6 +191,17 @@
             "string",
             "null"
           ]
+        },
+        "gender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gender"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
         },
         "insurance": {
           "anyOf": [
@@ -321,6 +340,14 @@
           ],
           "type": "object"
         },
+        "Gender": {
+          "description": "The gender of a practitioner, as Doctolib names it.",
+          "enum": [
+            "female",
+            "male"
+          ],
+          "type": "string"
+        },
         "Insurance": {
           "description": "The kind of insurance of the patient.",
           "enum": [
@@ -454,6 +481,17 @@
             "address": {
               "$ref": "#/$defs/Address"
             },
+            "gender": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Gender"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The gender of the practitioner. `None` for a practice, or if Doctolib\ndoes not say."
+            },
             "languages": {
               "description": "Codes like `de`.",
               "items": {
@@ -512,6 +550,7 @@
           "required": [
             "name",
             "speciality",
+            "gender",
             "address",
             "languages",
             "sector",
@@ -541,6 +580,17 @@
         "complete": {
           "description": "Whether everybody who can have the earliest appointment was checked.\nIf not, somebody else can have an earlier one.",
           "type": "boolean"
+        },
+        "gender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gender"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The gender that was asked for. Doctolib does not filter by it, so\n`total` counts everybody."
         },
         "insurance": {
           "anyOf": [
@@ -587,6 +637,7 @@
         "checked",
         "total",
         "within",
+        "gender",
         "insurance",
         "not_insured",
         "complete",
@@ -950,7 +1001,7 @@
   {
     "name": "doctolib_search",
     "title": "Search practitioners",
-    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. `within` keeps only those with a free appointment soon, but the result does not say when: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that.",
+    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. `within` keeps only those with a free appointment soon, but the result does not say when: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that. With `gender`, a page has only those of its 20 who fit, so read the next pages for more.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -972,6 +1023,14 @@
               "type": "string"
             }
           ]
+        },
+        "Gender": {
+          "description": "The gender of a practitioner, as Doctolib names it.",
+          "enum": [
+            "female",
+            "male"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -986,6 +1045,17 @@
             }
           ],
           "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
+        },
+        "gender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gender"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
         },
         "languages": {
           "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
@@ -1102,6 +1172,14 @@
             "east"
           ],
           "type": "object"
+        },
+        "Gender": {
+          "description": "The gender of a practitioner, as Doctolib names it.",
+          "enum": [
+            "female",
+            "male"
+          ],
+          "type": "string"
         },
         "Keyword": {
           "description": "A speciality, like dentists.",
@@ -1228,6 +1306,17 @@
             "address": {
               "$ref": "#/$defs/Address"
             },
+            "gender": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Gender"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The gender of the practitioner. `None` for a practice, or if Doctolib\ndoes not say."
+            },
             "languages": {
               "description": "Codes like `de`.",
               "items": {
@@ -1286,6 +1375,7 @@
           "required": [
             "name",
             "speciality",
+            "gender",
             "address",
             "languages",
             "sector",
@@ -1299,6 +1389,17 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "gender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gender"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The gender that was asked for. Doctolib does not filter by it, so\n`total` counts everybody, and `results` has only those of this page\nwho fit."
+        },
         "page": {
           "description": "The number of the page, from 1.",
           "format": "uint32",
@@ -1330,6 +1431,7 @@
         "place",
         "total",
         "page",
+        "gender",
         "results"
       ],
       "type": "object"

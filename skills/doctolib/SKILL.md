@@ -37,6 +37,9 @@ Always pass `-o json` for results you parse.
 - `earliest` starts with practitioners who have an appointment soon. It checks 10,
   with `--check` up to 50. If `complete` is false,
   somebody else can have an earlier appointment: tell the user.
+- `--gender female` or `male` filters `search` and `earliest`, if the user asks for
+  it. It leaves out practices, and whom Doctolib names no gender for. `search` shows
+  only those of a page who fit, so read more pages.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
 - `slots` takes `--from` and `--days` (1 to 15). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are

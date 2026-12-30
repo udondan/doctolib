@@ -5,7 +5,7 @@ use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Insurance;
+use crate::{Gender, Insurance};
 
 /// What a text can be searched with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -70,6 +70,10 @@ pub struct Search {
     pub total: u64,
     /// The number of the page, from 1.
     pub page: u32,
+    /// The gender that was asked for. Doctolib does not filter by it, so
+    /// `total` counts everybody, and `results` has only those of this page
+    /// who fit.
+    pub gender: Option<Gender>,
     pub results: Vec<SearchResult>,
 }
 
@@ -79,6 +83,9 @@ pub struct SearchResult {
     /// The name, with title and first name.
     pub name: String,
     pub speciality: Option<String>,
+    /// The gender of the practitioner. `None` for a practice, or if Doctolib
+    /// does not say.
+    pub gender: Option<Gender>,
     pub address: Address,
     /// Codes like `de`.
     pub languages: Vec<String>,
@@ -202,6 +209,9 @@ pub struct Earliest {
     /// `within` days, or all if that is `null`.
     pub total: u64,
     pub within: Option<u32>,
+    /// The gender that was asked for. Doctolib does not filter by it, so
+    /// `total` counts everybody.
+    pub gender: Option<Gender>,
     /// The insurance the appointments can be booked with, if one was asked
     /// for.
     pub insurance: Option<Insurance>,

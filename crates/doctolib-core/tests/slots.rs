@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use common::Server;
-use doctolib_core::{Client, Country, Error, Insurance, SearchQuery, SlotsQuery};
+use doctolib_core::{Client, Country, Error, Gender, Insurance, SearchQuery, SlotsQuery};
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
 
@@ -71,7 +71,8 @@ fn soon(days: i64) -> Value {
 
 fn provider(id: u64) -> Value {
     json!({
-        "name": format!("Praxis {id}"), "references": { "practiceId": 3 },
+        "name": format!("Praxis {id}"), "gender": if id == 1 { "male" } else { "female" },
+        "references": { "practiceId": 3 },
         "link": format!("/x/praxis-{id}"),
         "matchedVisitMotive": { "visitMotiveId": id, "name": "Kontrolle", "agendaIds": [id] },
     })
@@ -320,6 +321,26 @@ async fn starts_with_those_who_have_an_appointment_soon() {
         let error = client.earliest(&query, 1, None, None).await.unwrap_err();
         assert_eq!(error.status(), "invalid_input");
     }
+}
+
+#[tokio::test]
+async fn reads_on_until_enough_have_the_gender() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let mut query = dentists();
+    query.gender = Some(Gender::Male);
+    // Only a woman has an appointment within 3 days. The man is in the next
+    // window, and nobody else can be earlier.
+    let found = client.earliest(&query, 1, None, None).await.unwrap();
+    let names = found.appointments.iter().map(|a| &*a.practitioner.name);
+    assert_eq!(names.collect::<Vec<_>>(), ["Praxis 1"]);
+    assert_eq!(found.gender, Some(Gender::Male));
+    assert_eq!((found.checked, found.within), (1, Some(14)));
+
+    // The second page has two more women.
+    query.gender = Some(Gender::Female);
+    let found = client.earliest(&query, 2, Some(FAR), None).await.unwrap();
+    assert_eq!(found.checked, 2);
 }
 
 #[tokio::test]
