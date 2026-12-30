@@ -13,8 +13,10 @@ use crate::{Client, Country, Error};
 
 const PATH: &str = "/availabilities.json";
 
-/// The days Doctolib shows at once.
-const DAYS: std::ops::RangeInclusive<u32> = 1..=15;
+/// The most days to list, about as far ahead as Doctolib takes bookings.
+pub const MAX_DAYS: u32 = 180;
+/// The most days Doctolib shows at once.
+const WINDOW: u32 = 15;
 /// The least number of days it accepts.
 const MIN_DAYS: u32 = 2;
 
@@ -58,7 +60,7 @@ pub struct SlotsQuery {
     pub new_patient: bool,
     /// The first day. Default today.
     pub from: Option<Date>,
-    /// The number of days, 1 to 15.
+    /// The number of days, 1 to [`MAX_DAYS`]. Each 15 need a request.
     pub days: u32,
 }
 
@@ -213,8 +215,9 @@ impl Client {
 
     /// The free appointments of a profile.
     pub async fn slots(&self, query: &SlotsQuery) -> Result<Slots, Error> {
-        if !DAYS.contains(&query.days) {
-            return Err(Error::InvalidInput("the days must be 1 to 15".to_owned()));
+        if !(1..=MAX_DAYS).contains(&query.days) {
+            let message = format!("the days must be 1 to {MAX_DAYS}");
+            return Err(Error::InvalidInput(message));
         }
         self.check_insurance(query.insurance)?;
         let profile = self.profile(&query.url).await?;
@@ -241,12 +244,7 @@ impl Client {
             insurance: query.insurance,
         };
         let from = query.from.unwrap_or_else(|| self.today());
-        let answer = self.availabilities(&calendars, from, query.days).await?;
-        let mut days = answer.availabilities.into_iter();
-        let slots = days.by_ref().take(query.days as usize);
-        let slots = slots.flat_map(|day| day.slots).map(Slot::time).collect();
-        // For a single day, Doctolib answers with the next one as well.
-        let later = days.flat_map(|day| day.slots).map(Slot::time).next();
+        let (slots, next_slot, not_yet_open) = self.windows(&calendars, from, query.days).await?;
         Ok(Slots {
             visit_reason: ReasonName {
                 id: reason.id,
@@ -256,9 +254,47 @@ impl Client {
             from,
             days: query.days,
             slots,
-            next_slot: later.or(answer.next_slot),
-            not_yet_open: answer.reason.as_deref() == Some("not_opened_availability"),
+            next_slot,
+            not_yet_open,
             url: profile.url.clone(),
         })
+    }
+
+    /// The free times on these days, the first one after them if Doctolib
+    /// names it, and whether nothing is free since the practice has not opened
+    /// the days yet. Asks for as many days at once as Doctolib shows.
+    async fn windows(
+        &self,
+        calendars: &Calendars<'_>,
+        from: Date,
+        days: u32,
+    ) -> Result<(Vec<String>, Option<String>, bool), Error> {
+        let end = from.saturating_add(jiff::Span::new().days(days));
+        let mut slots = Vec::new();
+        let mut start = from;
+        loop {
+            let left = start.until(end).map_or(0, |left| left.get_days());
+            let left = u32::try_from(left).unwrap_or(0).min(WINDOW);
+            let answer = self.availabilities(calendars, start, left).await?;
+            let mut found = answer.availabilities.into_iter();
+            let before = slots.len();
+            let shown = found.by_ref().take(left as usize);
+            slots.extend(shown.flat_map(|day| day.slots).map(Slot::time));
+            // For a single day, Doctolib answers with the next one as well.
+            let later = found.flat_map(|day| day.slots).map(Slot::time).next();
+            let next = later.or(answer.next_slot);
+            let closed = answer.reason.as_deref() == Some("not_opened_availability");
+
+            start = start.saturating_add(jiff::Span::new().days(left));
+            if slots.len() == before {
+                // The days until the next time are empty.
+                let day = next.as_ref().and_then(|next| next.get(..10)?.parse().ok());
+                start = start.max(day.unwrap_or(start));
+            }
+            if start >= end || closed {
+                let not_yet_open = closed && slots.is_empty();
+                return Ok((slots, next, not_yet_open));
+            }
+        }
     }
 }

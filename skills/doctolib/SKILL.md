@@ -55,7 +55,7 @@ Always pass `-o json` for results you parse.
 - `--radius 10` limits `search` and `earliest` to 10 km around the place, and `distance`
   in each result says how far it is in km. Without it, results can be far outside a town.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
-- `slots` takes `--from` and `--days` (1 to 15). Quote the url, it contains a `?`.
+- `slots` takes `--from` and `--days` (1 to 180, about a second for each 15 days). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are
   several kinds of appointments, and lists them as `candidates`.
 - `not_yet_open` means that the days are not open for booking yet, not that
