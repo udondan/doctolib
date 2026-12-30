@@ -250,6 +250,16 @@ async fn searches_and_shows_profiles() {
     let args = [&args[..], &["--no-block"]].concat();
     let output = run(command(state.path(), &url, &args)).await;
     assert_eq!(output.stdout, b"Zahnarzt, Musterstadt: 0 results, page 1\n");
+    let args = [
+        "-o",
+        "text",
+        "watch",
+        "add",
+        "Zahnarzt / Zahnmedizin",
+        "Musterstadt",
+    ];
+    let output = run(command(state.path(), &url, &args)).await;
+    assert!(output.stdout.starts_with(b"Saved as 1: Zahnarzt"));
     let args = ["-o", "text", "earliest", "Zahnarzt", "Musterstadt"];
     let output = run(command(state.path(), &url, &args)).await;
     let printed = String::from_utf8(output.stdout).unwrap();
@@ -493,6 +503,60 @@ async fn keeps_a_blocklist() {
     assert!(error.contains("is not valid"), "{error}");
     let (shown, _) = doctolib(&["profile", page]).await;
     assert!(shown.starts_with("Praxis Muster\n"), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prints_only_what_is_new() {
+    let (url, _) = practice(false, false).await;
+    let state = tempfile::tempdir().unwrap();
+    let doctolib = async |url: &str, args: &[&str]| {
+        let args = [&["-o", "text", "watch"], args].concat();
+        let output = run(command(state.path(), url, &args)).await;
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let page = "/x/praxis-muster";
+    let title = "Praxis Muster, Kontrolle";
+    let none = ("No saved searches.\n".to_owned(), String::new());
+    assert_eq!(doctolib(&url, &[]).await, none);
+    let args = [
+        "add",
+        page,
+        "--reason",
+        "Kontrolle",
+        "--until",
+        "2099-12-31",
+    ];
+    let (saved, error) = doctolib(&url, &args).await;
+    assert_eq!(saved, format!("Saved as 1: {title}\n"), "{error}");
+    let (list, _) = doctolib(&url, &["list"]).await;
+    assert_eq!(list, format!("1  {title}, until 2099-12-31\n"));
+
+    let (new, _) = doctolib(&url, &["check"]).await;
+    let expected = format!("1  {title}: 1 new\n  2099-01-20 09:00  {title}\n    {url}{page}\n");
+    assert_eq!(new, expected);
+    // Nothing at all, so that cron sends no mail.
+    let nothing = (String::new(), String::new());
+    assert_eq!(doctolib(&url, &["check", "1"]).await, nothing);
+    let (failed, error) = doctolib("http://127.0.0.1:1", &["check"]).await;
+    assert!(
+        failed.starts_with(&format!("1  {title}: Doctolib is unavailable")),
+        "{failed}"
+    );
+    assert!(error.contains("not every saved search"), "{error}");
+
+    let (removed, _) = doctolib(&url, &["remove", "1"]).await;
+    assert_eq!(removed, format!("Removed 1: {title}\n"));
+    for args in [&["remove", "1"][..], &["check", "1"]] {
+        let (_, error) = doctolib(&url, args).await;
+        assert!(error.contains("there is no saved search 1"), "{error}");
+    }
+    let (_, error) = doctolib(&url, &["add", page, "Musterstadt"]).await;
+    assert!(error.contains("a profile takes no place"), "{error}");
+    let file = state.path().join("doctolib/watches.json");
+    std::fs::write(file, "nonsense").unwrap();
+    let (_, error) = doctolib(&url, &[]).await;
+    assert!(error.contains("is not valid"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

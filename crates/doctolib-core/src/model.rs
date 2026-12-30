@@ -295,6 +295,10 @@ pub struct Earliest {
     /// were asked for. Somebody without a result can have a fitting one later.
     #[schemars(with = "Option<String>")]
     pub until: Option<Date>,
+    /// How far away the farthest one is that was checked, if not everybody was.
+    /// Somebody farther away can be missing for that reason alone.
+    #[serde(skip)]
+    pub reach: Option<f64>,
     /// How many of the checked are left out, since they have no such kind of
     /// appointment, or none for that insurance or for new patients.
     pub left_out: usize,
@@ -401,13 +405,14 @@ pub struct SignedIn {
 }
 
 /// An error for machines.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ErrorBody {
     pub error: String,
     /// A stable name of the kind of error, like `blocked`.
     pub status: String,
     /// When requests are allowed again, if the error is about that.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
     pub retry_after: Option<Timestamp>,
     /// What fits, if the error is about a choice.
     #[serde(skip_serializing_if = "Vec::is_empty")]

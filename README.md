@@ -102,6 +102,35 @@ cannot search by time, so it checks practitioners in the order of the search.
 `slots` lists 7 days, or up to 180 with `--days`, which takes about a second for each
 15 days. Times are in the local time of the practice.
 
+## Saved searches
+
+When nothing fits now, somebody else may cancel. Save the search, and `check` tells what is
+new since the last time:
+
+```sh
+doctolib watch add Hautarzt --reason Sprechstunde --new --after 16:00 --until 2027-02-15
+doctolib watch add https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster --reason Kontrolle
+doctolib watch                  # lists them
+doctolib watch check            # searches once, and prints only new appointments
+doctolib watch remove 1
+```
+
+`watch add` takes the options of `earliest`, or the address of a profile. The first check
+prints everything it finds. An appointment that was gone and is free again counts as new.
+For a search, it is the first appointment of each practitioner, if that is new or earlier
+than before. It checks the 10 nearest who have one in the next 60 days, more with
+`--check`.
+
+`doctolib` does not run in the background. To check regularly, use cron or an agent; no
+sign-in is needed. When nothing is new, the text output is empty, so cron sends no mail:
+
+```crontab
+*/30 8-20 * * * doctolib -o text watch check
+```
+
+A check of 10 practitioners needs about 12 to 25 requests of the 2000 per day that
+`doctolib` sends at most, see [Output and limits](#output-and-limits). A profile needs about 5.
+
 ## Blocklist
 
 Some practices come up in every search and never fit, like those that offer nothing for

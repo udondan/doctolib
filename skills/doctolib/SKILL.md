@@ -21,6 +21,7 @@ Always pass `-o json` for results you parse.
 | When is one free?                                | `doctolib slots <url> --reason <kind>`        |
 | What is a speciality called, where is Dr. X?     | `doctolib keywords <text>`                    |
 | Which appointments does the user have?           | `doctolib appointments`                       |
+| Is something new free since last time?           | `doctolib watch check`                        |
 | Hide a practice from all searches                | `doctolib block <url> --note "<why>"`         |
 | Book one of the free times                       | `doctolib book <url> "<time>"`                |
 | Cancel an appointment                            | `doctolib cancel "<time>"`                     |
@@ -56,6 +57,10 @@ Always pass `-o json` for results you parse.
   in each result says how far it is in km. Without it, results can be far outside a town.
 - `--after 17:00`, `--before 12:00` and `--weekday mon,fri` keep only times that fit, for
   `slots` and `earliest`. `earliest` then looks for 60 days, until the day in `until`.
+- `doctolib watch add` saves a search with the options of `earliest`, or the url of a
+  profile. `doctolib watch check` searches once and returns only what is `new`. Nothing
+  runs in the background, so call it from time to time, and not more often than every 30
+  minutes: a search needs up to 25 of the 2000 requests per day.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.
 - `slots` takes `--from` and `--days` (1 to 180, about a second for each 15 days). Quote the url, it contains a `?`.
 - Without `--reason`, `slots` fails with `ambiguous_reason` if there are

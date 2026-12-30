@@ -52,7 +52,8 @@ impl Gender {
 }
 
 /// What to search.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchQuery {
     /// A speciality, by its name or its slug.
     pub speciality: String,
@@ -74,6 +75,7 @@ pub struct SearchQuery {
     /// [`MAX_RADIUS`]. Leaves out whom Doctolib names no location for.
     pub radius: Option<u32>,
     /// Leaves out these profiles, by [`crate::profile_slug`].
+    #[serde(skip)]
     pub blocked: Vec<String>,
     /// The page, from 1.
     pub page: u32,

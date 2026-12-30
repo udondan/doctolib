@@ -290,6 +290,8 @@ async fn finds_the_earliest_appointments() {
         .await
         .unwrap();
     assert_eq!((found.total, found.checked), (9, 3));
+    // The third one is nowhere.
+    assert_eq!(found.reach, Some(22.2));
     let shown = found.appointments.iter();
     let shown: Vec<_> = shown
         .map(|a| (&*a.practitioner.name, &a.time[..10]))

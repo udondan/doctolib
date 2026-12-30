@@ -73,6 +73,10 @@ The blocklist is a plain file in the same directory, with the names of the profi
 notes. It is never sent to Doctolib. The MCP server can change it, and passes its
 entries to the model of your client.
 
+Saved searches are a plain file with the times of the requests, in
+`~/.local/state/doctolib`. They have the specialities and places that you look for, and
+what was free at the last check. The MCP server can read and change them.
+
 ## Health data
 
 Your appointments, always those at doctolib.de, are health data. `doctolib` prints them and stores nothing.

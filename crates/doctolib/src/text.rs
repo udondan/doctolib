@@ -1,6 +1,7 @@
 //! The results as text for a terminal.
 
 mod booking;
+mod watch;
 
 use std::io::Write;
 
@@ -14,6 +15,7 @@ use doctolib_core::{Hours, Insurance};
 use jiff::civil::Time;
 
 pub(crate) use booking::{appointments, booked, canceled, own, plan};
+pub(crate) use watch::{news, removed, saved, watches};
 
 /// `text` without control characters, so that a text from Doctolib cannot
 /// move the cursor or change the terminal.
@@ -379,7 +381,7 @@ mod tests {
         assert_eq!(out, b"No results.\n");
     }
 
-    fn printed(write: impl FnOnce(&mut Vec<u8>) -> anyhow::Result<()>) -> String {
+    pub(super) fn printed(write: impl FnOnce(&mut Vec<u8>) -> anyhow::Result<()>) -> String {
         let mut out = Vec::new();
         write(&mut out).unwrap();
         String::from_utf8(out).unwrap()
@@ -563,6 +565,7 @@ mod tests {
             reasons: Vec::new(),
             hours: None,
             until: None,
+            reach: None,
             left_out: 0,
             blocked: 0,
             complete: false,

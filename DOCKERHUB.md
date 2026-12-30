@@ -58,6 +58,7 @@ For Claude Desktop, add the server to `claude_desktop_config.json`:
 | `doctolib_book` | Books an appointment, if you allow it |
 | `doctolib_cancel` | Cancels an appointment, if you allow it |
 | `doctolib_block`, `doctolib_unblock`, `doctolib_blocklist` | The practitioners and practices to leave out |
+| `doctolib_watch`, `doctolib_check_watches`, `doctolib_watches`, `doctolib_unwatch` | Saved searches, and what is new in them |
 | `doctolib_login` | Signs in again, on macOS only and not in a container |
 
 A container has no keychain. For your own appointments, pass the cookie `KEYCLOAK_IDENTITY` of your browser in
