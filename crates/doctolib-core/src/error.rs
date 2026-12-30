@@ -12,6 +12,14 @@ pub enum Error {
     /// Input that cannot be used, found before any request.
     #[error("{0}")]
     InvalidInput(String),
+    /// Nobody is signed in, or the sign-in has ended.
+    #[error(
+        "not signed in to Doctolib, or no longer: run `doctolib login`, or replace DOCTOLIB_SESSION if it is set"
+    )]
+    LoginRequired,
+    /// The keychain of the operating system failed.
+    #[error("the keychain failed: {0}")]
+    Keychain(#[from] keyring_core::Error),
     /// Several kinds of appointments fit.
     #[error("several kinds of appointments fit, choose one of: {}", candidates.join("; "))]
     AmbiguousReason { candidates: Vec<String> },
@@ -60,6 +68,8 @@ impl Error {
     pub fn status(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
+            Self::LoginRequired => "login_required",
+            Self::Keychain(_) => "keychain_error",
             Self::AmbiguousReason { .. } => "ambiguous_reason",
             Self::UnknownReason { .. } => "unknown_reason",
             Self::Blocked { .. } => "blocked",
@@ -135,6 +145,16 @@ mod tests {
             reason: "no JSON".into(),
         };
         for (error, status, message) in [
+            (
+                Error::LoginRequired,
+                "login_required",
+                "not signed in to Doctolib, or no longer: run `doctolib login`, or replace DOCTOLIB_SESSION if it is set",
+            ),
+            (
+                Error::Keychain(keyring_core::Error::NoEntry),
+                "keychain_error",
+                "the keychain failed: No matching credential found",
+            ),
             (
                 Error::InvalidInput("empty".into()),
                 "invalid_input",

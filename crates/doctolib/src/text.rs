@@ -2,8 +2,10 @@
 
 use std::io::Write;
 
+use crate::account::SignedOut;
 use doctolib_core::model::{
-    Address, Earliest, ErrorBody, Keywords, ProfileDetails, Search, SearchResult, Slots,
+    Address, Appointments, Earliest, ErrorBody, Keywords, OwnAppointment, ProfileDetails, Search,
+    SearchResult, SignedIn, Slots,
 };
 
 /// `text` without control characters, so that a text from Doctolib cannot
@@ -126,6 +128,63 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     if result.appointments.is_empty() {
         writeln!(out, "no free appointments")?;
     }
+    Ok(())
+}
+
+pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyhow::Result<()> {
+    let lists = [
+        ("confirmed", &result.confirmed),
+        ("pending", &result.pending),
+        ("past", &result.past),
+    ];
+    for (title, list) in lists.iter().filter(|(_, list)| !list.is_empty()) {
+        writeln!(out, "{title}:")?;
+        for found in *list {
+            own(found, out)?;
+        }
+    }
+    if lists.iter().all(|(_, list)| list.is_empty()) {
+        writeln!(out, "no appointments")?;
+    }
+    if result.more {
+        writeln!(out, "Doctolib has more appointments than these")?;
+    }
+    Ok(())
+}
+
+fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
+    let canceled = if found.canceled { ", canceled" } else { "" };
+    writeln!(out, "\n  {}{canceled}", minute(&found.start))?;
+    let who = join(&[Some(&found.practitioner), found.speciality.as_deref()]);
+    writeln!(out, "  {who}")?;
+    for (label, value) in [
+        ("substitute: ", &found.substitute),
+        ("", &found.visit_reason),
+        ("for ", &found.patient),
+        ("", &found.url),
+    ] {
+        if let Some(value) = value {
+            writeln!(out, "    {label}{}", clean(value))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn signed_in(result: &SignedIn, out: &mut impl Write) -> anyhow::Result<()> {
+    match result.until {
+        Some(until) => writeln!(out, "signed in, at least until {until}")?,
+        None => writeln!(out, "signed in")?,
+    }
+    Ok(())
+}
+
+pub(crate) fn signed_out(result: &SignedOut, out: &mut impl Write) -> anyhow::Result<()> {
+    let text = if result.removed {
+        "removed the sign-in from the keychain"
+    } else {
+        "nobody was signed in"
+    };
+    writeln!(out, "{text}")?;
     Ok(())
 }
 
@@ -369,5 +428,48 @@ mod tests {
              Praxis Muster, Musterweg 1, 12345 Musterstadt\n\
              \nbookable online:\n  1  Kontrolle [private, public]\n"
         );
+    }
+
+    #[test]
+    fn prints_own_appointments() {
+        let full = OwnAppointment {
+            start: "2027-01-21T13:30:00.000+01:00".into(),
+            end: None,
+            practitioner: "Dr. Erika Muster".into(),
+            speciality: Some("Zahnärztin".into()),
+            substitute: Some("Dr. Max Beispiel".into()),
+            visit_reason: Some("Kontrolle".into()),
+            patient: Some("Mia Muster".into()),
+            canceled: true,
+            url: Some("https://www.doctolib.de/x".into()),
+        };
+        let mut result = Appointments {
+            confirmed: vec![full],
+            pending: Vec::new(),
+            past: Vec::new(),
+            more: true,
+        };
+        assert_eq!(
+            printed(|out| appointments(&result, out)),
+            "confirmed:\n\n  2027-01-21 13:30, canceled\n  Dr. Erika Muster, Zahnärztin\n    \
+             substitute: Dr. Max Beispiel\n    Kontrolle\n    for Mia Muster\n    \
+             https://www.doctolib.de/x\nDoctolib has more appointments than these\n"
+        );
+        result.confirmed.clear();
+        result.more = false;
+        let text = printed(|out| appointments(&result, out));
+        assert_eq!(text, "no appointments\n");
+    }
+
+    #[test]
+    fn prints_the_sign_in() {
+        let until = |until| printed(|out| signed_in(&SignedIn { until }, out));
+        assert_eq!(until(None), "signed in\n");
+        let end = "2027-01-29T00:00:00Z".parse().unwrap();
+        let expected = "signed in, at least until 2027-01-29T00:00:00Z\n";
+        assert_eq!(until(Some(end)), expected);
+        let out = |removed| printed(|out| signed_out(&SignedOut { removed }, out));
+        assert_eq!(out(true), "removed the sign-in from the keychain\n");
+        assert_eq!(out(false), "nobody was signed in\n");
     }
 }

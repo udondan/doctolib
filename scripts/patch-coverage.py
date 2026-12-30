@@ -19,7 +19,7 @@ from pathlib import Path
 GIT = shutil.which("git") or "git"
 
 # The same files as `ignore` in codecov.yml.
-IGNORED: set[str] = set()
+IGNORED = {"crates/doctolib-core/src/secrets/platform.rs"}
 
 
 def git(*args):
