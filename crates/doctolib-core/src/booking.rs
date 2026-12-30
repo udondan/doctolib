@@ -278,6 +278,10 @@ impl Account {
             known: order.known,
             born: born.and_then(|born| born.get(..10)?.parse().ok()),
         };
+        // From here on there can be a draft of this order, also if this is
+        // interrupted.
+        let number = RESERVATIONS.fetch_add(1, Ordering::Relaxed);
+        session.held = Some(number);
         let held = self.hold(&mut session, &body, person, &patient, &profile.url);
         let (notices, form) = match held.await {
             Ok(held) => held,
@@ -285,8 +289,6 @@ impl Account {
         };
         let mut places = profile.practices.iter();
         let place = places.find(|place| place.ids.contains(&practice));
-        let number = RESERVATIONS.fetch_add(1, Ordering::Relaxed);
-        session.held = Some(number);
         let body = confirmation(&form, !order.known);
         Ok(Reservation {
             plan: BookingPlan {
@@ -409,8 +411,12 @@ impl Account {
         Ok(None)
     }
 
-    /// Gives a reserved appointment back.
+    /// Gives a reserved appointment back. Leaves a booking alone that is not
+    /// from this account value, like one in the browser.
     pub async fn release(&self) -> Result<(), Error> {
+        if self.session.lock().await.held.is_none() {
+            return Ok(());
+        }
         let mut session = self.ready().await?;
         self.give_back(&mut session).await
     }

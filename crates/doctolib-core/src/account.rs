@@ -294,7 +294,6 @@ impl Account {
         renewed?;
         session.start = Some(Instant::now());
         session.token = None;
-        session.held = None;
         Ok(())
     }
 

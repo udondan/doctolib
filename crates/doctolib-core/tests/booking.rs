@@ -423,10 +423,12 @@ async fn confirms_only_in_the_same_session() {
     let doctolib = Doctolib::start(Case::Fine).await;
     let client = doctolib.server.client();
     let reservation = doctolib.account().reserve(&client, &order()).await;
-    // An account without a session is like one whose session is too old.
-    let result = doctolib.account().confirm(reservation.unwrap()).await;
+    let other = doctolib.account();
+    let result = other.confirm(reservation.unwrap()).await;
     assert_eq!(result.unwrap_err().status(), "invalid_input");
-    assert_eq!(doctolib.state(), (false, false, 0));
+    // It leaves alone what it did not reserve.
+    other.release().await.unwrap();
+    assert_eq!(doctolib.state(), (true, false, 0));
 }
 
 #[tokio::test]
