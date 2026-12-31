@@ -1,6 +1,6 @@
 [package]
 name = "doctolib-core"
-version = "0.1.1"
+version = "1.0.0"
 description = "Unofficial Doctolib client library behind the doctolib CLI and MCP server (not affiliated with Doctolib)"
 readme = "README.md"
 keywords = ["doctolib", "appointments"]

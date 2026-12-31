@@ -3,7 +3,7 @@
   "name": "io.github.udondan/doctolib",
   "title": "Doctolib (unofficial)",
   "description": "Find doctors and available appointments on Doctolib in Germany, France and Italy.",
-  "version": "0.1.1",
+  "version": "1.0.0",
   "repository": {
     "url": "https://github.com/udondan/doctolib",
     "source": "github"
