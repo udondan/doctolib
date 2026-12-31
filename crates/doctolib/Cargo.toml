@@ -1,6 +1,6 @@
 [package]
 name = "doctolib"
-version = "0.1.1"
+version = "1.0.0"
 description = "Unofficial CLI and MCP server for Doctolib (not affiliated with Doctolib)"
 keywords = ["doctolib", "mcp", "cli", "appointments"]
 categories = ["command-line-utilities"]

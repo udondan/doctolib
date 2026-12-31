@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "doctolib"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "doctolib-core"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "apple-native-keyring-store",
  "axum",
