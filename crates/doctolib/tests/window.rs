@@ -27,6 +27,8 @@ struct State {
     valid: u32,
     /// Whether to refuse the email, like a bot protection.
     refuses: bool,
+    /// Whether to ask for something that only the user can do.
+    puzzles: bool,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -78,6 +80,7 @@ async fn respond(state: Shared, request: Request) -> Response {
         | "/account/documents.json"
         | "/account/appointments.json" => StatusCode::UNAUTHORIZED.into_response(),
         "/auth/patient_de" => Redirect::to(&format!("{REALM}renew")).into_response(),
+        "/authn/start" if state.puzzles => Html("Are you a robot?").into_response(),
         "/authn/start" => Html(
             "<button>Registrieren</button>\
              <button onclick=\"location='/authn/user'\">Einloggen</button>",
@@ -410,6 +413,16 @@ fn uses_the_files_in_the_terminal() {
 
 /// Asks the window process to quit, as when a container stops.
 fn end_window(setup: &Setup) {
+    signal_window(setup, "-TERM");
+    let start = Instant::now();
+    let tmp = setup.home.path().join("tmp");
+    while std::fs::read_dir(&tmp).unwrap().next().is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10), "still running");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn signal_window(setup: &Setup, signal: &str) {
     let marker = format!("XDG_STATE_HOME={}", setup.home.path().display());
     let ours = |entry: &std::fs::DirEntry| {
         let read = |name| std::fs::read_to_string(entry.path().join(name)).unwrap_or_default();
@@ -421,13 +434,8 @@ fn end_window(setup: &Setup) {
     let processes = std::fs::read_dir("/proc").unwrap().flatten().filter(ours);
     let ids: Vec<_> = processes.map(|entry| entry.file_name()).collect();
     assert_eq!(ids.len(), 1);
-    assert!(Command::new("kill").args(&ids).status().unwrap().success());
-    let start = Instant::now();
-    let tmp = setup.home.path().join("tmp");
-    while std::fs::read_dir(&tmp).unwrap().next().is_some() {
-        assert!(start.elapsed() < Duration::from_secs(10), "still running");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let mut kill = Command::new("kill");
+    assert!(kill.arg(signal).args(&ids).status().unwrap().success());
 }
 
 /// Calls a tool and returns its result, or its error with `status`.
@@ -517,6 +525,9 @@ fn uses_a_screen_if_there_is_one() {
     let asked = run(&["login", "--agent"]);
     let text = String::from_utf8_lossy(&asked.stderr);
     assert!(text.contains("code_required"), "{text}");
+    // A second window closes right away.
+    assert!(run(&["login", "--window"]).status.success());
+    assert_eq!(setup.requests("/authn/start"), 1);
     assert!(run(&["login", "--code", "123456"]).status.success());
     // It didn't need a virtual screen.
     let tmp = std::fs::read_dir(setup.home.path().join("tmp")).unwrap();
@@ -524,6 +535,19 @@ fn uses_a_screen_if_there_is_one() {
         tmp.flatten()
             .all(|entry| !entry.path().join("key").exists())
     );
+    setup.wait_for_window();
+}
+
+#[test]
+fn shows_the_window_if_the_user_is_needed() {
+    let setup = Setup::new();
+    let screen = Screen::new();
+    setup.state.lock().unwrap().puzzles = true;
+    let mut command = setup.doctolib(&["login", "--agent"]);
+    let output = command.env("DISPLAY", &screen.display).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("in the window that just opened"), "{text}");
+    signal_window(&setup, "-INT");
     setup.wait_for_window();
 }
 
@@ -542,6 +566,8 @@ fn opens_the_window_from_a_terminal() {
     let answers = [
         (email, "a@example.org"),
         ("Password: ", "made up"),
+        // An empty line isn't a code.
+        ("just emailed you: ", ""),
         ("just emailed you: ", "999999"),
         ("just emailed you: ", "123456"),
     ];
@@ -552,6 +578,12 @@ fn opens_the_window_from_a_terminal() {
     setup.expire();
     let (done, text) = doctolib("-o text appointments", &answers[..2]);
     assert!(done && text.contains("session has expired"), "{text}");
+
+    // It doesn't ask for credentials it already has.
+    let (done, text) = in_terminal_with(&setup, "-o text login", &[], |command| {
+        command.env("DISPLAY", &screen.display);
+    });
+    assert!(done && text.contains("Signed in."), "{text}");
 
     // The user can also fill in the page. Here, they press Ctrl-C.
     let (done, text) = doctolib("-o text login", &[(email, ""), ("automatically.", "\x03")]);

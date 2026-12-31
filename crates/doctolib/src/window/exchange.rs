@@ -168,6 +168,13 @@ mod tests {
         assert_eq!(send(&socket, "333333"), "signed_in");
         assert_eq!(window.join().unwrap(), ["111111", "222222"]);
         assert_eq!(exchange.code(), None);
+
+        // Anything that isn't text is ignored.
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream.write_all(b"\xff\n").unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert_eq!(reply, "");
         exchange.end();
         assert!(!socket.exists());
     }

@@ -188,6 +188,10 @@ mod tests {
         let mut progress = waiting(true, 70);
         progress.asked = true;
         assert_eq!(progress.failed(), None);
+
+        // There's nothing to fill in on other pages.
+        let with = Credentials::new(String::new(), String::new());
+        assert!(progress.next("other", &with).is_none());
         progress.codes = CODES;
         assert_eq!(progress.failed(), Some(CODES_REFUSED));
         assert_eq!(Progress::default().failed(), None);

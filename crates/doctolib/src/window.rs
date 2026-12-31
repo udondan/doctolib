@@ -305,9 +305,8 @@ fn window(
         .with_incognito(true)
         .with_ipc_handler(move |request| {
             // Only accept messages from the sign-in page.
-            if request.uri().to_string().starts_with(&from) {
-                let _ = pages.send_event(Message::Page(request.body().clone()));
-            }
+            let ours = request.uri().to_string().starts_with(&from);
+            let _ = ours.then(|| pages.send_event(Message::Page(request.body().clone())));
         });
     #[cfg(target_os = "macos")]
     let view = view.build(&window).with_context(agent::no_window)?;
@@ -340,17 +339,16 @@ fn look(window: &Window, page: &Page, progress: &Progress, fills: bool) {
     if fills {
         page.run(None);
     }
-    if !progress.stuck() || window.is_visible() {
+    let needed = progress.stuck() && !window.is_visible();
+    let Some(agent) = progress.agent.as_ref().filter(|_| needed) else {
         return;
-    }
+    };
     window.set_visible(true);
     window.set_focus();
-    if let Some(agent) = &progress.agent {
-        agent.tell(
-            "Doctolib is asking for something else: the user has to complete the sign-in in the \
-             window that just opened, then try again",
-        );
-    }
+    agent.tell(
+        "Doctolib is asking for something else: the user has to complete the sign-in in the \
+         window that just opened, then try again",
+    );
 }
 
 /// Sends events from outside the window: timer ticks and Ctrl-C.
@@ -445,11 +443,9 @@ fn open(
         if done {
             return;
         }
+        let closes = |event: &WindowEvent<'_>| matches!(event, WindowEvent::CloseRequested);
+        done = matches!(&event, Event::WindowEvent { event, .. } if closes(event));
         match event {
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => done = true,
             #[cfg(target_os = "linux")]
             Event::UserEvent(Message::Refused) => {
                 progress.stopped = progress.hidden.then_some(agent::BLOCKED);
