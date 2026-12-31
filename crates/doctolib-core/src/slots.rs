@@ -399,7 +399,8 @@ impl Client {
             let shown = found.by_ref().take(left as usize);
             free.extend(shown.flat_map(Day::free));
             // When asked for a single day, Doctolib also returns the next one.
-            let later = found.flat_map(|day| day.slots).map(Slot::time).next();
+            let mut later = found.flat_map(Day::free).filter(|free| !free.request);
+            let later = later.next().map(|free| free.time);
             let next = later.or(answer.next_slot);
             let closed = answer.reason.as_deref() == Some("not_opened_availability");
 

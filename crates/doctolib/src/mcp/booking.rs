@@ -230,7 +230,7 @@ impl Server {
         let mut used = Used::new();
         let result = respond(self.book(params, &mut used, &context).await, |done| {
             let start = &done.plan.start;
-            if done.booked && done.plan.on_request {
+            if done.appointment.as_ref().is_some_and(|own| own.pending) {
                 format!("requested, the practice still has to approve it: {start}")
             } else if done.booked {
                 format!("booked: {start}")

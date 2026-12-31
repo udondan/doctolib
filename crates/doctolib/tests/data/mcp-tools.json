@@ -1093,7 +1093,7 @@
               "type": "string"
             },
             "on_request": {
-              "description": "True if the appointment can only be requested on the website. The\npractice then accepts or declines the request.",
+              "description": "True if the appointment can only be requested. The practice then\naccepts or declines the request.",
               "type": "boolean"
             },
             "time": {
@@ -1654,7 +1654,7 @@
           "description": "A practitioner's earliest available appointment.",
           "properties": {
             "on_request": {
-              "description": "True if the appointment can only be requested on the website. The\npractice then accepts or declines the request.",
+              "description": "True if the appointment can only be requested. The practice then\naccepts or declines the request.",
               "type": "boolean"
             },
             "practitioner": {
@@ -3592,7 +3592,7 @@
           "type": "boolean"
         },
         "requests": {
-          "description": "Start times that can only be requested on the website. The practice\nthen accepts or declines the request.",
+          "description": "Start times that can only be requested. The practice then accepts or\ndeclines the request.",
           "items": {
             "type": "string"
           },

@@ -111,8 +111,8 @@ pub(crate) struct News {
     pub(crate) name: String,
     /// Appointment type.
     pub(crate) appointment_type: Option<String>,
-    /// True if the appointment can only be requested on the website. The
-    /// practice then accepts or declines the request.
+    /// True if the appointment can only be requested. The practice then
+    /// accepts or declines the request.
     pub(crate) on_request: bool,
     pub(crate) address: Option<Address>,
     /// Distance from the search location in km.

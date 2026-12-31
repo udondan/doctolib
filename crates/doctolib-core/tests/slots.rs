@@ -918,6 +918,29 @@ async fn lists_requests_before_the_next_bookable_slot() {
     assert_eq!(found.requests, [LATE]);
 }
 
+/// The day after the requested one only has a slot on request, which is listed
+/// among the others too.
+fn request_next_day(parts: &Parts, _: &str) -> Response {
+    if parts.uri.path() != "/availabilities.json" {
+        return Json(profile()).into_response();
+    }
+    let days = json!([
+        { "slots": [] },
+        { "slots": [LATE], "appointment_request_slots": [LATE] },
+    ]);
+    Json(json!({ "next_slot": null, "availabilities": days })).into_response()
+}
+
+#[tokio::test]
+async fn reports_only_bookable_slots_as_next() {
+    let server = Server::start(request_next_day).await;
+    let mut query = slots("/x/erika-muster", Some("Kontrolle"));
+    query.from = Some(FAR);
+    query.days = 1;
+    let found = server.client().slots(&query).await.unwrap();
+    assert_eq!((found.requests.len(), found.next_slot), (0, None));
+}
+
 /// Everyone has just one slot, on request, after three weeks.
 fn request_later(parts: &Parts, body: &str) -> Response {
     if parts.uri.path() != "/availabilities.json" {

@@ -102,8 +102,8 @@ to 25 of the 2,000 requests allowed per day.
 - `book` and `cancel` affect real appointments. With `--yes`, they act immediately. With
   `</dev/null` instead, they make no changes and only show the details, including the practice's
   notices and any warning about a cancellation fee.
-- If the practice has to approve an appointment, `book` only requests it. The result has `pending`
-  set, so don't tell the user it's confirmed.
+- If the practice has to approve an appointment, `book` only requests it. As long as the result
+  has `pending` set, don't tell the user it's confirmed.
 - Requests, and `book` and `cancel` in France and Italy, are untested. Tell the user to check the
   result on the website.
 - `book` also accepts `--type`, `--insurance`, `--existing-patient` and `--for <name>`. If it fails
