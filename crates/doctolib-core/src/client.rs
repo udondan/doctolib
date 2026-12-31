@@ -29,6 +29,10 @@ pub struct Client {
     pub(crate) geocoder: Http,
     /// File that caches geocoded locations.
     pub(crate) places: Option<PathBuf>,
+    /// Directory that caches profiles.
+    pub(crate) profiles: Option<PathBuf>,
+    /// Whether to load profiles again even if they are cached.
+    pub(crate) refresh: bool,
     config: Config,
 }
 
@@ -55,6 +59,8 @@ impl Client {
                 "geocoder.json",
             )?,
             places: config.state_dir.as_ref().map(|dir| dir.join("places.json")),
+            profiles: config.state_dir.as_ref().map(|dir| dir.join("profiles")),
+            refresh: false,
             config: config.clone(),
         })
     }
@@ -70,6 +76,8 @@ impl Client {
                 .geocoder
                 .with(&config, &config.geocoder_url, GEOCODER_USER_AGENT)?,
             places: self.places.clone(),
+            profiles: self.profiles.clone(),
+            refresh: self.refresh,
             config,
         })
     }

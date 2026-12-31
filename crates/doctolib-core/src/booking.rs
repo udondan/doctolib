@@ -278,7 +278,8 @@ impl Account {
             days: 1,
         };
         let practice = practice_in(&order.url);
-        let profile = client.profile(&order.url).await?;
+        // Cached profiles may be outdated.
+        let profile = client.load_profile(&order.url, true).await?;
         let kind = choose(&profile, &query, practice)?;
         let free = client.offer(&profile, kind, &query, practice, &order.start);
         let (time, practice, substitute) = free.await?;

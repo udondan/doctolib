@@ -152,6 +152,10 @@ struct SearchParams {
 struct ProfileParams {
     /// The `url` of a search result or any other Doctolib profile.
     url: String,
+    /// Loads the profile again instead of using one from the last 24 hours.
+    /// Only needed if it seems outdated. Defaults to false.
+    #[serde(default)]
+    refresh: bool,
 }
 
 /// Input of `doctolib_appointments`.
@@ -403,9 +407,9 @@ impl Server {
         client.lookup(&params.text).await
     }
 
-    async fn find_profile(&self, url: &str) -> Result<ProfileDetails, Error> {
+    async fn find_profile(&self, url: &str, refresh: bool) -> Result<ProfileDetails, Error> {
         let client = self.client(self.country(Country::of_url(url)))?;
-        client.profile_page(url).await
+        client.refresh(refresh).profile_page(url).await
     }
 
     async fn find(&self, params: SearchParams, used: &mut Used) -> Result<Search, Error> {
@@ -613,14 +617,17 @@ impl Server {
         &self,
         Parameters(params): Parameters<ProfileParams>,
     ) -> CallToolResult {
-        let result = respond(self.find_profile(&params.url).await, |found| {
-            let kinds = found.appointment_types.len();
-            format!(
-                "{}: {}",
-                found.name,
-                amount(kinds, "appointment type", "appointment types")
-            )
-        });
+        let result = respond(
+            self.find_profile(&params.url, params.refresh).await,
+            |found| {
+                let kinds = found.appointment_types.len();
+                format!(
+                    "{}: {}",
+                    found.name,
+                    amount(kinds, "appointment type", "appointment types")
+                )
+            },
+        );
         note_blocked(&params.url, result)
     }
 

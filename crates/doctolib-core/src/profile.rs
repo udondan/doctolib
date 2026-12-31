@@ -243,8 +243,18 @@ pub fn profile_slug(url: &str) -> Option<String> {
 }
 
 impl Client {
-    /// Loads the profile at `url`, which may also be a path on Doctolib.
+    /// Loads the profile at `url`, which may also be a path on Doctolib. It may
+    /// come from the cache and be up to a day old.
     pub async fn profile(&self, url: &str) -> Result<ProfileDetails, Error> {
+        self.load_profile(url, self.refresh).await
+    }
+
+    /// Loads a profile, bypassing the cache if `refresh` is set.
+    pub(crate) async fn load_profile(
+        &self,
+        url: &str,
+        refresh: bool,
+    ) -> Result<ProfileDetails, Error> {
         let page = self.doctolib.page(url.trim());
         let slug = page.as_ref().and_then(|page| {
             let last = page.path_segments()?.rfind(|part| !part.is_empty())?;
@@ -255,10 +265,11 @@ impl Client {
             return Err(Error::InvalidInput(message));
         };
         let query = [
-            ("profile_slug", slug),
+            ("profile_slug", slug.clone()),
             ("locale", self.country.code().to_owned()),
         ];
-        let Answer { data } = self.doctolib.get(PATH, &query).await?;
+        let part = (&*slug, "info");
+        let Answer { data } = self.cached(part, (PATH, &query), refresh).await?;
         let kinds = data.visit_motives.into_iter();
         Ok(ProfileDetails {
             id: data.profile.id,

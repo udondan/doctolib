@@ -66,6 +66,8 @@ Quote URLs, because they contain a `?`.
 - `profile` includes opening hours and other details from the practice. If they're missing,
   `details_error` explains why. Doctolib sometimes refuses that request, which blocks all
   requests for an hour, so don't run `profile` for many practices in a row.
+- Profiles are cached for up to 24 hours, available slots never are. If a profile seems outdated,
+  add `--refresh` to `profile`, `slots` or `earliest`.
 
 ## Settings and blocklist
 

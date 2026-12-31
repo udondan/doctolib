@@ -128,20 +128,14 @@ enum Command {
         days: u32,
         #[command(flatten)]
         hours: HoursArgs,
+        #[command(flatten)]
+        refresh: RefreshArgs,
     },
     /// Find the earliest available appointments near a location.
     ///
     /// Starts with the practitioners who are most likely to have one soon, and
     /// tells you if there may be earlier ones among those it didn't check.
-    Earliest {
-        #[command(flatten)]
-        search: SearchArgs,
-        #[command(flatten)]
-        wanted: WantedArgs,
-        /// First day to consider, e.g. 2027-01-31. Defaults to today.
-        #[arg(long)]
-        from: Option<Date>,
-    },
+    Earliest(EarliestArgs),
     /// Show a profile with its practices and appointment types.
     ///
     /// Includes opening hours, languages and other details if the practice
@@ -149,6 +143,8 @@ enum Command {
     Profile {
         /// Profile URL, as shown by `search`.
         url: String,
+        #[command(flatten)]
+        refresh: RefreshArgs,
     },
     /// Save searches and check them for new appointments.
     ///
@@ -253,6 +249,27 @@ enum Command {
         #[arg(value_parser = completion::ShellParser, env = "SHELL", hide_env_values = true, allow_hyphen_values = true)]
         shell: completion::Shell,
     },
+}
+
+/// Options for `earliest`.
+#[derive(Debug, Args)]
+struct EarliestArgs {
+    #[command(flatten)]
+    search: SearchArgs,
+    #[command(flatten)]
+    wanted: WantedArgs,
+    /// First day to consider, e.g. 2027-01-31. Defaults to today.
+    #[arg(long)]
+    from: Option<Date>,
+    #[command(flatten)]
+    refresh: RefreshArgs,
+}
+
+#[derive(Debug, Args)]
+struct RefreshArgs {
+    /// Load profiles again instead of using those from the last 24 hours.
+    #[arg(long)]
+    refresh: bool,
 }
 
 #[derive(Debug, Args)]
@@ -968,6 +985,18 @@ async fn serve(context: Context) -> anyhow::Result<()> {
     mcp::serve(german, account, context).await
 }
 
+/// Finds the earliest appointments near a location.
+async fn earliest(args: EarliestArgs, context: &Context, format: Format) -> anyhow::Result<()> {
+    let country = context.country;
+    let (query, mut used) = args.search.query(1, context)?;
+    let limit = args.wanted.limit;
+    let wanted = args.wanted.wanted(context, country, &mut used);
+    context.note(&used, format);
+    let client = client(country)?.refresh(args.refresh.refresh);
+    let result = client.earliest(&query, limit, args.from, &wanted).await?;
+    output::show(&result, format, &mut io::stdout(), text::earliest)
+}
+
 async fn run(command: Command, context: Context, format: Format) -> anyhow::Result<()> {
     showable(&command, format)?;
     let out = &mut io::stdout();
@@ -992,6 +1021,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             from,
             days,
             hours,
+            refresh,
         } => {
             note_blocked(&url, format);
             let country = Country::of_url(&url).unwrap_or(country);
@@ -1010,33 +1040,23 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
                 from,
                 days,
             };
-            let result = client(country)?.slots(&query).await?;
+            let client = client(country)?.refresh(refresh.refresh);
+            let result = client.slots(&query).await?;
             output::show(&result, format, out, text::slots)
         }
         Command::Watch { command } => {
             watched(command.unwrap_or(WatchCommand::List), &context, format).await
         }
-        Command::Earliest {
-            search,
-            wanted,
-            from,
-        } => {
-            let (query, mut used) = search.query(1, &context)?;
-            let limit = wanted.limit;
-            let wanted = wanted.wanted(&context, country, &mut used);
-            context.note(&used, format);
-            let client = client(country)?;
-            let result = client.earliest(&query, limit, from, &wanted).await?;
-            output::show(&result, format, out, text::earliest)
-        }
+        Command::Earliest(args) => earliest(args, &context, format).await,
         Command::Block { url, note } => block(url.as_deref(), note, country, format).await,
         Command::Unblock { url } => {
             let entry = blocklist::unblock(&url)?;
             output::show(&entry, format, out, text::unblocked)
         }
-        Command::Profile { url } => {
+        Command::Profile { url, refresh } => {
             note_blocked(&url, format);
-            let result = client_of(&url, country)?.profile_page(&url).await?;
+            let client = client_of(&url, country)?.refresh(refresh.refresh);
+            let result = client.profile_page(&url).await?;
             output::show(&result, format, out, text::profile)
         }
         Command::Appointments {

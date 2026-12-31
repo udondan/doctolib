@@ -106,7 +106,9 @@ impl Client {
         let mut profile = self.profile(url).await?;
         let slug = profile_slug(&profile.url).unwrap_or_default();
         let path = format!("/profiles/{slug}.json");
-        match self.doctolib.get::<Answer>(&path, &[]).await {
+        let part = (&*slug, "page");
+        let page = self.cached::<Answer>(part, (&path, &[]), self.refresh);
+        match page.await {
             Ok(Answer { data }) => data.add_to(&mut profile),
             Err(error) => profile.details_error = Some(error.to_string()),
         }

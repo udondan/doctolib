@@ -2261,6 +2261,11 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "refresh": {
+          "default": false,
+          "description": "Loads the profile again instead of using one from the last 24 hours.\nOnly needed if it seems outdated. Defaults to false.",
+          "type": "boolean"
+        },
         "url": {
           "description": "The `url` of a search result or any other Doctolib profile.",
           "type": "string"
