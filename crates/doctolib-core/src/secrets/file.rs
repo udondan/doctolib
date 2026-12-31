@@ -95,7 +95,7 @@ impl SessionFile {
     }
 
     fn lock_file(&self, extension: &str) -> io::Result<File> {
-        let path = self.path.with_extension(extension);
+        let path = self.path.with_added_extension(extension);
         private(OpenOptions::new().write(true).create(true).truncate(false)).open(path)
     }
 
@@ -128,7 +128,7 @@ impl SessionFile {
 
     /// Replaces the file at once, so that it's never incomplete.
     fn save(&self, secrets: &Secrets) -> io::Result<()> {
-        let temporary = self.path.with_extension("tmp");
+        let temporary = self.path.with_added_extension("tmp");
         // Left over if a process was killed. It may have other permissions.
         let _ = fs::remove_file(&temporary);
         let mut file = private(OpenOptions::new().write(true).create_new(true)).open(&temporary)?;
@@ -247,20 +247,26 @@ mod tests {
 
         keychain.set(&"made up".into()).unwrap();
         // Another process may have been killed while saving.
-        fs::write(path.with_extension("tmp"), "").unwrap();
+        fs::write(path.with_added_extension("tmp"), "").unwrap();
         keychain.set_device("a=b").unwrap();
         for (path, expected) in [
             (&*path, 0o600),
-            (&path.with_extension("lock"), 0o600),
+            (&path.with_added_extension("lock"), 0o600),
             (path.parent().unwrap(), 0o700),
         ] {
             assert_eq!(mode(path), expected, "{}", path.display());
         }
-        assert!(!path.with_extension("tmp").exists());
+        assert!(!path.with_added_extension("tmp").exists());
         assert_eq!(keychain.get().unwrap().unwrap().expose_secret(), "made up");
         assert!(keychain.delete().unwrap());
         assert!(keychain.get().unwrap().is_none());
         assert_eq!(keychain.device().unwrap().unwrap(), "a=b");
+
+        // The name doesn't matter, not even if it looks like that of a lock.
+        let path = dir.path().join("session.lock");
+        let keychain = Keychain::open(&env(vec![(ENV_SESSION_FILE, path)])).unwrap();
+        keychain.set(&"made up".into()).unwrap();
+        assert!(keychain.get().unwrap().is_some());
     }
 
     #[test]
@@ -308,7 +314,7 @@ mod tests {
 
         // The parent isn't a directory.
         let below = SessionFile {
-            path: dir.path().join("session.renew/session.json"),
+            path: dir.path().join("session.json.renew/session.json"),
         };
         assert!(below.exclusive().await.is_err());
     }
