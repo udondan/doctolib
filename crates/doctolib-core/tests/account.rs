@@ -238,6 +238,19 @@ async fn signs_in_on_another_countrys_site() {
     let german = reader.for_country(Country::Germany).unwrap();
     assert!(!german.is_signed_in());
 
+    // It never gets a cookie from another site.
+    let before = server.count();
+    let claims = r#"{"iss":"https://www.doctolib.de/authn/x"}"#;
+    let foreign = format!("eyJ.{}.good", BASE64_URL_SAFE_NO_PAD.encode(claims));
+    let given = self::account(&server, Login::Given(foreign.clone().into()));
+    let error = given.appointments(false).await.unwrap_err();
+    assert_eq!(error.status(), "login_required");
+    let (client, keychain) = (server.client(), mock_keychain());
+    let login = Account::login(&client, &server.config, &keychain, &foreign);
+    let error = login.await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+    assert_eq!(server.count(), before);
+
     // Changes are only supported in Germany.
     let before = server.count();
     let error = account.cancel("a-1", "cannot_attend", "").await;

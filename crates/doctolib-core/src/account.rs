@@ -297,6 +297,16 @@ impl Account {
             );
             return Err(Error::InvalidInput(message));
         };
+        if !is_from(&given, config.country) {
+            let site = config.country.base_url();
+            let message = tr!(
+                en: "this cookie isn't from {site}: choose the country it belongs to with --country",
+                de: "Dieses Cookie stammt nicht von {site}. Wählen Sie mit --country das Land, zu dem es gehört",
+                fr: "ce cookie ne vient pas de {site} : choisissez son pays avec --country",
+                it: "questo cookie non proviene da {site}: scegli il suo paese con --country",
+            );
+            return Err(Error::InvalidInput(message));
+        }
         let account = Self::new(client, config, Login::Given(given.clone()))?;
         let _alone = keychain.exclusive().await?;
         let mut newest = None;
@@ -322,7 +332,9 @@ impl Account {
     async fn renew(&self, newest: &mut Option<SecretString>) -> Result<(), Error> {
         let identity = self.identity(newest.as_ref())?;
         let identity = identity.ok_or(Error::LoginRequired)?;
-        if end(&identity).is_some_and(|end| end <= Timestamp::now()) {
+        let expired = end(&identity).is_some_and(|end| end <= Timestamp::now());
+        // Never send it to another country's site.
+        if expired || !is_from(&identity, self.country) {
             return Err(Error::LoginRequired);
         }
         let set = format!("{IDENTITY}={}; Path={REALM}", identity.expose_secret());
