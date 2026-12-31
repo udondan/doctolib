@@ -1,9 +1,9 @@
-//! The limit of requests, shared by all processes of the user: the CLI and
-//! every MCP server.
+//! Rate limiting across all of the user's processes, i.e. the CLI and every
+//! MCP server.
 //!
-//! The times of the requests are in a file. Before a request, a process
-//! reserves the next free time under a lock and then waits for it. After a
-//! refusal, no process sends anything until the block ends.
+//! Request timestamps are kept in a file. Before sending, a process reserves
+//! the next available time slot under a lock and waits for it. After a
+//! refusal, no process sends anything until the block expires.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -17,21 +17,22 @@ use crate::{Error, store};
 const HOUR: Duration = Duration::from_hours(1);
 const DAY: Duration = Duration::from_hours(24);
 
-/// How many requests are allowed.
+/// Rate limits for a service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Who the requests go to, for messages.
+    /// Name of the service, for messages.
     pub service: &'static str,
-    /// The time between two requests.
+    /// Minimum time between requests.
     pub interval: Duration,
     pub per_hour: usize,
     pub per_day: usize,
-    /// How long nothing is sent after a refusal without a time.
+    /// How long to pause after a refusal if the service doesn't specify a
+    /// time.
     pub block: Duration,
 }
 
 impl Limits {
-    /// The limits for Doctolib.
+    /// Limits for Doctolib.
     pub const DOCTOLIB: Self = Self {
         service: "Doctolib",
         interval: Duration::from_secs(1),
@@ -40,8 +41,8 @@ impl Limits {
         block: HOUR,
     };
 
-    /// The limits for Nominatim, whose usage policy allows one request per
-    /// second. Its answers are cached, so few are needed.
+    /// Limits for Nominatim, whose usage policy allows one request per second.
+    /// We cache its results and rarely need it.
     pub const NOMINATIM: Self = Self {
         service: "Nominatim",
         interval: Duration::from_secs(1),
@@ -51,11 +52,11 @@ impl Limits {
     };
 }
 
-/// The requests of the last day, and the end of a block.
+/// Requests from the last 24 hours and the end of the current block.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct State {
-    /// The times, ascending. The last ones can be in the future: reserved by
-    /// requests that wait.
+    /// Timestamps in ascending order. The latest may be in the future if
+    /// requests are waiting for their turn.
     requests: Vec<Timestamp>,
     blocked_until: Option<Timestamp>,
 }
@@ -69,7 +70,7 @@ impl State {
         }
     }
 
-    /// Reserves the time of the next request.
+    /// Reserves a time for the next request.
     fn reserve(&mut self, limits: &Limits, now: Timestamp) -> Result<Timestamp, Error> {
         self.check_block(limits.service, now)?;
         self.requests.retain(|time| *time + DAY > now);
@@ -77,7 +78,8 @@ impl State {
             (limits.per_day, DAY, "day"),
             (limits.per_hour, HOUR, "hour"),
         ] {
-            // The request that has to leave the window before the next one.
+            // The request that must drop out of the window before the next one
+            // can be sent.
             let oldest = self.requests.iter().rev().nth(max.saturating_sub(1));
             if let Some(until) = oldest.map(|time| *time + window).filter(|end| *end > now) {
                 return Err(Error::LimitReached {
@@ -95,13 +97,13 @@ impl State {
     }
 }
 
-/// Lets requests through at the allowed rate.
+/// Lets requests through at the permitted rate.
 #[derive(Debug)]
 pub struct Limiter {
     limits: Limits,
     /// `None` keeps the state in memory.
     file: Option<PathBuf>,
-    /// The state without a file.
+    /// State when no file is used.
     memory: Mutex<State>,
 }
 
@@ -114,27 +116,28 @@ impl Limiter {
         }
     }
 
-    /// Waits until the next request is allowed. Fails if the limit is used
-    /// up or requests are blocked, also if the block started while it waited.
+    /// Waits until the next request may be sent. Fails if the limit has been
+    /// reached or requests are blocked, even if the block starts during the
+    /// wait.
     pub async fn wait(&self) -> Result<(), Error> {
         let now = Timestamp::now();
         let time = self.update(|state| state.reserve(&self.limits, now))??;
-        // Never before `now`.
+        // Never earlier than `now`.
         let wait = time.duration_since(now).unsigned_abs();
         if !wait.is_zero() {
-            tracing::debug!(?wait, "waits for the next request");
+            tracing::debug!(?wait, "waiting before the next request");
             tokio::time::sleep(wait).await;
             self.update(|state| state.check_block(self.limits.service, Timestamp::now()))??;
         }
         Ok(())
     }
 
-    /// Blocks all requests after a refusal: for `retry_after` if the service
-    /// named a time, at least for the usual time. Returns the error to report.
+    /// Blocks all requests after a refusal, for `retry_after` or the default
+    /// duration, whichever is longer. Returns the error to report.
     pub fn block(&self, retry_after: Option<Duration>) -> Error {
         let wait = retry_after.map_or(self.limits.block, |time| time.clamp(self.limits.block, DAY));
         let until = Timestamp::now() + wait;
-        // A longer block from an earlier refusal stays.
+        // Keep an earlier block if it lasts longer.
         let stored = self.update(|state| {
             let until = state.blocked_until.map_or(until, |old| old.max(until));
             state.blocked_until = Some(until);
@@ -144,7 +147,7 @@ impl Limiter {
         stored.map_or_else(|error| error, |until| Error::Blocked { service, until })
     }
 
-    /// Changes the state, under the lock of all processes.
+    /// Updates the state while holding the lock shared by all processes.
     fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> Result<T, Error> {
         match &self.file {
             Some(file) => store::update(file, change).map_err(Error::State),
@@ -176,10 +179,10 @@ mod tests {
     }
 
     #[test]
-    fn spaces_the_requests() {
+    fn spaces_out_requests() {
         let mut state = State::default();
         assert_eq!(state.reserve(&LIMITS, start()).unwrap(), start());
-        // Two at the same time get different times.
+        // Simultaneous requests get different times.
         assert_eq!(state.reserve(&LIMITS, start()).unwrap(), after(1));
         assert_eq!(state.reserve(&LIMITS, after(10)).unwrap(), after(10));
     }
@@ -199,7 +202,7 @@ mod tests {
         let error = state.reserve(&LIMITS, after(10_000)).unwrap_err();
         assert_eq!(error.body().retry_after, Some(after(24 * 3600)));
         assert!(error.to_string().contains("5 requests per day"));
-        // A day after the first request, its place is free again.
+        // A request frees up its slot after a day.
         state.reserve(&LIMITS, after(24 * 3600)).unwrap();
         assert_eq!(state.requests.len(), 5);
     }
@@ -231,8 +234,8 @@ mod tests {
         two.wait().await.unwrap();
         assert!(started.elapsed() >= Duration::from_millis(190));
 
-        // A block of one stops the other, also while that waits already. It
-        // waits long enough that a slow machine does not end the wait first.
+        // A block set by one limiter stops the other, even if it's already
+        // waiting. The wait is long enough for slow machines.
         let interval = Duration::from_secs(1);
         let two = Limiter::new(Limits { interval, ..limits }, Some(file.clone()));
         let (waiting, _) = tokio::join!(two.wait(), async { one.block(None) });
@@ -248,7 +251,7 @@ mod tests {
             (None, 1),
             (Some(1), 1),
             (Some(7200), 2),
-            // The longer block stays.
+            // The longer block wins.
             (None, 2),
             (Some(1 << 40), 24),
         ] {
@@ -268,7 +271,7 @@ mod tests {
         let limiter = Limiter::new(LIMITS, Some(file));
         assert_eq!(limiter.wait().await.unwrap_err().status(), "state_error");
         assert_eq!(limiter.block(None).status(), "state_error");
-        // A directory cannot be read as a file.
+        // Reading a directory as a file fails.
         let limiter = Limiter::new(LIMITS, Some(dir.path().to_owned()));
         assert_eq!(limiter.wait().await.unwrap_err().status(), "state_error");
     }

@@ -1,10 +1,10 @@
-//! The documents of the account, like prescriptions and invoices.
+//! Documents in the user's account, such as prescriptions and invoices.
 
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
 
-use crate::keywords::full_name;
+use crate::lookup::full_name;
 use crate::model::{Document, Documents, called};
 use crate::{Account, Country, Error};
 
@@ -59,20 +59,20 @@ impl Item {
     }
 }
 
-/// Which documents to keep.
+/// Criteria for selecting documents.
 #[derive(Debug, Clone, Default)]
 pub struct DocumentFilter {
-    /// The patient, or a part of the name in whole words.
+    /// Name of the patient; matches whole words.
     pub person: Option<String>,
-    /// The kind on Doctolib, like `prescription`.
+    /// Doctolib's name for the document type, e.g. `prescription`.
     pub kind: Option<String>,
-    /// The first day.
+    /// Earliest date.
     pub since: Option<Date>,
     pub unread: bool,
 }
 
 impl DocumentFilter {
-    /// Whether it keeps every document.
+    /// Whether the filter matches everything.
     pub fn is_empty(&self) -> bool {
         self.person.is_none() && self.kind.is_none() && self.since.is_none() && !self.unread
     }
@@ -94,7 +94,7 @@ impl DocumentFilter {
 }
 
 impl Document {
-    /// The day in Germany.
+    /// Date in the German time zone.
     pub fn day(&self) -> Option<Date> {
         let created: Timestamp = self.created.parse().ok()?;
         Some(Country::Germany.time_zone().to_datetime(created).date())
@@ -102,7 +102,7 @@ impl Document {
 }
 
 impl Documents {
-    /// Those with these ids, or the start of one.
+    /// Selects documents by ID or ID prefix.
     pub fn chosen(self, ids: &[String]) -> Result<Self, Error> {
         let mut documents: Vec<Document> = Vec::new();
         for id in ids {
@@ -111,11 +111,11 @@ impl Documents {
             let mut found = found
                 .by_ref()
                 .filter(|one| !start.is_empty() && one.id.starts_with(start));
-            let missing = || Error::NotFound(format!("you have no document {start:?}"));
+            let missing = || Error::NotFound(format!("no document found with ID {start:?}"));
             let one = found.next().ok_or_else(missing)?;
             if found.next().is_some() {
                 let message =
-                    format!("several documents start with {start:?}: name more of the id");
+                    format!("several document IDs start with {start:?}: use more characters");
                 return Err(Error::InvalidInput(message));
             }
             if !documents.contains(one) {
@@ -127,8 +127,8 @@ impl Documents {
 }
 
 impl Account {
-    /// The documents of the account that fit, as Doctolib sorts them. Does not
-    /// read them.
+    /// Lists the documents that match the filter, in Doctolib's order. Doesn't
+    /// open them.
     pub async fn documents(&self, filter: &DocumentFilter) -> Result<Documents, Error> {
         if filter
             .person
@@ -140,7 +140,7 @@ impl Account {
         let old = self.session.lock().await.fresh();
         let mut session = self.ready().await?;
         let mut documents = match self.every().await {
-            // Doctolib can end a session earlier.
+            // Doctolib may have ended the session early.
             Err(Error::LoginRequired) if old => {
                 self.start(&mut session).await?;
                 self.every().await?
@@ -151,14 +151,14 @@ impl Account {
         Ok(Documents { documents })
     }
 
-    /// Every document, in a session that is there.
+    /// All documents. Requires an active session.
     async fn every(&self) -> Result<Vec<Document>, Error> {
         let mut documents = Vec::new();
         let mut page = 1;
         loop {
             let query = [("page", page.to_string())];
             let answer: Answer = self.http.get(PATH, &query).await?;
-            // An empty page is the end, whatever else it says.
+            // Stop at an empty page, no matter what the metadata says.
             let more = answer.last_page == Some(false) && !answer.documents.is_empty();
             documents.extend(answer.documents.into_iter().map(Item::document));
             if !more {
@@ -168,25 +168,25 @@ impl Account {
         }
     }
 
-    /// The contents of a document.
+    /// Downloads a document's file.
     pub async fn content(&self, document: &Document) -> Result<Vec<u8>, Error> {
         drop(self.ready().await?);
         let path = document.path.as_deref();
         let url = path.and_then(|path| self.http.page(path));
-        let missing = || Error::NotFound("the document has no file".to_owned());
+        let missing = || Error::NotFound("this document has no file".to_owned());
         let content = self.http.download(url.ok_or_else(missing)?).await?;
         if !looks_like(&content, document.content_type.as_deref()) {
             return Err(Error::UnexpectedAnswer {
                 path: "a document".to_owned(),
-                reason: "it is not readable, maybe encrypted".to_owned(),
+                reason: "the file is unreadable and may be encrypted".to_owned(),
             });
         }
         Ok(content)
     }
 }
 
-/// Whether a file can be of this type. Doctolib encrypts some data, which
-/// nobody could open.
+/// Checks that the file matches its declared type. Doctolib encrypts some
+/// data, and an encrypted file would be useless.
 fn looks_like(content: &[u8], kind: Option<&str>) -> bool {
     let start = &content[..content.len().min(1024)];
     match kind.unwrap_or_default().split(';').next() {

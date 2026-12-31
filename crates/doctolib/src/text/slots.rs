@@ -1,4 +1,4 @@
-//! What `slots` and `earliest` print.
+//! Text output of `slots` and `earliest`.
 
 use std::io::Write;
 
@@ -8,7 +8,7 @@ use jiff::civil::Time;
 
 use super::{clean, hidden, join, minute, practitioner};
 
-/// The hours in words, like `after 17:00 on mon, fri`.
+/// Describes the requested hours, e.g. `from 17:00 on mon, fri`.
 fn when(hours: &Hours) -> String {
     let time = |word: &str, time: Option<Time>| {
         time.map(|time| format!("{word} {}", time.strftime("%H:%M")))
@@ -24,8 +24,8 @@ fn when(hours: &Hours) -> String {
 }
 
 pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> {
-    let (name, reason) = (&result.name, &result.visit_reason.name);
-    writeln!(out, "{}", join(&[Some(name), Some(reason)]))?;
+    let (name, kind) = (&result.name, &result.appointment_type.name);
+    writeln!(out, "{}", join(&[Some(name), Some(kind)]))?;
     if let Some(hours) = &result.hours {
         writeln!(out, "  only {}", when(hours))?;
     }
@@ -33,7 +33,7 @@ pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> 
         let mut others = result.substitutes.iter();
         let other = others.find(|other| other.slots.contains(time));
         let other = other.map(|other| format!("substitute: {}", clean(&other.name)));
-        let request = request.then(|| "on request, the practice has to confirm it".to_owned());
+        let request = request.then(|| "on request, to be confirmed by the practice".to_owned());
         let notes: Vec<String> = [other, request].into_iter().flatten().collect();
         let notes = Some(notes.join("; ")).filter(|notes| !notes.is_empty());
         notes.map_or_else(String::new, |notes| format!("  ({notes})"))
@@ -46,58 +46,50 @@ pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> 
     if result.slots.is_empty() && result.requests.is_empty() {
         let (from, days) = (result.from, result.days);
         let why = if result.not_yet_open {
-            "booking not open yet"
+            "not open for booking yet"
         } else {
-            "no free appointments"
+            "nothing available"
         };
         writeln!(out, "  {why} in the {days} days from {from}")?;
     }
     if let Some(next) = &result.next_slot {
-        writeln!(out, "  next free appointment: {}", minute(next))?;
+        writeln!(out, "  next available: {}", minute(next))?;
     }
     writeln!(out, "  {}", result.url)?;
     Ok(())
 }
 
 pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Result<()> {
-    let speciality = clean(&result.speciality.name);
-    let place = clean(&result.place.name);
+    let specialty = clean(&result.specialty.name);
+    let location = clean(&result.location.name);
     let (checked, total) = (result.checked, result.total);
     let who = match result.within {
-        Some(days) => format!("{total} with an appointment within {days} days"),
+        Some(days) => format!("{total} with availability in the next {days} days"),
         None => total.to_string(),
     };
-    writeln!(out, "{speciality}, {place}: checked {checked} of {who}")?;
+    writeln!(out, "{specialty}, {location}: checked {checked} of {who}")?;
     if let Some(gender) = result.gender {
         writeln!(out, "Showing {} practitioners only.", gender.name())?;
     }
     if let Some(radius) = result.radius {
-        writeln!(out, "Within {radius} km of the place only.")?;
+        writeln!(out, "Within {radius} km of the location only.")?;
     }
-    let who = [
-        result.new_patient.then(|| "new patients".to_owned()),
-        result.age.as_ref().map(|age| format!("age {age}")),
-        result
-            .insurance
-            .map(|insurance| format!("{} insurance", insurance.name())),
-    ];
-    let who: Vec<String> = who.into_iter().flatten().collect();
-    let only = [
-        clean(&result.reasons.join(" or ")),
-        Some(who.join(" with "))
-            .filter(|who| !who.is_empty())
-            .map_or(String::new(), |who| format!("for {who}")),
-    ];
-    let only = join(&only.each_ref().map(|part| Some(&**part)));
+    let types = clean(&result.appointment_types.join(" or "));
+    let new = result.new_patient.then_some("new patients");
+    let age = result.age.as_ref().map(|age| format!("age {age}"));
+    let insurance = result
+        .insurance
+        .map(|one| format!("{} insurance", one.name()));
+    let only = join(&[Some(&types), new, age.as_deref(), insurance.as_deref()]);
     if !only.is_empty() {
-        writeln!(out, "Filter: {only} ({} without a match)", result.left_out)?;
+        writeln!(out, "Filter: {only} ({} without a match)", result.excluded)?;
     }
     hidden(result.blocked, out)?;
     if let (Some(hours), Some(until)) = (&result.hours, result.until) {
         writeln!(out, "Only appointments {}, until {until}.", when(hours))?;
     }
     if !result.complete {
-        let hint = "Others may have earlier appointments. Use --check to check more.";
+        let hint = "There may be earlier appointments. Use --limit to check more practitioners.";
         writeln!(out, "{hint}")?;
     }
     for found in &result.appointments {
@@ -105,29 +97,29 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
         if let Some(name) = &found.substitute {
             writeln!(out, "  substitute: {}", clean(name))?;
         }
-        if found.request {
-            writeln!(out, "  on request, the practice has to confirm it")?;
+        if found.on_request {
+            writeln!(out, "  on request, to be confirmed by the practice")?;
         }
         practitioner(&found.practitioner, out)?;
     }
     if result.appointments.is_empty() {
-        writeln!(out, "No free appointments.")?;
+        writeln!(out, "No appointments available.")?;
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use doctolib_core::model::{Appointment, ReasonName};
+    use doctolib_core::model::{Appointment, TypeName};
 
     use super::super::tests::{dentist, erika, printed, town};
     use super::*;
 
     #[test]
-    fn prints_free_times() {
+    fn prints_available_slots() {
         let mut result = Slots {
             name: "Dr. Erika Muster".into(),
-            visit_reason: ReasonName {
+            appointment_type: TypeName {
                 id: 1,
                 name: "Kontrolle".into(),
             },
@@ -153,13 +145,14 @@ mod tests {
         result.next_slot = Some("2027-02-01T08:00:00.000+01:00".into());
         assert_eq!(
             print(&result),
-            "no free appointments in the 7 days from 2027-01-20\n  next free appointment: 2027-02-01 08:00"
+            "nothing available in the 7 days from 2027-01-20\n  next available: \
+             2027-02-01 08:00"
         );
         result.next_slot = None;
         result.not_yet_open = true;
         assert_eq!(
             print(&result),
-            "booking not open yet in the 7 days from 2027-01-20"
+            "not open for booking yet in the 7 days from 2027-01-20"
         );
     }
 
@@ -168,7 +161,7 @@ mod tests {
         let time = |hour: u32| format!("2027-01-21T{hour}:30:00.000+01:00");
         let result = Slots {
             name: "Praxis Muster".into(),
-            visit_reason: ReasonName {
+            appointment_type: TypeName {
                 id: 1,
                 name: "Kontrolle".into(),
             },
@@ -187,15 +180,15 @@ mod tests {
         };
         let text = printed(|out| slots(&result, out));
         let expected = "  2027-01-21 13:30\n  2027-01-21 14:30  (substitute: Dr. Max Beispiel)\n  \
-                        2027-01-21 15:30  (substitute: Dr. Max Beispiel; on request, the practice has to confirm it)\n";
+                        2027-01-21 15:30  (substitute: Dr. Max Beispiel; on request, to be confirmed by the practice)\n";
         assert!(text.contains(expected), "{text}");
     }
 
     #[test]
-    fn says_when_the_user_has_time() {
+    fn describes_the_requested_hours() {
         let result = Slots {
             name: "Praxis Muster".into(),
-            visit_reason: ReasonName {
+            appointment_type: TypeName {
                 id: 1,
                 name: "Kontrolle".into(),
             },
@@ -219,8 +212,8 @@ mod tests {
     #[test]
     fn prints_the_earliest_appointments() {
         let mut result = Earliest {
-            speciality: dentist(),
-            place: town(),
+            specialty: dentist(),
+            location: town(),
             checked: 10,
             total: 20,
             within: None,
@@ -229,33 +222,33 @@ mod tests {
             insurance: None,
             new_patient: false,
             age: None,
-            reasons: Vec::new(),
+            appointment_types: Vec::new(),
             hours: None,
             until: None,
             reach: None,
-            left_out: 0,
+            excluded: 0,
             blocked: 0,
             complete: false,
             appointments: vec![Appointment {
                 time: "2027-01-21T13:30:00.000+01:00".into(),
                 substitute: None,
-                request: false,
+                on_request: false,
                 practitioner: erika(),
             }],
         };
         let text = printed(|out| earliest(&result, out));
-        let start = "Zahnarzt, Musterstadt: checked 10 of 20\nOthers may have earlier \
-                     appointments. Use --check to check more.\n\n2027-01-21 13:30\nDr. Erika Muster";
+        let start = "Zahnarzt, Musterstadt: checked 10 of 20\nThere may be earlier \
+                     appointments. Use --limit to check more practitioners.\n\n2027-01-21 13:30\nDr. Erika Muster";
         assert!(text.starts_with(start), "{text}");
         result.appointments[0].substitute = Some("Dr. Max Beispiel".into());
-        result.appointments[0].request = true;
+        result.appointments[0].on_request = true;
         let text = printed(|out| earliest(&result, out));
-        let expected = "13:30\n  substitute: Dr. Max Beispiel\n  on request, the practice";
+        let expected = "13:30\n  substitute: Dr. Max Beispiel\n  on request, to be";
         assert!(text.contains(expected), "{text}");
         result.appointments.clear();
         let text = printed(|out| earliest(&result, out));
         assert!(
-            text.ends_with("check more.\nNo free appointments.\n"),
+            text.ends_with("check more practitioners.\nNo appointments available.\n"),
             "{text}"
         );
         result.complete = true;
@@ -264,7 +257,7 @@ mod tests {
         result.insurance = Some(doctolib_core::Insurance::Public);
         result.new_patient = true;
         result.age = Some("6 years".into());
-        result.left_out = 2;
+        result.excluded = 2;
         result.blocked = 3;
         result.hours = Some(Hours {
             after: Some(jiff::civil::time(9, 0, 0, 0)),
@@ -274,18 +267,18 @@ mod tests {
         result.until = Some(jiff::civil::date(2027, 3, 20));
         result.radius = Some(10);
         let text = printed(|out| earliest(&result, out));
-        let expected = "checked 10 of 20 with an appointment within 3 days\n\
+        let expected = "checked 10 of 20 with availability in the next 3 days\n\
                         Showing male practitioners only.\n\
-                        Within 10 km of the place only.\n\
-                        Filter: for new patients with age 6 years with public insurance (2 without a match)\n\
-                        Hidden by your blocklist: 3 (use --no-block to include)\n\
+                        Within 10 km of the location only.\n\
+                        Filter: new patients, age 6 years, public insurance (2 without a match)\n\
+                        Hidden by your blocklist: 3 (use --include-blocked to show)\n\
                         Only appointments from 09:00 before 12:00 on mon, fri, until 2027-03-20.\n\
-                        No free appointments.\n";
+                        No appointments available.\n";
         assert!(text.ends_with(expected), "{text}");
         result.insurance = None;
         result.new_patient = false;
         result.age = None;
-        result.reasons = vec!["Sprechstunde".into()];
+        result.appointment_types = vec!["Sprechstunde".into()];
         let text = printed(|out| earliest(&result, out));
         let expected = "\nFilter: Sprechstunde (2 without a match)\n";
         assert!(text.contains(expected), "{text}");

@@ -1,7 +1,7 @@
-//! What the window for agents tells them, over a socket.
+//! Lets the sign-in window report to agents over a socket.
 //!
-//! Each connection sends one line, which is empty or a code, and gets one
-//! reply, once the window knows more.
+//! Each connection sends one line, either empty or containing a code, and
+//! receives one reply as soon as there's something to report.
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -14,14 +14,14 @@ use std::time::Duration;
 
 use crate::agent::{CODE_REFUSED, CODE_REQUIRED};
 
-/// How long a reply can take.
+/// Maximum time until a reply.
 const REPLY: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct State {
-    /// The reply. `None` while the window works.
+    /// The current reply, or `None` while the sign-in is in progress.
     reply: Option<String>,
-    /// Whether it waits for a code.
+    /// Whether the sign-in is waiting for a code.
     waits: bool,
     code: Option<String>,
 }
@@ -33,7 +33,7 @@ pub(super) struct Exchange {
 }
 
 impl Exchange {
-    /// Listens on the socket. `None` if another window does already.
+    /// Starts listening. Returns `None` if another window already does.
     pub(super) fn listen(socket: &Path) -> std::io::Result<Option<Arc<Self>>> {
         if UnixStream::connect(socket).is_ok() {
             return Ok(None);
@@ -75,7 +75,7 @@ impl Exchange {
         let _ = stream.write_all(self.reply(line.trim()).as_bytes());
     }
 
-    /// Takes a code, if there is one, and waits for what comes of it.
+    /// Accepts a code, if there is one, and waits for the outcome.
     fn reply(&self, code: &str) -> String {
         let mut state = self.state();
         if state.waits && !code.is_empty() {
@@ -87,11 +87,11 @@ impl Exchange {
         let working = |state: &mut State| state.reply.is_none();
         let waited = self.changed.wait_timeout_while(state, REPLY, working);
         let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
-        let late = "the sign-in takes too long: try again in a minute";
+        let late = "the sign-in is taking too long: try again in a minute";
         state.reply.clone().unwrap_or_else(|| late.to_owned())
     }
 
-    /// Asks for a code, `again` if the last one was refused.
+    /// Requests a code. `again` means the last one was rejected.
     pub(super) fn ask(&self, again: bool) {
         let reply = if again { CODE_REFUSED } else { CODE_REQUIRED };
         self.say(reply, true);
@@ -101,7 +101,7 @@ impl Exchange {
         self.state().code.take()
     }
 
-    /// The reply from now on.
+    /// Sets the reply from now on.
     pub(super) fn tell(&self, reply: &str) {
         self.say(reply, false);
     }
@@ -115,7 +115,7 @@ impl Exchange {
         self.changed.notify_all();
     }
 
-    /// The window has closed, and what comes of it is not known yet.
+    /// The window has closed, but the outcome isn't known yet.
     pub(super) fn work(&self) {
         *self.state() = State::default();
     }
@@ -139,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn passes_a_code_on_and_waits_for_the_result() {
+    fn forwards_a_code_and_waits_for_the_result() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("login.sock");
         let exchange = Exchange::listen(&socket).unwrap().unwrap();

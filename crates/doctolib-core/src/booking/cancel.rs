@@ -1,4 +1,4 @@
-//! Cancels appointments of the user.
+//! Cancels the user's appointments.
 
 use reqwest::Method;
 use serde_json::json;
@@ -8,7 +8,7 @@ use crate::http::Reply;
 use crate::model::OwnAppointment;
 use crate::{Account, Error};
 
-/// The reasons that Doctolib offers patients to cancel an appointment.
+/// The cancellation reasons Doctolib offers.
 pub const CANCEL_REASONS: [&str; 5] = [
     "other",
     "cannot_attend",
@@ -17,10 +17,10 @@ pub const CANCEL_REASONS: [&str; 5] = [
     "found_another",
 ];
 
-/// The most characters of a message to the practice.
+/// Maximum length of a message to the practice.
 const MAX_MESSAGE: usize = 160;
 
-/// Why Doctolib refused, as far as it says.
+/// Doctolib's explanation for refusing, if it gives one.
 fn refusal(reply: &Reply) -> String {
     let body = &reply.body;
     let first = &body["errors"][0];
@@ -36,7 +36,7 @@ fn refusal(reply: &Reply) -> String {
 }
 
 impl Account {
-    /// The next appointment of the user with that number or start, like
+    /// Finds the upcoming appointment with this ID or start time, e.g.
     /// `2027-01-31 09:00`.
     pub async fn appointment(&self, which: &str) -> Result<OwnAppointment, Error> {
         let _session = self.ready().await?;
@@ -48,18 +48,18 @@ impl Account {
         match (found.next(), found.next()) {
             (Some(own), None) => Ok(own),
             (None, _) => Err(Error::NotFound(format!(
-                "you have no coming appointment {which:?}, see `doctolib appointments`"
+                "you have no upcoming appointment {which:?}, see `doctolib appointments`"
             ))),
             (Some(_), Some(_)) => Err(Error::InvalidInput(
-                "you have several appointments at that time: name the id of one, which \
-                 `doctolib -o json appointments` shows"
+                "you have several appointments at that time: use the ID from `doctolib -o json \
+                 appointments`"
                     .to_owned(),
             )),
         }
     }
 
-    /// Cancels an appointment of [`Self::appointment`]. `reason` is one of
-    /// [`CANCEL_REASONS`], and the practice can read `message`.
+    /// Cancels an appointment returned by [`Self::appointment`]. `reason` must
+    /// be one of [`CANCEL_REASONS`]. The practice sees `message`.
     pub async fn cancel(&self, id: &str, reason: &str, message: &str) -> Result<(), Error> {
         let plain = !id.is_empty()
             && id
@@ -70,7 +70,7 @@ impl Account {
             return Err(Error::InvalidInput(message));
         }
         if message.chars().count() > MAX_MESSAGE {
-            let message = format!("the message can have {MAX_MESSAGE} characters");
+            let message = format!("the message can't be longer than {MAX_MESSAGE} characters");
             return Err(Error::InvalidInput(message));
         }
         let mut session = self.ready().await?;
@@ -82,14 +82,15 @@ impl Account {
         let sent = self.exchange(&mut session, Method::DELETE, &path, &[], Some(&body));
         let reply = unless_unsent(sent.await)?;
         let done = reply.as_ref().is_some_and(|reply| reply.success);
-        // The list tells whether it worked, which can take a moment. If it is
-        // not whole, it tells only together with the answer.
+        // The list of appointments shows whether it worked, possibly after a
+        // moment. If the list is incomplete, we also need a successful
+        // response.
         for look in 0..LOOKS {
             if look > 0 {
                 tokio::time::sleep(self.pause).await;
             }
             let list = self.list().await.map_err(|_| Error::OutcomeUnknown)?;
-            let more = list.more;
+            let more = list.has_more;
             if coming(list).all(|own| own.id.as_deref() != Some(id)) {
                 return if more && !done {
                     Err(Error::OutcomeUnknown)
@@ -113,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn says_why_doctolib_refused() {
+    fn reports_why_doctolib_refused() {
         let refused = |body: Value| {
             refusal(&Reply {
                 success: false,

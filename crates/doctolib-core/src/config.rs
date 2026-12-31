@@ -1,4 +1,4 @@
-//! What the client needs to know: the country, and where its state is.
+//! Client configuration: the country and where to keep state.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -6,28 +6,29 @@ use std::time::Duration;
 use crate::limit::Limits;
 use crate::{Country, dirs};
 
-/// The variable that replaces the address of Doctolib, for tests.
+/// Overrides Doctolib's base URL, for tests.
 pub const ENV_BASE_URL: &str = "DOCTOLIB_BASE_URL";
 
-/// The variable that replaces the address of Nominatim, for tests.
+/// Overrides Nominatim's base URL, for tests.
 pub const ENV_GEOCODER_URL: &str = "DOCTOLIB_GEOCODER_URL";
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub country: Country,
     pub base_url: String,
-    /// The Nominatim that finds places.
+    /// The Nominatim server used for geocoding.
     pub geocoder_url: String,
     pub timeout: Duration,
-    /// The limits of the requests to Doctolib.
+    /// Rate limits for requests to Doctolib.
     pub limits: Limits,
-    /// Where the times of the requests are stored, so that all processes
-    /// share the limits. `None` keeps them in memory.
+    /// Directory for request timestamps, which let all processes share the
+    /// rate limits. `None` keeps them in memory.
     pub state_dir: Option<PathBuf>,
 }
 
 impl Config {
-    /// The defaults, with the environment variables `env` returns applied.
+    /// Default configuration with overrides from the environment variables
+    /// that `env` returns.
     pub fn new(country: Country, env: &impl Fn(&str) -> Option<String>) -> Self {
         let url = |name, default: &str| {
             env(name)
@@ -44,7 +45,8 @@ impl Config {
         }
     }
 
-    /// The same for another country. A replaced address stays.
+    /// The same configuration for another country. Overridden URLs stay in
+    /// place.
     #[must_use]
     pub fn for_country(&self, country: Country) -> Self {
         let mut config = self.clone();
@@ -61,7 +63,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn takes_the_usual_addresses_unless_replaced() {
+    fn uses_default_urls_unless_overridden() {
         let urls = |value: Option<&str>| {
             let config = Config::new(Country::Germany, &|_| value.map(str::to_owned));
             (config.base_url, config.geocoder_url)

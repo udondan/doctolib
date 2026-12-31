@@ -1,5 +1,5 @@
-//! The client of Doctolib, without a login and without cookies. Its requests
-//! look like those of a desktop browser.
+//! Anonymous Doctolib client. It uses no login and no cookies, and its
+//! requests look like those of a desktop browser.
 
 use std::path::PathBuf;
 
@@ -7,12 +7,12 @@ use crate::http::Http;
 use crate::limit::Limits;
 use crate::{Config, Country, Error};
 
-/// The `User-Agent` of a desktop browser, for Doctolib.
+/// Desktop browser `User-Agent` for requests to Doctolib.
 pub const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
      (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
-/// The `User-Agent` for Nominatim, whose usage policy wants the name of the
-/// application.
+/// `User-Agent` for Nominatim, whose usage policy requires the application's
+/// name.
 pub const GEOCODER_USER_AGENT: &str = concat!(
     "doctolib/",
     env!("CARGO_PKG_VERSION"),
@@ -21,13 +21,13 @@ pub const GEOCODER_USER_AGENT: &str = concat!(
     ")"
 );
 
-/// Reads Doctolib.
+/// Reads public data from Doctolib.
 #[derive(Debug)]
 pub struct Client {
     pub(crate) country: Country,
     pub(crate) doctolib: Http,
     pub(crate) geocoder: Http,
-    /// Where the places that were looked up are stored.
+    /// File that caches geocoded locations.
     pub(crate) places: Option<PathBuf>,
     config: Config,
 }
@@ -59,7 +59,8 @@ impl Client {
         })
     }
 
-    /// A client for another country, which shares the limits with this one.
+    /// Returns a client for another country that shares this one's rate
+    /// limits.
     pub fn for_country(&self, country: Country) -> Result<Self, Error> {
         let config = self.config.for_country(country);
         Ok(Self {

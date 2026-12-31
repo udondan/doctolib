@@ -1,4 +1,4 @@
-//! The tools for saved searches.
+//! Tools for saved searches.
 
 use doctolib_core::Error;
 use rmcp::handler::server::tool::schema_for_output;
@@ -11,32 +11,32 @@ use serde::Deserialize;
 use super::{EarliestParams, Server, SlotsParams, Used, day, plain, respond};
 use crate::watch::{self, Listed, Results, Watches, What};
 
-/// The input of `doctolib_watch`.
+/// Input of `doctolib_watch`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct WatchParams {
-    /// A search at a place, like the input of `doctolib_earliest`. `from` does
-    /// not count. Either this or `profile`.
+    /// A search near a location, with the same fields as `doctolib_earliest`.
+    /// `from` is ignored. Specify either this or `profile`.
     search: Option<EarliestParams>,
-    /// The free times of one profile, like the input of `doctolib_slots`.
-    /// `from` and `days` do not count.
+    /// A single profile, with the same fields as `doctolib_slots`. `from` and
+    /// `days` are ignored.
     profile: Option<SlotsParams>,
-    /// Only appointments up to this day, like `2027-01-31`. Default: 60 days
-    /// from each check, which is also the most for a search. A profile can have
-    /// up to 180 days.
+    /// Last day to consider, e.g. `2027-01-31`. Defaults to 60 days from each
+    /// check, which is also the maximum for a search. For a profile, it can be
+    /// up to 180 days ahead.
     until: Option<String>,
 }
 
-/// The input of `doctolib_check_watches`.
+/// Input of `doctolib_check_watches`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct CheckParams {
-    /// The number of one saved search. Default: all, one after the other.
+    /// Number of a saved search. Defaults to checking all of them.
     id: Option<u32>,
 }
 
-/// The input of `doctolib_unwatch`.
+/// Input of `doctolib_unwatch`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct UnwatchParams {
-    /// The number of the saved search, from `doctolib_watches`.
+    /// Number of the saved search, from `doctolib_watches`.
     id: u32,
 }
 
@@ -45,16 +45,16 @@ impl Server {
         let until = day(params.until.as_deref())?;
         let (country, what) = match (params.search, params.profile) {
             (Some(search), None) => {
-                let (country, check, block) = (
+                let (country, limit, block) = (
                     self.country(search.country),
-                    search.check,
+                    search.limit,
                     !search.include_blocked,
                 );
                 let (query, wanted) = self.earliest_query(search, country, used)?;
                 let what = What::Search {
                     query,
                     wanted,
-                    check,
+                    limit,
                     block,
                 };
                 (country, what)
@@ -64,7 +64,7 @@ impl Server {
                 (country, What::Profile { query })
             }
             _ => {
-                let message = "give either `search` or `profile`";
+                let message = "specify either `search` or `profile`";
                 return Err(Error::InvalidInput(message.to_owned()));
             }
         };
@@ -78,7 +78,7 @@ impl Server {
 impl Server {
     #[tool(
         title = "Save a search",
-        description = "Saves a search for free appointments, so that doctolib_check_watches can tell what is new since the last time. Use it when nothing fits now and the user waits for a cancellation. It does not search on its own: somebody has to call doctolib_check_watches from time to time. Saves only on the computer of the user.",
+        description = "Saves a search for appointments, so that doctolib_check_watches can report what's new since the last check. Use it when nothing suitable is available and the user is waiting for a cancellation. It doesn't run on its own: someone has to call doctolib_check_watches from time to time. The search is only saved on the user's computer.",
         annotations(
             title = "Save a search",
             read_only_hint = false,
@@ -97,10 +97,10 @@ impl Server {
     }
 
     #[tool(
-        title = "Check the saved searches",
-        description = "Runs the saved searches once and returns only the appointments that are new since the last check: `new` is empty if there are none. The first check returns everything it finds. One that was gone and is free again counts as new. A search takes about a second for each practitioner, so pass `id` to check only one. A search that failed has an `error`, and the others still count.",
+        title = "Check saved searches",
+        description = "Runs the user's saved searches once and returns only appointments that are new since the last check; `new` is empty if there are none. The first check returns everything it finds. A slot that was taken and is available again counts as new. A search takes about a second per practitioner, so pass `id` to run just one. If a search fails, its result contains an `error` and the others are still returned.",
         annotations(
-            title = "Check the saved searches",
+            title = "Check saved searches",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
@@ -120,10 +120,10 @@ impl Server {
     }
 
     #[tool(
-        title = "Saved searches",
-        description = "Lists the saved searches with their numbers and when they were checked last. Takes no input, and does not search.",
+        title = "List saved searches",
+        description = "Lists the user's saved searches with their numbers and when each was last checked. Takes no input and doesn't run them.",
         annotations(
-            title = "Saved searches",
+            title = "List saved searches",
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
@@ -138,10 +138,10 @@ impl Server {
     }
 
     #[tool(
-        title = "Remove a saved search",
-        description = "Removes a saved search by its number from doctolib_watches. Changes nothing on Doctolib and no appointment.",
+        title = "Delete a saved search",
+        description = "Deletes a saved search by its number from doctolib_watches. Doesn't affect any appointments or anything on Doctolib.",
         annotations(
-            title = "Remove a saved search",
+            title = "Delete a saved search",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,

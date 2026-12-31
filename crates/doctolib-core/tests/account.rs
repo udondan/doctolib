@@ -1,5 +1,4 @@
-//! The sign-in and the appointments of the account, with answers and cookies
-//! written by hand.
+//! Sign-in and account tests, using handwritten responses and cookies.
 
 mod common;
 
@@ -20,7 +19,7 @@ use serde_json::json;
 
 const REALM: &str = "/authn/patient/realms/doctolib-patient/protocol/openid-connect/auth";
 
-/// A cookie that ends at the given second.
+/// Creates a token that expires at the given Unix time.
 fn token(name: &str, end: i64) -> String {
     let claims = BASE64_URL_SAFE_NO_PAD.encode(json!({ "exp": end }).to_string());
     format!("eyJhbGci.{claims}.{name}")
@@ -42,8 +41,8 @@ fn redirect(to: &str, cookies: &[&str]) -> Response {
     (StatusCode::FOUND, headers).into_response()
 }
 
-/// Doctolib and its identity service. A cookie named `good` or `newer` starts
-/// a session.
+/// Fake Doctolib with its identity service. Tokens named `good` or `newer`
+/// start a session.
 fn doctolib(parts: &Parts, _: &str) -> Response {
     let sent = cookies(parts);
     match parts.uri.path() {
@@ -72,7 +71,8 @@ fn doctolib(parts: &Parts, _: &str) -> Response {
     }
 }
 
-/// Three pages of the past. The first names the next one, the second does not.
+/// Three pages of past appointments. The first uses a cursor, the second
+/// doesn't.
 fn past(query: &str) -> serde_json::Value {
     let page = |day: u32, next: serde_json::Value| {
         let done = json!([{ "start_date": format!("2020-01-{day:02}T08:00:00.000+01:00") }]);
@@ -130,7 +130,7 @@ async fn signs_in_and_lists_the_appointments() {
     let text = format!("a=1; KEYCLOAK_IDENTITY={}; b=2", token("good", LATER));
     let found = Account::login(&server.client(), &server.config, &keychain, &text).await;
     assert!(found.unwrap().signed_in);
-    // The replaced cookie is stored.
+    // The rotated cookie is saved.
     let stored = keychain.get().unwrap().unwrap();
     assert!(stored.expose_secret().contains(".newer"));
     assert_eq!(server.count(), 3);
@@ -138,14 +138,14 @@ async fn signs_in_and_lists_the_appointments() {
     let account = account(&server, Login::Keychain(keychain));
     assert_eq!(format!("{account:?}"), "Account { .. }");
     let found = account.appointments(false).await.unwrap();
-    assert!(found.more);
+    assert!(found.has_more);
     assert_eq!((found.pending.len(), found.past.len()), (0, 0));
     let [first, second] = &found.confirmed[..] else {
         panic!("two appointments")
     };
     assert_eq!(first.practitioner, "Dr. Erika Muster");
     assert_eq!(first.patient.as_deref(), Some("Mia Muster"));
-    assert_eq!(first.visit_reason, None);
+    assert_eq!(first.appointment_type, None);
     let url = first.url.as_ref().unwrap();
     assert!(url.ends_with("/zahnmedizin/musterstadt/erika-muster"));
     assert_eq!((&*second.practitioner, &second.patient), ("", &None));
@@ -155,14 +155,14 @@ async fn signs_in_and_lists_the_appointments() {
     }
     assert!(found.clone().only_for(" ").is_err());
 
-    // The session is used again.
+    // The session is reused.
     let found = account.appointments(true).await.unwrap();
     let days: Vec<_> = found.past.iter().map(|own| &own.start[..10]).collect();
     assert_eq!(
         days,
         ["2020-01-04", "2020-01-03", "2020-01-02", "2020-01-01"]
     );
-    assert_eq!((found.confirmed.len(), found.more), (0, false));
+    assert_eq!((found.confirmed.len(), found.has_more), (0, false));
     assert_eq!(server.count(), 11);
 }
 
@@ -173,8 +173,8 @@ async fn sends_the_cookie_only_to_the_identity_service() {
     let login = Login::Given(token("good", LATER).into());
     let account = Account::new(&client, &server.config, login).unwrap();
     account.appointments(false).await.unwrap();
-    // Searches stay without cookies.
-    client.keywords("x").await.unwrap_err();
+    // Searches still don't use cookies.
+    client.lookup("x").await.unwrap_err();
     let requests = server.requests.lock().unwrap();
     for (parts, _) in requests.iter() {
         let path = parts.uri.path();
@@ -188,7 +188,7 @@ async fn sends_the_cookie_only_to_the_identity_service() {
 }
 
 #[tokio::test]
-async fn sends_no_cookies_without_encryption() {
+async fn never_sends_cookies_without_https() {
     let mut server = Server::start(doctolib).await;
     server.config.base_url = "http://www.example.org".to_owned();
     let login = Login::Given(token("good", LATER).into());
@@ -202,13 +202,13 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
     let used = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&refused);
     let server = Server::start(move |parts, body| {
-        // The second time, the session has ended.
+        // The session has expired by the second request.
         if parts.uri.path() == "/account/appointments.json"
             && count.fetch_add(1, Ordering::Relaxed) == 1
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        // A cookie that was replaced does not work again.
+        // A rotated cookie can't be used again.
         let replaced = parts.uri.path() == REALM && cookies(parts).contains(".good");
         if replaced && used.fetch_add(1, Ordering::Relaxed) > 0 {
             return axum::response::Html("the page to sign in").into_response();
@@ -226,7 +226,7 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
 }
 
 #[tokio::test]
-async fn lists_the_people_also_after_the_session_has_ended() {
+async fn lists_people_after_the_session_expired() {
     let refused = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&refused);
     let server = Server::start(move |parts, body| {
@@ -247,7 +247,7 @@ async fn lists_the_people_also_after_the_session_has_ended() {
 }
 
 #[tokio::test]
-async fn reports_what_stops_a_sign_in() {
+async fn reports_why_a_sign_in_failed() {
     let server = Server::start(doctolib).await;
     for (login, status, requests) in [
         (Login::None, "login_required", 0),
@@ -283,7 +283,7 @@ async fn reports_what_stops_a_sign_in() {
 }
 
 #[tokio::test]
-async fn keeps_a_replaced_cookie_when_a_later_step_fails() {
+async fn saves_a_rotated_cookie_even_if_a_later_step_fails() {
     let server = Server::start(|parts, body| {
         if parts.uri.path() == "/auth/patient_de/callback" {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -301,7 +301,7 @@ async fn keeps_a_replaced_cookie_when_a_later_step_fails() {
 }
 
 #[tokio::test]
-async fn stores_only_what_doctolib_accepts() {
+async fn stores_only_accepted_cookies() {
     let server = Server::start(doctolib).await;
     let keychain = mock_keychain();
     let login = async |text: String| {

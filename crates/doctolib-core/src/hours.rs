@@ -1,4 +1,4 @@
-//! When the user has time: hours of the day and days of the week.
+//! The user's availability: times of day and days of the week.
 
 use jiff::civil::{Date, DateTime, Time};
 use schemars::JsonSchema;
@@ -29,7 +29,7 @@ impl Weekday {
         Self::Sat,
         Self::Sun,
     ];
-    /// The names, English and German, in the order of [`Self::ALL`].
+    /// English and German names, in the order of [`Self::ALL`].
     const NAMES: [[&str; 2]; 7] = [
         ["monday", "montag"],
         ["tuesday", "dienstag"],
@@ -40,7 +40,7 @@ impl Weekday {
         ["sunday", "sonntag"],
     ];
 
-    /// The day with this name, or the start of it, like `fri`, `fr` or
+    /// Parses a day from its name or an abbreviation, e.g. `fri`, `fr` or
     /// `Freitag`.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim().to_lowercase();
@@ -59,45 +59,44 @@ impl Weekday {
     }
 }
 
-/// Which appointments fit, by their start in the local time of the practice.
+/// Filters appointments by start time, in the practice's local time.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Hours {
-    /// Not earlier than this, like `17:00`.
+    /// Earliest start time, inclusive, e.g. `17:00`.
     #[serde(serialize_with = "minute")]
     #[schemars(with = "Option<String>")]
     pub after: Option<Time>,
-    /// Earlier than this.
+    /// Latest start time, exclusive.
     #[serde(serialize_with = "minute")]
     #[schemars(with = "Option<String>")]
     pub before: Option<Time>,
-    /// On one of these days. Empty for any day.
+    /// Allowed days. Empty means any day.
     pub weekdays: Vec<Weekday>,
 }
 
-#[expect(clippy::ref_option, reason = "serde wants it")]
+#[expect(clippy::ref_option, reason = "required by serde")]
 fn minute<S: Serializer>(time: &Option<Time>, to: S) -> Result<S::Ok, S::Error> {
     let text = time.map(|time| time.strftime("%H:%M").to_string());
     text.serialize(to)
 }
 
 impl Hours {
-    /// Whether every appointment fits.
+    /// Whether every appointment matches.
     pub fn any(&self) -> bool {
         *self == Self::default()
     }
 
-    /// Refuses hours that no appointment fits.
+    /// Rejects ranges that no appointment could match.
     pub(crate) fn check(&self) -> Result<(), Error> {
         let empty = |(after, before)| after >= before;
         if self.after.zip(self.before).is_some_and(empty) {
-            let message =
-                "the time after which appointments fit must be earlier than the one before";
+            let message = "the `after` time must be earlier than the `before` time";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         Ok(())
     }
 
-    /// Whether an appointment fits that starts then, like
+    /// Whether an appointment starting at this time matches, e.g.
     /// `2027-01-21T17:30:00.000+01:00`.
     pub(crate) fn fit(&self, start: &str) -> bool {
         if self.any() {
@@ -122,7 +121,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn knows_the_days_in_two_languages() {
+    fn parses_days_in_two_languages() {
         for (text, name) in [
             ("mo", "mon"),
             ("Tue", "tue"),
@@ -141,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn fits_the_local_time() {
+    fn compares_local_times() {
         let mut hours = Hours::default();
         assert!(hours.any() && hours.fit("anything"));
         hours.after = Some(time(17, 0, 0, 0));

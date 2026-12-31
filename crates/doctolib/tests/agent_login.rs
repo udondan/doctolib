@@ -1,5 +1,5 @@
-//! End-to-end tests of the sign-in for agents, by CLI and MCP. A thread stands
-//! in for the process with the window, so that none opens.
+//! End-to-end tests for agent sign-in via CLI and MCP. A thread stands in for
+//! the window process, so that no window opens.
 #![cfg(unix)]
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -17,7 +17,7 @@ use rmcp::transport::TokioChildProcess;
 use rmcp::{ClientHandler, ErrorData, RoleClient, ServiceExt as _};
 use serde_json::{Value, json};
 
-/// The home of a user who allows agents to sign in.
+/// Home directory of a user who allows agents to sign in.
 fn home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("doctolib");
@@ -26,8 +26,8 @@ fn home() -> tempfile::TempDir {
     home
 }
 
-/// Replies like the window: the first of `replies`, then the next one after
-/// each code. Returns the lines it gets.
+/// Replies like the window process: first with the first entry of `replies`,
+/// then with the next one after each code. Returns the lines it receives.
 fn window(home: &Path, replies: &'static [&'static str]) -> Arc<Mutex<Vec<String>>> {
     let listener = UnixListener::bind(home.join("doctolib/login.sock")).unwrap();
     let lines = Arc::new(Mutex::new(Vec::new()));
@@ -55,7 +55,7 @@ fn doctolib(home: &Path, args: &[&str]) -> Command {
         .args(args)
         .env("XDG_STATE_HOME", home)
         .env("XDG_CONFIG_HOME", home)
-        // Nothing listens there.
+        // Nothing is listening there.
         .env("DOCTOLIB_BASE_URL", "http://127.0.0.1:9")
         .env("DOCTOLIB_NO_KEYCHAIN", "1")
         .env_remove("SSH_CONNECTION");
@@ -68,7 +68,7 @@ fn error(output: &Output) -> Value {
 }
 
 #[test]
-fn takes_the_code_in_a_second_command() {
+fn accepts_the_code_in_a_second_command() {
     let home = home();
     let lines = window(home.path(), &["code_required", "code_refused", "signed_in"]);
     let run = |args: &[&str]| doctolib(home.path(), args).output().unwrap();
@@ -77,7 +77,7 @@ fn takes_the_code_in_a_second_command() {
     let refused = error(&run(&["login", "--code", "111111"]));
     assert_eq!(refused["status"], "code_required");
     let text = refused["error"].as_str().unwrap();
-    assert!(text.contains("not accepted"), "{text}");
+    assert!(text.contains("was rejected"), "{text}");
     let wrong = error(&run(&["login", "--code", "x"]));
     assert_eq!(wrong["status"], "invalid_input");
     let done = run(&["login", "--code", "222 222"]);
@@ -87,25 +87,25 @@ fn takes_the_code_in_a_second_command() {
 }
 
 #[test]
-fn says_why_it_cannot_sign_in() {
+fn reports_why_it_cannot_sign_in() {
     let home = home();
     let run = |mut command: Command| error(&command.output().unwrap());
     let agent = ["login", "--agent"];
 
     let none = run(doctolib(home.path(), &["login", "--code", "111111"]));
     assert_eq!(none["status"], "sign_in_failed");
-    // On macOS, the process with the window finds no keychain.
+    // On macOS, the window process can't find a keychain.
     let mut french = doctolib(home.path(), &["--country", "de", "login", "--agent"]);
     french.env("DOCTOLIB_COUNTRY", "fr");
     let failed = run(french);
     assert_eq!(failed["status"], "sign_in_failed");
     let text = failed["error"].as_str().unwrap();
     assert!(
-        text.contains("DOCTOLIB_NO_KEYCHAIN") || text.contains("macOS only"),
+        text.contains("DOCTOLIB_NO_KEYCHAIN") || text.contains("only works on macOS"),
         "{text}"
     );
 
-    // It tells the reason over the socket only.
+    // The reason is only reported over the socket.
     let other = self::home();
     let window = doctolib(other.path(), &["login", "--window"]).output();
     let window = window.unwrap();
@@ -117,7 +117,7 @@ fn says_why_it_cannot_sign_in() {
 
     let file = home.path().join("doctolib/config.toml");
     std::fs::write(&file, "agent_login = 1").unwrap();
-    // The settings are read before the command.
+    // Settings are loaded before the command runs.
     assert_eq!(run(doctolib(home.path(), &agent))["status"], "error");
     std::fs::write(&file, "").unwrap();
     for args in [&agent[..], &["login", "--window"]] {
@@ -131,7 +131,7 @@ fn says_why_it_cannot_sign_in() {
 fn reports_a_window_that_fails() {
     for (replies, expected) in [
         (&["it is closed"][..], "it is closed"),
-        (&[""], "does not respond"),
+        (&[""], "isn't responding"),
     ] {
         let home = home();
         window(home.path(), replies);
@@ -142,14 +142,14 @@ fn reports_a_window_that_fails() {
     }
 }
 
-/// A client whose user types these codes into the form, and then declines.
+/// A client whose user enters these codes and then declines.
 #[derive(Clone)]
 struct User {
     codes: Arc<Mutex<Vec<&'static str>>>,
     asked: Arc<Mutex<Vec<String>>>,
 }
 
-#[expect(clippy::unused_async_trait_impl, reason = "the trait wants it")]
+#[expect(clippy::unused_async_trait_impl, reason = "required by the trait")]
 impl ClientHandler for User {
     fn get_info(&self) -> ClientConfig {
         ClientConfig::new(
@@ -175,8 +175,8 @@ impl ClientHandler for User {
     }
 }
 
-/// Calls the tool of a server with this home. Returns whether it failed, and
-/// its JSON.
+/// Calls the tool on a server with this home directory. Returns whether it
+/// failed, and its JSON.
 async fn call(home: &Path, client: impl ClientHandler, arguments: Value) -> (bool, Value) {
     let command = tokio::process::Command::from(doctolib(home, &["mcp"]));
     let client = client.serve(TokioChildProcess::new(command).unwrap()).await;
@@ -191,7 +191,7 @@ async fn call(home: &Path, client: impl ClientHandler, arguments: Value) -> (boo
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn asks_the_user_for_the_code() {
+async fn prompts_the_user_for_the_code() {
     let home = home();
     let lines = window(home.path(), &["code_required", "code_refused", "signed_in"]);
     let user = User {
@@ -203,11 +203,11 @@ async fn asks_the_user_for_the_code() {
     assert_eq!(*lines.lock().unwrap(), ["", "111111", "222222"]);
     let asked = user.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 2);
-    assert!(asked[1].starts_with("That code was not accepted."));
+    assert!(asked[1].starts_with("That code was rejected."));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn leaves_the_code_to_the_model() {
+async fn returns_code_required_to_the_model() {
     let user = User {
         codes: Arc::default(),
         asked: Arc::default(),
@@ -218,7 +218,7 @@ async fn leaves_the_code_to_the_model() {
     let (_, error) = call(declined.path(), user.clone(), json!({})).await;
     assert_eq!(error["status"], "sign_in_failed");
 
-    // The model has the email, or the client has no form.
+    // The model has the email, or the client can't show a form.
     let home = home();
     window(home.path(), &["code_required", "signed_in"]);
     let (_, error) = call(home.path(), user.clone(), json!({ "ask_user": false })).await;

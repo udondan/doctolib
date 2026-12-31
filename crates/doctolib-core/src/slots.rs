@@ -1,4 +1,4 @@
-//! Free appointments: of one profile, and the earliest ones at a place.
+//! Available appointments, for one profile or the earliest at a location.
 
 mod earliest;
 
@@ -9,20 +9,21 @@ use serde_json::Value;
 
 pub use earliest::Wanted;
 
-use crate::keywords::full_name;
-use crate::model::{ProfileDetails, ReasonName, Slots, Substitute, VisitReason};
+use crate::lookup::full_name;
+use crate::model::{AppointmentType, ProfileDetails, Slots, Substitute, TypeName};
 use crate::{Age, Client, Country, Error, Hours};
 
 const PATH: &str = "/availabilities.json";
 
-/// The most days to list, about as far ahead as Doctolib takes bookings.
+/// Maximum number of days to list, roughly how far ahead Doctolib accepts
+/// bookings.
 pub const MAX_DAYS: u32 = 180;
-/// The most days Doctolib shows at once.
+/// Maximum number of days per request.
 const WINDOW: u32 = 15;
-/// The least number of days it accepts.
+/// Minimum number of days Doctolib accepts.
 const MIN_DAYS: u32 = 2;
 
-/// The kind of insurance of the patient.
+/// The patient's type of health insurance.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -33,7 +34,7 @@ pub enum Insurance {
 }
 
 impl Insurance {
-    /// The name on Doctolib.
+    /// Doctolib's name for it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Public => "public",
@@ -41,33 +42,34 @@ impl Insurance {
         }
     }
 
-    /// The insurance with that name.
+    /// Looks up an insurance type by name.
     pub fn from_name(name: &str) -> Option<Self> {
         let all = [Self::Public, Self::Private];
         all.into_iter().find(|insurance| insurance.name() == name)
     }
 }
 
-/// Which free appointments of a profile to list.
+/// Which available appointments of a profile to list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(default)]
 pub struct SlotsQuery {
-    /// The address of the profile. With `pid` in it, as in search results,
-    /// only the appointments in that practice count.
+    /// Profile URL. If it contains a `pid`, as in search results, only
+    /// appointments at that practice are listed.
     pub url: String,
-    /// The kind of appointment: its number or a part of its name. Not needed
-    /// if there is only one.
-    pub reason: Option<String>,
+    /// Appointment type: its ID or part of its name. Optional if the profile
+    /// has only one.
+    #[serde(alias = "reason")]
+    pub appointment_type: Option<String>,
     pub insurance: Option<Insurance>,
-    /// Whether to list only what new patients of the practice can book.
+    /// Only appointments that new patients can book.
     pub new_patient: bool,
-    /// Only what somebody of this age can book.
+    /// Only appointments that a patient of this age can book.
     pub age: Option<Age>,
-    /// The first day. Default today.
+    /// First day. Defaults to today.
     pub from: Option<Date>,
-    /// Only appointments when the user has time.
+    /// Only appointments at times that suit the user.
     pub hours: Hours,
-    /// The number of days, 1 to [`MAX_DAYS`]. Each 15 need a request.
+    /// Number of days, up to [`MAX_DAYS`]. Takes one request per 15 days.
     pub days: u32,
 }
 
@@ -81,24 +83,24 @@ struct Answer {
 #[derive(Deserialize)]
 struct Day {
     slots: Vec<Slot>,
-    /// Who stands in for the practitioner, with their times.
+    /// Substitutes and the start times they cover.
     substitution: Option<Value>,
-    /// Times that the practice has to confirm.
+    /// Start times that the practice has to confirm.
     appointment_request_slots: Option<Vec<Slot>>,
 }
 
-/// A free time.
+/// An available slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Free {
     time: String,
-    /// Who stands in for the practitioner then.
+    /// Substitute covering for the practitioner.
     substitute: Option<String>,
     /// Whether the practice has to confirm it.
     request: bool,
 }
 
 impl Day {
-    /// The times of the day, with those that can only be requested.
+    /// All slots of the day, including those that can only be requested.
     fn free(self) -> Vec<Free> {
         let substitution = self.substitution.unwrap_or_default();
         let has = |times: &Value, time: &str| {
@@ -123,16 +125,17 @@ impl Day {
     }
 }
 
-/// The free times of some days.
+/// Available slots within a period.
 struct Window {
     free: Vec<Free>,
-    /// The first time after them that can be booked, if Doctolib names it.
+    /// First bookable slot after this period, if known.
     next: Option<String>,
-    /// Whether nothing is free since the practice has not opened the days yet.
+    /// True if nothing is available because the practice hasn't opened these
+    /// days yet.
     not_yet_open: bool,
 }
 
-/// A free appointment: its time, or an object with it.
+/// A slot, given either as a start time or as an object containing one.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Slot {
@@ -148,111 +151,111 @@ impl Slot {
     }
 }
 
-/// The calendars to ask for a kind of appointment.
+/// The calendars to query for an appointment type.
 struct Calendars<'a> {
-    reason: u64,
+    kind: u64,
     agendas: &'a [u64],
     practices: &'a [u64],
     insurance: Option<Insurance>,
-    /// Whether they can have times on request, which Doctolib does not count
-    /// when it names the next free one.
+    /// Whether some slots may only be available on request. Doctolib leaves
+    /// those out when it reports the next available one.
     on_request: bool,
 }
 
-/// Numbers the way Doctolib wants them.
+/// Formats IDs the way Doctolib expects them.
 fn numbers(ids: &[u64]) -> String {
     let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
     ids.join("-")
 }
 
-/// The kinds of appointments that fit `query`: the one with that number or
-/// name, else all whose name has it as a part.
-fn fitting<'a>(reasons: &[&'a VisitReason], query: &str) -> Vec<&'a VisitReason> {
+/// Finds the appointment types matching `query`: an exact match by ID or name,
+/// otherwise every type whose name contains it.
+fn fitting<'a>(kinds: &[&'a AppointmentType], query: &str) -> Vec<&'a AppointmentType> {
     let query = query.trim().to_lowercase();
-    let exact = |reason: &&&VisitReason| {
-        reason.id.to_string() == query || reason.name.to_lowercase() == query
+    let exact = |kind: &&&AppointmentType| {
+        kind.id.to_string() == query || kind.name.to_lowercase() == query
     };
-    let exact: Vec<_> = reasons.iter().filter(exact).copied().collect();
+    let exact: Vec<_> = kinds.iter().filter(exact).copied().collect();
     if !exact.is_empty() {
         return exact;
     }
-    let part = |reason: &&&VisitReason| reason.name.to_lowercase().contains(&query);
-    reasons.iter().filter(part).copied().collect()
+    let part = |kind: &&&AppointmentType| kind.name.to_lowercase().contains(&query);
+    kinds.iter().filter(part).copied().collect()
 }
 
-/// The kind of appointment to list: the only one that fits the query.
+/// Picks the one appointment type that matches the query.
 pub(crate) fn choose<'a>(
     profile: &'a ProfileDetails,
     query: &SlotsQuery,
     practice: Option<u64>,
-) -> Result<&'a VisitReason, Error> {
-    let bookable = |reason: &&VisitReason| {
+) -> Result<&'a AppointmentType, Error> {
+    let bookable = |kind: &&AppointmentType| {
         let insured = query
             .insurance
-            .is_none_or(|insurance| insured(reason, insurance));
-        let open = !reason
+            .is_none_or(|insurance| insured(kind, insurance));
+        let open = !kind
             .calendars(query.insurance, query.new_patient, query.age)
             .is_empty();
-        insured && open && practice.is_none_or(|id| reason.practice_ids.contains(&id))
+        insured && open && practice.is_none_or(|id| kind.practice_ids.contains(&id))
     };
-    let all: Vec<&VisitReason> = profile.visit_reasons.iter().filter(bookable).collect();
-    let text = query.reason.as_deref().unwrap_or_default();
+    let all: Vec<&AppointmentType> = profile.appointment_types.iter().filter(bookable).collect();
+    let text = query.appointment_type.as_deref().unwrap_or_default();
     let found = if text.trim().is_empty() {
         all.clone()
     } else {
         fitting(&all, text)
     };
-    let names = |reasons: &[&VisitReason]| {
-        let names = reasons.iter().map(|r| format!("{} {}", r.id, r.name));
+    let names = |kinds: &[&AppointmentType]| {
+        let names = kinds.iter().map(|r| format!("{} {}", r.id, r.name));
         names.collect()
     };
     match &found[..] {
-        [reason] => Ok(reason),
-        [] => Err(Error::UnknownReason {
+        [kind] => Ok(kind),
+        [] => Err(Error::UnknownType {
             candidates: names(&all),
         }),
-        several => Err(Error::AmbiguousReason {
+        several => Err(Error::AmbiguousType {
             candidates: names(several),
         }),
     }
 }
 
-/// The time of an appointment, to compare it.
+/// Parses a start time so that it can be compared.
 pub(crate) fn instant(time: &str) -> Result<Timestamp, Error> {
     time.parse().map_err(|_| Error::UnexpectedAnswer {
         path: PATH.to_owned(),
-        reason: "a time that is none".to_owned(),
+        reason: "invalid start time".to_owned(),
     })
 }
 
-/// The day of an appointment at the practice.
+/// The date of an appointment in the practice's local time.
 fn day_of(time: &str) -> Option<Date> {
     time.get(..10)?.parse().ok()
 }
 
-/// The number of the practice in the address of a search result.
+/// Extracts the practice ID from a search result's URL.
 pub(crate) fn practice_in(url: &str) -> Option<u64> {
     let (_, id) = url.split_once("pid=practice-")?;
     let end = id.find(|c: char| !c.is_ascii_digit()).unwrap_or(id.len());
     id[..end].parse().ok()
 }
 
-/// Whether a kind of appointment can be booked with an insurance.
-pub(crate) fn insured(reason: &VisitReason, insurance: Insurance) -> bool {
-    reason.insurances.is_empty() || reason.insurances.iter().any(|i| i == insurance.name())
+/// Whether an appointment type accepts an insurance.
+pub(crate) fn insured(kind: &AppointmentType, insurance: Insurance) -> bool {
+    kind.insurances.is_empty() || kind.insurances.iter().any(|i| i == insurance.name())
 }
 
 impl Client {
-    /// Only Germany has kinds of insurances.
+    /// Only Germany distinguishes between insurance types.
     fn check_insurance(&self, insurance: Option<Insurance>) -> Result<(), Error> {
         if insurance.is_some() && self.country != Country::Germany {
-            let message = "only Germany has appointments by the kind of insurance";
+            let message = "filtering by insurance is only possible in Germany";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         Ok(())
     }
 
-    /// Today at the practices.
+    /// Today's date in the practice's time zone.
     pub fn today(&self) -> Date {
         let zone = self.country.time_zone();
         zone.to_datetime(Timestamp::now()).date()
@@ -266,7 +269,7 @@ impl Client {
     ) -> Result<Answer, Error> {
         let mut query = vec![
             ("start_date", from.to_string()),
-            ("visit_motive_ids", calendars.reason.to_string()),
+            ("visit_motive_ids", calendars.kind.to_string()),
             ("agenda_ids", numbers(calendars.agendas)),
             ("practice_ids", numbers(calendars.practices)),
             ("limit", days.max(MIN_DAYS).to_string()),
@@ -277,34 +280,35 @@ impl Client {
         self.doctolib.get(PATH, &query).await
     }
 
-    /// The free appointments of a profile.
+    /// Lists a profile's available appointments.
     pub async fn slots(&self, query: &SlotsQuery) -> Result<Slots, Error> {
         if !(1..=MAX_DAYS).contains(&query.days) {
-            let message = format!("the days must be 1 to {MAX_DAYS}");
+            let message = format!("the number of days must be between 1 and {MAX_DAYS}");
             return Err(Error::InvalidInput(message));
         }
         self.check_insurance(query.insurance)?;
         query.hours.check()?;
         let profile = self.profile(&query.url).await?;
         let practice = practice_in(&query.url);
-        let reason = choose(&profile, query, practice)?;
-        self.free(&profile, reason, query, practice).await
+        let kind = choose(&profile, query, practice)?;
+        self.free(&profile, kind, query, practice).await
     }
 
-    /// The free appointments of one kind, in one practice or in all.
+    /// Lists available appointments of one type, at one practice or all of
+    /// them.
     pub(crate) async fn free(
         &self,
         profile: &ProfileDetails,
-        reason: &VisitReason,
+        kind: &AppointmentType,
         query: &SlotsQuery,
         practice: Option<u64>,
     ) -> Result<Slots, Error> {
         let calendars = Calendars {
-            reason: reason.id,
-            agendas: &reason.calendars(query.insurance, query.new_patient, query.age),
+            kind: kind.id,
+            agendas: &kind.calendars(query.insurance, query.new_patient, query.age),
             practices: match &practice {
                 Some(practice) => std::slice::from_ref(practice),
-                None => &reason.practice_ids,
+                None => &kind.practice_ids,
             },
             insurance: query.insurance,
             on_request: profile.on_request,
@@ -330,9 +334,9 @@ impl Client {
             window.free.into_iter().partition(|free| free.request);
         let times = |free: Vec<Free>| free.into_iter().map(|free| free.time).collect();
         Ok(Slots {
-            visit_reason: ReasonName {
-                id: reason.id,
-                name: reason.name.clone(),
+            appointment_type: TypeName {
+                id: kind.id,
+                name: kind.name.clone(),
             },
             name: profile.name.clone(),
             from,
@@ -347,8 +351,8 @@ impl Client {
         })
     }
 
-    /// The free times on these days. Asks for as many days at once as Doctolib
-    /// shows.
+    /// Fetches the available slots of a period, in as few requests as
+    /// possible.
     async fn windows(
         &self,
         calendars: &Calendars<'_>,
@@ -366,14 +370,14 @@ impl Client {
             let before = free.len();
             let shown = found.by_ref().take(left as usize);
             free.extend(shown.flat_map(Day::free));
-            // For a single day, Doctolib answers with the next one as well.
+            // When asked for a single day, Doctolib also returns the next one.
             let later = found.flat_map(|day| day.slots).map(Slot::time).next();
             let next = later.or(answer.next_slot);
             let closed = answer.reason.as_deref() == Some("not_opened_availability");
 
             start = start.saturating_add(jiff::Span::new().days(left));
             if free.len() == before && !calendars.on_request {
-                // The days until the next time are empty.
+                // There is nothing before the next slot, so skip ahead.
                 let day = next.as_deref().and_then(day_of);
                 start = start.max(day.unwrap_or(start));
             }

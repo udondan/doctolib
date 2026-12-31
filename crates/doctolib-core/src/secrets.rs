@@ -1,5 +1,5 @@
-//! The sign-in in the keychain of the operating system (macOS Keychain,
-//! Windows Credential Manager, Secret Service on Linux). Never in a file.
+//! Stores the sign-in in the system keychain (macOS Keychain, Windows
+//! Credential Manager, or Secret Service on Linux), never in a file.
 
 mod platform;
 
@@ -11,7 +11,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::Error;
 
-/// The variable that turns the keychain off.
+/// Environment variable that disables the keychain.
 pub const ENV_NO_KEYCHAIN: &str = "DOCTOLIB_NO_KEYCHAIN";
 
 const SERVICE: &str = "doctolib";
@@ -19,7 +19,7 @@ const ACCOUNT: &str = "session";
 const CREDENTIALS: &str = "credentials";
 const DEVICE: &str = "device";
 
-/// What the user signs in with, to fill in the page of Doctolib.
+/// Email and password for filling in Doctolib's sign-in page.
 #[derive(Clone)]
 pub struct Credentials {
     pub email: String,
@@ -40,13 +40,13 @@ impl Credentials {
         }
     }
 
-    /// The password, only to fill it in.
+    /// The password. Only used to fill in the sign-in page.
     pub fn password(&self) -> &str {
         self.password.expose_secret()
     }
 }
 
-/// Where the sign-in is stored.
+/// Storage for the sign-in.
 #[derive(Clone)]
 pub struct Keychain {
     store: Arc<CredentialStore>,
@@ -61,7 +61,7 @@ impl fmt::Debug for Keychain {
 }
 
 impl Keychain {
-    /// The sign-in in the given store, like a mock store in tests.
+    /// Uses the given store, e.g. a mock in tests.
     pub fn with_store(store: Arc<CredentialStore>) -> Self {
         Self { store }
     }
@@ -86,23 +86,23 @@ impl Keychain {
         }
     }
 
-    /// The stored sign-in.
+    /// Returns the saved sign-in cookie.
     pub fn get(&self) -> Result<Option<SecretString>, Error> {
         self.read(ACCOUNT)
     }
 
-    /// Stores the sign-in, replacing an earlier one.
+    /// Saves the sign-in cookie, replacing any previous one.
     pub fn set(&self, secret: &SecretString) -> Result<(), Error> {
         Ok(self.entry(ACCOUNT)?.set_password(secret.expose_secret())?)
     }
 
-    /// Removes the sign-in. `false` if there was none.
+    /// Deletes the sign-in cookie. Returns `false` if there was none.
     pub fn delete(&self) -> Result<bool, Error> {
         self.remove(ACCOUNT)
     }
 
-    /// The stored email and password. An email has no line break, so the
-    /// first one ends it.
+    /// Returns the saved email and password. They're separated by the first
+    /// line break, which an email can't contain.
     pub fn credentials(&self) -> Result<Option<Credentials>, Error> {
         let stored = self.read(CREDENTIALS)?;
         Ok(stored.and_then(|stored| {
@@ -111,7 +111,7 @@ impl Keychain {
         }))
     }
 
-    /// Stores the email and the password, replacing earlier ones.
+    /// Saves the email and password, replacing any previous ones.
     pub fn set_credentials(&self, credentials: &Credentials) -> Result<(), Error> {
         let text = format!("{}\n{}", credentials.email, credentials.password());
         let text = SecretString::from(text);
@@ -120,23 +120,23 @@ impl Keychain {
             .set_password(text.expose_secret())?)
     }
 
-    /// Removes the email and the password. `false` if there were none.
+    /// Deletes the email and password. Returns `false` if there were none.
     pub fn delete_credentials(&self) -> Result<bool, Error> {
         self.remove(CREDENTIALS)
     }
 
-    /// The cookies by which Doctolib recognizes the window to sign in.
+    /// Returns the cookies that let Doctolib recognize the sign-in window.
     pub fn device(&self) -> Result<Option<String>, Error> {
         let stored = self.read(DEVICE)?;
         Ok(stored.map(|stored| stored.expose_secret().to_owned()))
     }
 
-    /// Stores the cookies of the window, replacing earlier ones.
+    /// Saves the window's cookies, replacing any previous ones.
     pub fn set_device(&self, cookies: &str) -> Result<(), Error> {
         Ok(self.entry(DEVICE)?.set_password(cookies)?)
     }
 
-    /// Removes the cookies of the window. `false` if there were none.
+    /// Deletes the window's cookies. Returns `false` if there were none.
     pub fn delete_device(&self) -> Result<bool, Error> {
         self.remove(DEVICE)
     }
@@ -148,7 +148,7 @@ mod tests {
 
     use super::*;
 
-    /// Something to store, with a line break.
+    /// A value that contains a line break.
     fn made_up() -> String {
         format!("a b\n{}", std::process::id())
     }
@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn stores_the_credentials_apart() {
+    fn stores_credentials_separately() {
         let keychain = Keychain::with_store(mock::Store::new().unwrap());
         assert!(keychain.credentials().unwrap().is_none());
         let credentials = Credentials::new("a@example.org".to_owned(), made_up());
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn stores_the_device_apart() {
+    fn stores_device_cookies_separately() {
         let keychain = Keychain::with_store(mock::Store::new().unwrap());
         assert!(keychain.device().unwrap().is_none());
         keychain.set_device(&made_up()).unwrap();

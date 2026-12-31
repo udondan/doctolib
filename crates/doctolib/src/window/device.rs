@@ -1,12 +1,12 @@
-//! What makes the window the same device for Doctolib the next time.
+//! Makes Doctolib recognize the sign-in window as the same device every time.
 //!
-//! Doctolib recognizes a browser by its cookies, and sends an email about each
-//! new one. The window forgets everything, so these cookies are kept in the
-//! keychain, without those of the session.
+//! Doctolib identifies browsers by their cookies and emails the user about
+//! every new one. The window itself forgets everything, so these cookies are
+//! kept in the keychain, except for those of the session.
 
 use wry::cookie::{Cookie, CookieBuilder};
 
-/// How the cookies of a session start. They are not for the next time.
+/// Prefixes of session cookies, which must not be kept.
 const SESSION: [&str; 7] = [
     "KEYCLOAK_IDENTITY",
     "KEYCLOAK_SESSION",
@@ -17,7 +17,7 @@ const SESSION: [&str; 7] = [
     "_doctolib_session",
 ];
 
-/// The cookies of Doctolib at `host` to keep, one per line.
+/// Cookies to keep for `host`, one per line.
 pub(super) fn keep(cookies: &[Cookie<'_>], host: &str) -> String {
     let site = host.strip_prefix("www.").unwrap_or(host);
     let ours = |cookie: &&Cookie<'_>| {
@@ -30,14 +30,14 @@ pub(super) fn keep(cookies: &[Cookie<'_>], host: &str) -> String {
     lines.join("\n")
 }
 
-/// The kept cookies, for the window.
+/// Restores the saved cookies for the window.
 pub(super) fn restore(kept: &str, host: &str) -> Vec<Cookie<'static>> {
     let cookies = kept.lines().filter_map(|line| Cookie::parse(line).ok());
     let cookies = cookies.map(|cookie| {
         let cookie = cookie.into_owned();
         match cookie.domain().map(ToOwned::to_owned) {
-            // A cookie of the whole site has a dot in front, which got lost.
-            // `Cookie` removes one of the two again.
+            // Site-wide cookies need a leading dot, which got lost when
+            // saving. `Cookie` strips one, so add two.
             Some(domain) if domain != host => CookieBuilder::from(cookie)
                 .domain(format!("..{domain}"))
                 .build(),
@@ -52,10 +52,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_the_device_and_not_the_session() {
+    fn keeps_device_cookies_but_not_the_session() {
         let host = "www.doctolib.de";
         let cookies: Vec<Cookie<'_>> = [
-            "device=a=b; Path=/; Domain=.doctolib.de; Secure; HttpOnly; Expires=Fri, 01 Jan 2100 00:00:00 GMT",
+            "device=a=b; Path=/; Domain=.doctolib.de; Secure; HttpOnly; Expires=Fri, 01 Jan 2100 \
+             00:00:00 GMT",
             "own=1; Path=/authn/; Domain=www.doctolib.de",
             "KEYCLOAK_IDENTITY=x; Domain=www.doctolib.de",
             "KEYCLOAK_SESSION_LEGACY=x; Domain=www.doctolib.de",

@@ -1,4 +1,4 @@
-//! The tools for the blocklist of the user.
+//! Tools for the user's blocklist.
 
 use doctolib_core::{Country, Error};
 use rmcp::handler::server::tool::schema_for_output;
@@ -11,19 +11,19 @@ use serde::Deserialize;
 use super::{Server, plain, respond};
 use crate::blocklist::{self, Blocklist, Entry};
 
-/// The input of `doctolib_block`.
+/// Input of `doctolib_block`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct BlockParams {
-    /// The `url` of a search result, or of any profile on Doctolib.
+    /// The `url` of a search result or any other Doctolib profile.
     url: String,
-    /// Why, for the user, like `only for self-payers`.
+    /// A note for the user on why it's blocked, e.g. `private patients only`.
     note: Option<String>,
 }
 
-/// The input of `doctolib_unblock`.
+/// Input of `doctolib_unblock`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct UnblockParams {
-    /// The `url` of the profile, as in `doctolib_blocklist`.
+    /// The profile's `url` from `doctolib_blocklist`.
     url: String,
 }
 
@@ -39,10 +39,10 @@ impl Server {
 #[tool_router(router = blocklist_router, vis = "pub(super)")]
 impl Server {
     #[tool(
-        title = "Block a practitioner or a practice",
-        description = "Puts a profile on the blocklist of the user, so that doctolib_search and doctolib_earliest leave it out from now on. Useful for practices that come up again and again and do not fit, like those that offer nothing for the insurance of the user. A profile that is blocked already gets the new note. It changes only a file on the computer of the user, nothing on Doctolib, and doctolib_unblock undoes it.",
+        title = "Block a profile",
+        description = "Adds a profile to the user's blocklist, which hides it from doctolib_search and doctolib_earliest. Useful for practices that keep coming up but don't suit the user, for example because they don't accept their insurance. If the profile is already blocked, its note is updated. Only changes a file on the user's computer, nothing on Doctolib. Undo it with doctolib_unblock.",
         annotations(
-            title = "Block a practitioner or a practice",
+            title = "Block a profile",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
@@ -57,10 +57,10 @@ impl Server {
     }
 
     #[tool(
-        title = "Unblock a practitioner or a practice",
-        description = "Takes a profile off the blocklist of the user, so that doctolib_search and doctolib_earliest find it again. Fails with not_found if it is not on the list. To see blocked results once, use `include_blocked` of these tools instead.",
+        title = "Unblock a profile",
+        description = "Removes a profile from the user's blocklist, so that it appears in doctolib_search and doctolib_earliest again. Fails with `not_found` if it isn't on the list. To include blocked profiles just once, use the `include_blocked` parameter of those tools instead.",
         annotations(
-            title = "Unblock a practitioner or a practice",
+            title = "Unblock a profile",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
@@ -79,10 +79,10 @@ impl Server {
     }
 
     #[tool(
-        title = "Blocklist of the user",
-        description = "Lists the practitioners and practices that the user does not want to see in doctolib_search and doctolib_earliest, each with the reason if there is one. Takes no input.",
+        title = "Show the blocklist",
+        description = "Lists the practitioners and practices the user has hidden from doctolib_search and doctolib_earliest, with their notes. Takes no input.",
         annotations(
-            title = "Blocklist of the user",
+            title = "Show the blocklist",
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,

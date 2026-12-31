@@ -1,8 +1,9 @@
-//! Where `doctolib` keeps its files. On Linux and macOS, the configuration is
-//! in `~/.config/doctolib` or below `$XDG_CONFIG_HOME`, and the state, like the
-//! times of the requests, in `~/.local/state/doctolib` or below
-//! `$XDG_STATE_HOME`. On Windows, they are below `%APPDATA%` and
-//! `%LOCALAPPDATA%`.
+//! Where `doctolib` keeps its files.
+//!
+//! On Linux and macOS, configuration lives in `~/.config/doctolib` and state,
+//! such as request timestamps, in `~/.local/state/doctolib`.
+//! `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` override this. On Windows, the
+//! files are in `%APPDATA%` and `%LOCALAPPDATA%`.
 
 #[cfg(not(windows))]
 use std::ffi::OsString;
@@ -12,8 +13,7 @@ use std::path::PathBuf;
 
 const NAME: &str = "doctolib";
 
-/// The directory of the configuration. `None` if the home directory is
-/// unknown.
+/// Configuration directory, or `None` if the home directory is unknown.
 #[cfg(not(windows))]
 pub fn config() -> Option<PathBuf> {
     xdg(
@@ -25,15 +25,13 @@ pub fn config() -> Option<PathBuf> {
     )
 }
 
-/// The directory of the configuration. `None` if the home directory is
-/// unknown.
+/// Configuration directory, or `None` if the home directory is unknown.
 #[cfg(windows)]
 pub fn config() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", NAME).map(|dirs| dirs.config_dir().to_owned())
 }
 
-/// The directory of the state, like the times of the requests. `None` if the home
-/// directory is unknown.
+/// State directory, or `None` if the home directory is unknown.
 #[cfg(not(windows))]
 pub fn state() -> Option<PathBuf> {
     xdg(
@@ -45,15 +43,14 @@ pub fn state() -> Option<PathBuf> {
     )
 }
 
-/// The directory of the state, like the times of the requests. `None` if the home
-/// directory is unknown.
+/// State directory, or `None` if the home directory is unknown.
 #[cfg(windows)]
 pub fn state() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", NAME).map(|dirs| dirs.data_local_dir().to_owned())
 }
 
-/// The directory of `doctolib` below the XDG variable, or below its default
-/// in the home directory. The specification ignores relative paths.
+/// Resolves an XDG directory, falling back to its default in the home
+/// directory. Relative paths are ignored, as the specification requires.
 #[cfg(not(windows))]
 fn xdg(variable: Option<OsString>, home: Option<&Path>, default: &str) -> Option<PathBuf> {
     let base = variable
@@ -69,7 +66,7 @@ mod tests {
 
     #[test]
     #[cfg(not(windows))]
-    fn follows_the_variable() {
+    fn respects_the_environment_variable() {
         assert_eq!(
             xdg(
                 Some("/xdg".into()),
@@ -92,12 +89,12 @@ mod tests {
 
     #[test]
     #[cfg(not(windows))]
-    fn needs_a_home_directory() {
+    fn requires_a_home_directory() {
         assert_eq!(xdg(None, None, ".local/state"), None);
     }
 
     #[test]
-    fn lies_in_its_own_directory() {
+    fn uses_its_own_directory() {
         for dir in [config().unwrap(), state().unwrap()] {
             assert!(dir.components().any(|part| part.as_os_str() == NAME));
         }

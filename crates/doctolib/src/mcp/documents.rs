@@ -1,4 +1,4 @@
-//! The tools for the documents of the account, once the user allows it.
+//! Tools for the user's documents, which the user has to enable first.
 
 use std::path::PathBuf;
 
@@ -11,32 +11,32 @@ use rmcp::schemars::{self, JsonSchema};
 use rmcp::{tool, tool_router};
 use serde::Deserialize;
 
-use super::{Server, day, respond};
+use super::{Server, amount, day, respond};
 use crate::agent;
 use crate::documents::{self, Saved};
 use crate::settings::AGENT_DOCUMENTS;
 
-/// The input of `doctolib_documents`.
+/// Input of `doctolib_documents`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct DocumentsParams {
-    /// Only those of this person: a first name or a whole name, like `Mia`.
+    /// Only documents for this person, by first name or full name, e.g. `Mia`.
     person: Option<String>,
-    /// Only this kind, as in the `kind` of the documents, like `prescription`.
+    /// Only documents of this type, using a value from the `kind` field, e.g.
+    /// `prescription`.
     kind: Option<String>,
-    /// Only those from this day on, like `2027-01-31`.
+    /// Only documents from this date onwards, e.g. `2027-01-31`.
     since: Option<String>,
-    /// Only those that the user has not opened yet. Default: false.
+    /// Only documents the user hasn't opened yet. Defaults to false.
     #[serde(default)]
     unread: bool,
 }
 
-/// The input of `doctolib_download_documents`.
+/// Input of `doctolib_download_documents`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct DownloadParams {
-    /// The `id` of each document from `doctolib_documents`.
+    /// The `id` of each document, from `doctolib_documents`.
     ids: Vec<String>,
-    /// The absolute path of the directory for the files. It is created if it
-    /// is not there.
+    /// Absolute path of the target directory. Created if it doesn't exist.
     directory: PathBuf,
 }
 
@@ -55,7 +55,7 @@ impl Server {
     async fn download(&self, params: DownloadParams) -> Result<Saved, Error> {
         agent::allowed(&crate::env, AGENT_DOCUMENTS)?;
         if params.ids.is_empty() || !params.directory.is_absolute() {
-            let message = "it needs ids and the absolute path of a directory";
+            let message = "specify document IDs and the absolute path of a directory";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         let all = self.account.documents(&DocumentFilter::default()).await?;
@@ -66,10 +66,10 @@ impl Server {
 #[tool_router(router = documents_router, vis = "pub(super)")]
 impl Server {
     #[tool(
-        title = "Documents of the user",
-        description = "Lists the documents in the user's account on Doctolib in Germany, like prescriptions and invoices, each with its day, kind, practice and the person it is for, not what is in them. These are health data, so use it only if the task needs them. To read one, save it with doctolib_download_documents. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_documents on`, and with login_required without a sign-in: call doctolib_login.",
+        title = "List the user's documents",
+        description = "Lists the documents in the user's German Doctolib account, such as prescriptions and invoices, with date, type, sender and patient, but not their contents. This is health data, so only use it if the task requires it. To read a document, download it with doctolib_download_documents. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in; call doctolib_login in that case.",
         annotations(
-            title = "Documents of the user",
+            title = "List the user's documents",
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
@@ -82,15 +82,15 @@ impl Server {
         Parameters(params): Parameters<DocumentsParams>,
     ) -> CallToolResult {
         respond(self.list_documents(params).await, |found| {
-            format!("{} documents", found.documents.len())
+            amount(found.documents.len(), "document", "documents")
         })
     }
 
     #[tool(
-        title = "Save documents of the user",
-        description = "Saves documents of the user from Doctolib as files in a directory on the computer that runs this server, and returns their paths. Get the ids from doctolib_documents. Files that are there already stay as they are. Doctolib may mark the documents as read. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_documents on`, and with login_required without a sign-in.",
+        title = "Download the user's documents",
+        description = "Downloads documents from the user's German Doctolib account to a directory on the computer running this server and returns the file paths. Get the IDs from doctolib_documents. Existing files are never overwritten. Doctolib may mark downloaded documents as read. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in.",
         annotations(
-            title = "Save documents of the user",
+            title = "Download the user's documents",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
@@ -103,7 +103,7 @@ impl Server {
         Parameters(params): Parameters<DownloadParams>,
     ) -> CallToolResult {
         respond(self.download(params).await, |saved| {
-            format!("{} files", saved.files.len())
+            amount(saved.files.len(), "file", "files")
         })
     }
 }

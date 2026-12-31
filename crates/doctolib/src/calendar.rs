@@ -1,4 +1,4 @@
-//! Appointments as a calendar file (iCalendar, RFC 5545).
+//! Exports appointments as an iCalendar file (RFC 5545).
 
 use std::io::Write;
 
@@ -6,16 +6,16 @@ use anyhow::Context as _;
 use doctolib_core::model::{Address, OwnAppointment};
 use jiff::Timestamp;
 
-/// How long an appointment is in the calendar if Doctolib does not say.
+/// Duration used if Doctolib doesn't provide an end time.
 const USUAL: &str = "PT30M";
-/// The longest line in bytes.
+/// Maximum line length in bytes.
 const LINE: usize = 75;
 
-/// Writes the appointments. With `discreet`, only when they are, for a calendar
-/// that others can see.
+/// Writes the appointments. `times_only` leaves out all details, for calendars
+/// that other people can see.
 pub(crate) fn write(
     entries: &[&OwnAppointment],
-    discreet: bool,
+    times_only: bool,
     now: Timestamp,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
@@ -24,20 +24,20 @@ pub(crate) fn write(
     line("VERSION", "2.0", out)?;
     line("PRODID", product, out)?;
     for own in entries {
-        event(own, discreet, now, out)?;
+        event(own, times_only, now, out)?;
     }
     line("END", "VCALENDAR", out)
 }
 
 fn event(
     own: &OwnAppointment,
-    discreet: bool,
+    times_only: bool,
     now: Timestamp,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let start: Timestamp = own.start.parse().context("the time is not readable")?;
+    let start: Timestamp = own.start.parse().context("the start time is invalid")?;
     let end = own.end.as_ref().and_then(|end| end.parse().ok());
-    // The same one each time, so that a calendar updates its entry.
+    // Keep the ID stable, so that calendars update the existing entry.
     let id = own.id.clone().unwrap_or_else(|| utc(start));
     let status = match (own.canceled, own.pending) {
         (true, _) => "CANCELLED",
@@ -53,7 +53,7 @@ fn event(
         None => line("DURATION", USUAL, out)?,
     }
     line("STATUS", status, out)?;
-    if discreet {
+    if times_only {
         line("SUMMARY", "Appointment", out)?;
         return line("END", "VEVENT", out);
     }
@@ -65,7 +65,7 @@ fn event(
     let place = own.address.as_ref().map_or_else(String::new, address);
     let substitute = own.substitute.as_ref();
     let substitute = substitute.map(|name| format!("Substitute: {name}"));
-    let details = [&own.speciality, &own.visit_reason, &substitute, &own.url];
+    let details = [&own.specialty, &own.appointment_type, &substitute, &own.url];
     let details: Vec<&str> = details.into_iter().flatten().map(|text| &**text).collect();
     for (name, text) in [("LOCATION", place), ("DESCRIPTION", details.join("\n"))] {
         if !text.is_empty() {
@@ -87,7 +87,7 @@ fn utc(time: Timestamp) -> String {
     time.strftime("%Y%m%dT%H%M%SZ").to_string()
 }
 
-/// A text without what would end it or the line.
+/// Escapes characters that have a special meaning in iCalendar.
 fn escaped(text: &str) -> String {
     let mut escaped = String::new();
     for c in text.chars() {
@@ -101,7 +101,7 @@ fn escaped(text: &str) -> String {
     escaped
 }
 
-/// A line, which goes on after a line break and a space if it is long.
+/// Writes a line, folding it if it's too long.
 fn line(name: &str, value: &str, out: &mut impl Write) -> anyhow::Result<()> {
     let mut length = 0;
     for c in format!("{name}:{value}").chars() {
@@ -125,9 +125,9 @@ mod tests {
             start: "2027-01-21T13:30:00.000+01:00".into(),
             end: Some("2027-01-21T13:45:00.000+01:00".into()),
             practitioner: "Dr. Erika Muster".into(),
-            speciality: Some("Zahnärztin".into()),
+            specialty: Some("Zahnärztin".into()),
             substitute: Some("Dr. Max Beispiel".into()),
-            visit_reason: Some("Kontrolle; jährlich".into()),
+            appointment_type: Some("Kontrolle; jährlich".into()),
             patient: Some("Mia Muster".into()),
             address: Some(Address {
                 street: Some("Musterweg 1".into()),
@@ -140,10 +140,10 @@ mod tests {
         }
     }
 
-    fn written(entries: &[&OwnAppointment], discreet: bool) -> String {
+    fn written(entries: &[&OwnAppointment], times_only: bool) -> String {
         let now = "2027-01-01T08:00:00Z".parse().unwrap();
         let mut out = Vec::new();
-        write(entries, discreet, now, &mut out).unwrap();
+        write(entries, times_only, now, &mut out).unwrap();
         String::from_utf8(out).unwrap()
     }
 
@@ -162,7 +162,8 @@ mod tests {
             "STATUS:CONFIRMED",
             "SUMMARY:Dr. Erika Muster (Mia Muster)",
             "LOCATION:Musterweg 1\\, 12345 Musterstadt",
-            "DESCRIPTION:Zahnärztin\\nKontrolle\\; jährlich\\nSubstitute: Dr. Max Beispiel\\nhttps://www.doctolib.de/x",
+            "DESCRIPTION:Zahnärztin\\nKontrolle\\; jährlich\\nSubstitute: Dr. Max \
+             Beispiel\\nhttps://www.doctolib.de/x",
             "END:VEVENT",
             "END:VCALENDAR",
         ];
@@ -171,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn hides_all_but_the_time() {
+    fn hides_everything_except_the_time() {
         let mut own = own();
         (own.id, own.end, own.canceled) = (None, None, true);
         let text = written(&[&own], true);

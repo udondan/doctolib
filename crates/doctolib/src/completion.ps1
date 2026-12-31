@@ -1,8 +1,8 @@
 Register-ArgumentCompleter -Native -CommandName doctolib -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
-    # The words before the cursor. Never evaluated, so that redirections and
-    # subexpressions in the line do not run.
+    # The words before the cursor. They are never evaluated, so redirections and
+    # subexpressions in the line aren't executed.
     $words = @(foreach ($element in $commandAst.CommandElements) {
         $extent = $element.Extent
         if ($extent.StartOffset -ge $cursorPosition) { break }
@@ -15,7 +15,7 @@ Register-ArgumentCompleter -Native -CommandName doctolib -ScriptBlock {
         }
     })
     if ($wordToComplete -eq "") {
-        # Before PowerShell 7.3, an empty argument is dropped unless quoted.
+        # PowerShell before 7.3 drops empty arguments unless they're quoted.
         $passing = Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore
         $words += if ("$passing" -in "", "Legacy") { '""' } else { "" }
     }

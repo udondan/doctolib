@@ -1,9 +1,9 @@
-//! End-to-end tests of `doctolib mcp`, with a client that starts the binary
-//! against a server on loopback.
+//! End-to-end tests for `doctolib mcp`. A client starts the binary against a
+//! local server.
 //!
-//! Like the CLI tests, every server has its own state, which does not work on
-//! Windows. The requests keep the limit of one per second, so the tools are
-//! tested at the same time.
+//! As in the CLI tests, each server has its own state, which doesn't work on
+//! Windows. The limit of one request per second applies, so the tools are
+//! tested in parallel.
 #![cfg(not(windows))]
 
 use rmcp::model::CallToolRequestParams;
@@ -12,16 +12,16 @@ use rmcp::transport::TokioChildProcess;
 use rmcp::{RoleClient, ServiceExt as _};
 use serde_json::{Value, json};
 
-/// The tool list that clients see. `DOCTOLIB_UPDATE_GOLDEN=1` rewrites it.
+/// The tool list that clients see. Update it with `DOCTOLIB_UPDATE_GOLDEN=1`.
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/mcp-tools.json");
 
-/// `doctolib mcp` with its own state, and a client.
+/// A `doctolib mcp` process with its own state, and a client.
 struct Session {
     client: RunningService<RoleClient, ()>,
     state: tempfile::TempDir,
 }
 
-/// One answer for every request, which has what each of them reads.
+/// A single response with everything the various requests need.
 fn answer() -> Value {
     json!({
         "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt" }], "profiles": [],
@@ -41,7 +41,7 @@ fn answer() -> Value {
             "visit_motives": [{ "id": 1, "name": "Kontrolle" }],
             "agendas": [{ "id": 2, "practice_id": 3, "visit_motive_ids": [1] }],
         },
-        // In the future, whenever the tests run.
+        // Always in the future.
         "availabilities": [{ "slots": ["2099-01-20T09:00:00.000+01:00"] }],
     })
 }
@@ -55,7 +55,7 @@ impl Session {
         Self::with(cookie, "").await
     }
 
-    /// With a sign-in and settings.
+    /// Starts a server with a sign-in and settings.
     async fn with(cookie: &str, settings: &str) -> Self {
         let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
         let app =
@@ -96,14 +96,14 @@ impl Session {
         }
     }
 
-    /// Calls a tool. Returns its summary and its JSON, or `error` and the
-    /// JSON of the error.
+    /// Calls a tool. Returns its summary and JSON, or `error` and the error's
+    /// JSON.
     async fn call(&self, tool: &'static str, arguments: Value) -> (String, Value) {
         let (summary, value, _) = self.call_noted(tool, arguments).await;
         (summary, value)
     }
 
-    /// Like `call`, with the note about the settings, if there is one.
+    /// Like `call`, but also returns the note about settings, if there is one.
     async fn call_noted(
         &self,
         tool: &'static str,
@@ -144,8 +144,8 @@ async fn describes_the_tools() {
         "documents",
         "download_documents",
         "earliest",
-        "keywords",
         "login",
+        "lookup",
         "people",
         "profile",
         "search",
@@ -159,7 +159,7 @@ async fn describes_the_tools() {
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
         let name = tool.name.trim_start_matches("doctolib_");
-        let reads = ["appointments", "blocklist", "earliest", "keywords"].contains(&name)
+        let reads = ["appointments", "blocklist", "earliest", "lookup"].contains(&name)
             || [
                 "documents",
                 "people",
@@ -224,37 +224,37 @@ async fn searches() {
     let session = Session::start().await;
     let (summary, found) = session
         .call(
-            "doctolib_keywords",
+            "doctolib_lookup",
             json!({ "text": "Zahnarzt", "country": "it" }),
         )
         .await;
-    assert_eq!(summary, "1 specialities, 0 profiles");
-    assert_eq!(found["keywords"][0]["slug"], "zahnmedizin");
-    let place = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    assert_eq!(summary, "1 specialty, 0 profiles");
+    assert_eq!(found["specialties"][0]["slug"], "zahnmedizin");
+    let place = json!({ "specialty": "Zahnarzt", "location": "Musterstadt" });
     let (summary, found) = session.call("doctolib_search", place).await;
-    assert_eq!(summary, "Zahnarzt, Musterstadt: 1 results, page 1");
+    assert_eq!(summary, "Zahnarzt, Musterstadt: 1 result, page 1");
     assert_eq!(found["results"][0]["name"], "Praxis Muster");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn lists_free_times() {
+async fn lists_available_slots() {
     let session = Session::start().await;
     let url = json!({ "url": "/x/erika-muster" });
     let (summary, _) = session.call("doctolib_profile", url).await;
-    assert_eq!(summary, "Dr. Erika Muster: 1 kinds of appointments");
+    assert_eq!(summary, "Dr. Erika Muster: 1 appointment type");
     let query = json!({ "url": "/x/erika-muster", "insurance": "public", "from": "2027-01-20" });
     let (summary, found) = session.call("doctolib_slots", query).await;
-    assert_eq!(summary, "Dr. Erika Muster, Kontrolle: 1 free times");
+    assert_eq!(summary, "Dr. Erika Muster, Kontrolle: 1 available");
     assert_eq!(
         (&found["from"], &found["days"]),
         (&json!("2027-01-20"), &json!(7))
     );
-    // The time is at 9 on a Tuesday.
+    // The slot is at 9:00 on a Tuesday.
     let query = json!({
         "url": "/x/erika-muster", "from": "2099-01-20", "age": "6", "after": "08:00", "weekdays": ["tue"],
     });
     let (summary, found) = session.call("doctolib_slots", query).await;
-    assert_eq!(summary, "Dr. Erika Muster, Kontrolle: 1 free times");
+    assert_eq!(summary, "Dr. Erika Muster, Kontrolle: 1 available");
     let hours = json!({ "after": "08:00", "before": null, "weekdays": ["tue"] });
     assert_eq!(found["hours"], hours);
     for wrong in [json!({ "before": "noon" }), json!({ "age": "young" })] {
@@ -268,10 +268,10 @@ async fn lists_free_times() {
 #[tokio::test(flavor = "multi_thread")]
 async fn finds_the_earliest() {
     let session = Session::start().await;
-    let mut query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    let mut query = json!({ "specialty": "Zahnarzt", "location": "Musterstadt" });
     let (summary, found) = session.call("doctolib_earliest", query.clone()).await;
-    // The server says that there is one until tomorrow, but names a later one.
-    let expected = "checked 1, earliest: 2099-01-20T09:00:00.000+01:00, others can be earlier";
+    // The server claims there is a slot by tomorrow but returns a later one.
+    let expected = "checked 1, earliest: 2099-01-20T09:00:00.000+01:00, there may be earlier ones";
     assert_eq!(summary, expected);
     assert_eq!(found["complete"], false);
     assert_eq!(found["appointments"].as_array().unwrap().len(), 1);
@@ -285,24 +285,24 @@ async fn finds_the_earliest() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn applies_the_settings_of_the_user() {
+async fn applies_user_settings() {
     let settings = "insurance = 'public'\nlanguages = ['en']\nplace = 'Musterstadt'\n";
     let session = Session::with("", settings).await;
-    let query = json!({ "speciality": "Zahnarzt" });
+    let query = json!({ "specialty": "Zahnarzt" });
     let (_, found, note) = session.call_noted("doctolib_earliest", query).await;
     assert_eq!(found["insurance"], "public");
-    let expected = "from your settings: place Musterstadt; languages en; insurance public";
+    let expected = "from your settings: location Musterstadt; languages en; insurance public";
     assert_eq!(note.as_deref(), Some(expected));
 
-    // The call wins.
-    let query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt", "languages": [] });
+    // Parameters override settings.
+    let query = json!({ "specialty": "Zahnarzt", "location": "Musterstadt", "languages": [] });
     let (_, _, note) = session.call_noted("doctolib_search", query).await;
     assert_eq!(note, None);
 
-    // An error names them too.
-    let query = json!({ "url": "/x/erika-muster", "reason": "Beratung" });
+    // Errors mention the settings as well.
+    let query = json!({ "url": "/x/erika-muster", "appointment_type": "Beratung" });
     let (_, error, note) = session.call_noted("doctolib_slots", query).await;
-    assert_eq!(error["status"], "unknown_reason");
+    assert_eq!(error["status"], "unknown_type");
     assert_eq!(
         note.as_deref(),
         Some("from your settings: insurance public")
@@ -310,7 +310,7 @@ async fn applies_the_settings_of_the_user() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hides_what_the_user_blocked() {
+async fn hides_blocked_profiles() {
     let session = Session::start().await;
     let page = json!({ "url": "/x/praxis-muster", "note": "Botox" });
     let (summary, entry) = session.call("doctolib_block", page.clone()).await;
@@ -319,7 +319,7 @@ async fn hides_what_the_user_blocked() {
     let (summary, _) = session.call("doctolib_blocklist", json!({})).await;
     assert_eq!(summary, "1 blocked");
 
-    let query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    let query = json!({ "specialty": "Zahnarzt", "location": "Musterstadt" });
     let (_, found) = session.call("doctolib_search", query.clone()).await;
     assert_eq!(
         (&found["results"], &found["blocked"]),
@@ -339,10 +339,10 @@ async fn hides_what_the_user_blocked() {
     let (_, error) = session.call("doctolib_unblock", page).await;
     assert_eq!(error["status"], "not_found");
 
-    // A broken list is no reason to show what it hides.
+    // A broken blocklist doesn't silently reveal what it hides.
     let file = session.state.path().join("doctolib/blocklist.toml");
     std::fs::write(file, "nonsense").unwrap();
-    let mut query = json!({ "speciality": "Zahnarzt", "place": "Musterstadt" });
+    let mut query = json!({ "specialty": "Zahnarzt", "location": "Musterstadt" });
     for tool in ["doctolib_blocklist", "doctolib_search", "doctolib_earliest"] {
         let input = if tool == "doctolib_blocklist" {
             json!({})
@@ -358,10 +358,9 @@ async fn hides_what_the_user_blocked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tells_what_is_new_in_saved_searches() {
+async fn reports_new_appointments_in_saved_searches() {
     let session = Session::start().await;
-    let place =
-        json!({ "speciality": "Zahnarzt", "place": "Musterstadt", "reasons": ["Kontrolle"] });
+    let place = json!({ "specialty": "Zahnarzt", "location": "Musterstadt", "appointment_types": ["Kontrolle"] });
     let search = json!({ "search": place });
     let (summary, _) = session.call("doctolib_watch", search.clone()).await;
     assert_eq!(summary, "saved as 1: Zahnarzt, Musterstadt, Kontrolle");
@@ -373,7 +372,7 @@ async fn tells_what_is_new_in_saved_searches() {
     let (summary, _) = session.call("doctolib_watches", json!({})).await;
     assert_eq!(summary, "3 saved");
 
-    // The appointment of the search is too far away.
+    // The slot from the search is too far in the future.
     let (summary, found) = session.call("doctolib_check_watches", json!({})).await;
     assert_eq!(summary, "checked 3: 1 new");
     let results = &found["results"];
@@ -388,7 +387,7 @@ async fn tells_what_is_new_in_saved_searches() {
     let id = json!({ "id": 3 });
     let (summary, _) = session.call("doctolib_unwatch", id).await;
     assert_eq!(summary, "removed 3: Dr. Erika Muster, Kontrolle");
-    // Its number is not used again. The blocklist does not count here.
+    // Its number isn't reused. The blocklist doesn't apply here.
     let mut all = search.clone();
     all["search"]["include_blocked"] = json!(true);
     let (summary, _) = session.call("doctolib_watch", all).await;

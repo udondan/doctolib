@@ -1,4 +1,4 @@
-//! What `documents` prints.
+//! Text output of `documents`.
 
 use std::io::Write;
 
@@ -33,7 +33,7 @@ pub(crate) fn saved_files(result: &Saved, out: &mut impl Write) -> anyhow::Resul
     }
     for file in &result.files {
         let done = if file.existed {
-            "Already there"
+            "Already exists"
         } else {
             "Saved"
         };

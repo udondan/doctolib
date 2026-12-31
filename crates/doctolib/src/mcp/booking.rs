@@ -1,4 +1,4 @@
-//! The tools that change appointments, once the user allows it.
+//! Tools for booking and canceling, which the user has to enable first.
 
 use doctolib_core::model::{Address, BookingPlan, OwnAppointment};
 use doctolib_core::{CANCEL_REASONS, Country, Error, Insurance, Order};
@@ -15,85 +15,88 @@ use crate::agent;
 use crate::booking::late;
 use crate::settings::AGENT_BOOKING;
 
-/// The input of `doctolib_book`.
+/// Input of `doctolib_book`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct BookParams {
-    /// The `url` of the profile. With `pid` in it, only that practice counts.
+    /// The profile's `url`. If it contains a `pid`, only that practice is
+    /// considered.
     url: String,
-    /// The time, from `doctolib_slots` or `doctolib_earliest`, or like
+    /// Start time from `doctolib_slots` or `doctolib_earliest`, or in the form
     /// `2027-01-31 09:00`.
     time: String,
-    /// The kind of appointment: its number or a part of its name. Not needed
-    /// if there is only one.
-    reason: Option<String>,
-    /// The insurance of the patient: `public` (gesetzlich) or `private`
-    /// (privat). Default: the one in the settings of the user, else in their
+    /// Appointment type: its ID or part of its name. Optional if there is only
+    /// one.
+    appointment_type: Option<String>,
+    /// The patient's insurance: `public` (gesetzlich) or `private` (privat).
+    /// Defaults to the user's setting, then to the insurance saved in their
     /// account.
     insurance: Option<Insurance>,
-    /// Whether the patient has been to this practice before. Default: false.
+    /// Whether the patient has been to this practice before. Defaults to
+    /// false.
     #[serde(default)]
-    known: bool,
-    /// Whom it is for: a person in the account, like `Mia`. Default: the user.
+    existing_patient: bool,
+    /// The patient: a person in the account, e.g. `Mia`. Defaults to the user.
     person: Option<String>,
-    /// The address of the patient, like `Musterweg 1, 12345 Musterstadt`. Only
-    /// needed after the tool failed with `address_missing`.
+    /// The patient's address, e.g. `Musterweg 1, 12345 Musterstadt`. Only
+    /// needed after an `address_missing` error.
     address: Option<String>,
-    /// Reserves the time only for a moment, shows what would be booked, and
-    /// books nothing. Default: false.
+    /// Shows what would be booked without booking it. Reserves the slot for a
+    /// moment to do so. Defaults to false.
     #[serde(default)]
     preview: bool,
 }
 
-/// What `doctolib_book` did.
+/// Result of `doctolib_book`.
 #[derive(Debug, Serialize, JsonSchema)]
 struct Booking {
-    /// Whether it is booked. False for a preview.
+    /// Whether the appointment was booked. False for a preview.
     booked: bool,
-    /// The new appointment, with the id to cancel it.
+    /// The new appointment, including the ID for canceling it.
     appointment: Option<OwnAppointment>,
-    /// What was asked for, with the price and the notices of the practice.
+    /// Details of the booking, including the price and the practice's notices.
     plan: BookingPlan,
 }
 
-/// The input of `doctolib_cancel`.
+/// Input of `doctolib_cancel`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct CancelParams {
-    /// The `id` of the appointment from `doctolib_appointments`, or its time,
-    /// like `2027-01-31 09:00`.
+    /// The appointment's `id` from `doctolib_appointments`, or its start time,
+    /// e.g. `2027-01-31 09:00`.
     appointment: String,
-    /// Why, for the practice: `other`, `cannot_attend`, `not_available`,
-    /// `not_needed` or `found_another`. Default: `other`.
+    /// Reason to give the practice: `other`, `cannot_attend`, `not_available`,
+    /// `not_needed` or `found_another`. Defaults to `other`.
     reason: Option<String>,
-    /// A message to the practice, up to 160 characters.
+    /// Message to the practice, up to 160 characters.
     #[serde(default)]
     message: String,
-    /// Shows the appointment and cancels nothing. Default: false.
+    /// Shows the appointment without canceling it. Defaults to false.
     #[serde(default)]
     preview: bool,
 }
 
-/// What `doctolib_cancel` did.
+/// Result of `doctolib_cancel`.
 #[derive(Debug, Serialize, JsonSchema)]
 struct Cancellation {
-    /// Whether it is canceled. False for a preview.
+    /// Whether the appointment was canceled. False for a preview.
     canceled: bool,
-    /// Whether it is in less than 48 hours, when the practice may charge a fee.
+    /// Whether it's less than 48 hours away, in which case the practice may
+    /// charge a fee.
     late: bool,
     appointment: OwnAppointment,
 }
 
-/// Refuses to go on after the client canceled the call.
+/// Stops if the client has canceled the call.
 fn stopped(context: &RequestContext<RoleServer>) -> Result<(), Error> {
     if context.ct.is_cancelled() {
-        let message = "the call was canceled, so nothing was changed";
+        let message = "the call was canceled, nothing was changed";
         return Err(Error::InvalidInput(message.to_owned()));
     }
     Ok(())
 }
 
 impl Server {
-    /// Whether there is a new session, since Doctolib had ended the one that
-    /// the server has. Nothing was changed then, so the caller can try again.
+    /// Renews the session if Doctolib ended it. Returns true if the caller
+    /// should retry, which is safe because nothing was changed.
     async fn renewed<T>(&self, result: &Result<T, Error>) -> Result<bool, Error> {
         let ended = matches!(result, Err(Error::LoginRequired));
         if ended {
@@ -110,7 +113,7 @@ impl Server {
     ) -> Result<Booking, Error> {
         agent::allowed(&crate::env, AGENT_BOOKING)?;
         let address = params.address.as_deref().map(|text| {
-            let message = "the address must be like Musterweg 1, 12345 Musterstadt";
+            let message = "expected an address like Musterweg 1, 12345 Musterstadt";
             Address::parse(text).ok_or_else(|| Error::InvalidInput(message.to_owned()))
         });
         let settings = &self.context.settings;
@@ -118,13 +121,13 @@ impl Server {
             insurance: settings.insurance(params.insurance, Country::Germany, used),
             url: params.url,
             start: params.time,
-            reason: params.reason,
-            known: params.known,
+            appointment_type: params.appointment_type,
+            existing_patient: params.existing_patient,
             person: params.person,
             address: address.transpose()?,
         };
         let client = self.client(Country::of_url(&order.url).unwrap_or_default())?;
-        // Doctolib holds one reservation for each account.
+        // Doctolib only holds one reservation per account.
         let _alone = self.changes.lock().await;
         stopped(context)?;
         let mut reserved = self.account.reserve(&client, &order).await;
@@ -133,7 +136,7 @@ impl Server {
         }
         let reservation = reserved?;
         let plan = reservation.plan.clone();
-        // From the confirmation on, it is too late to stop.
+        // Once the confirmation is sent, there's no going back.
         let stop = stopped(context);
         let appointment = if params.preview || stop.is_err() {
             self.account.release().await?;
@@ -170,7 +173,7 @@ impl Server {
     ) -> Result<Cancellation, Error> {
         let mut own = self.account.appointment(&params.appointment).await?;
         if !params.preview {
-            let missing = "the id of this appointment, cancel it on the website";
+            let missing = "no ID for this appointment, please cancel it on the website";
             let missing = Error::NotFound(missing.to_owned());
             let id = own.id.as_deref().ok_or(missing)?;
             stopped(context)?;
@@ -190,7 +193,7 @@ impl Server {
 impl Server {
     #[tool(
         title = "Book an appointment",
-        description = "Books a free appointment on Doctolib in Germany for the user or a person in their account. This is a real appointment at a practice. Get the time from doctolib_slots or doctolib_earliest first. With `preview`, it books nothing and returns what would be booked, with the price and the notices of the practice. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_booking on`, with login_required without a sign-in, and with needs_website if the practice has questions or wants a referral or a payment: then only the user can book, at the url in the error. After outcome_unknown, look at doctolib_appointments before you call it again, or it can book twice.",
+        description = "Books a real appointment at a practice through the user's German Doctolib account, for the user or someone else in their account. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
         annotations(
             title = "Book an appointment",
             read_only_hint = false,
@@ -211,7 +214,7 @@ impl Server {
             if done.booked {
                 format!("booked: {start}")
             } else {
-                format!("preview, nothing booked: {start}")
+                format!("preview, nothing was booked: {start}")
             }
         });
         self.note(&used, result)
@@ -219,7 +222,7 @@ impl Server {
 
     #[tool(
         title = "Cancel an appointment",
-        description = "Cancels an upcoming appointment of the user on Doctolib in Germany, for good: the time can be gone right after. Get the id from doctolib_appointments. With `preview`, it cancels nothing and returns the appointment, and whether it is so late that the practice may charge a fee. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_booking on`, and with login_required without a sign-in. After outcome_unknown, look at doctolib_appointments.",
+        description = "Cancels an upcoming appointment in the user's German Doctolib account. This can't be undone, and the slot may be taken by someone else right away. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
         annotations(
             title = "Cancel an appointment",
             read_only_hint = false,
@@ -239,7 +242,7 @@ impl Server {
             if done.canceled {
                 format!("canceled: {start}")
             } else {
-                format!("preview, nothing canceled: {start}")
+                format!("preview, nothing was canceled: {start}")
             }
         })
     }

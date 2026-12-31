@@ -1,12 +1,12 @@
-//! The practices and the kinds of appointments of a profile.
+//! A profile's practices and appointment types.
 
 mod about;
 
 use serde::Deserialize;
 
 use crate::age::{AgeLimit, Refused};
-use crate::keywords::full_name;
-use crate::model::{Address, Closed, Practice, Price, ProfileDetails, VisitReason};
+use crate::lookup::full_name;
+use crate::model::{Address, AppointmentType, Closed, Practice, Price, ProfileDetails};
 use crate::{Client, Error};
 
 const PATH: &str = "/online_booking/api/slot_selection_funnel/v1/info.json";
@@ -30,12 +30,13 @@ struct Data {
 struct Profile {
     id: Option<u64>,
     name_with_title: Option<String>,
-    speciality: Option<Speciality>,
+    #[serde(rename = "speciality")]
+    specialty: Option<Specialty>,
     bookable_on_request_enabled: Option<bool>,
 }
 
 #[derive(Deserialize)]
-struct Speciality {
+struct Specialty {
     name: Option<String>,
 }
 
@@ -59,7 +60,7 @@ struct Motive {
     age_referral_restrictions: Option<Vec<AgeRestriction>>,
 }
 
-/// Calendars that refuse some ages.
+/// Calendars that don't accept certain ages.
 #[derive(Deserialize)]
 struct AgeRestriction {
     #[serde(flatten)]
@@ -67,15 +68,15 @@ struct AgeRestriction {
     age: Option<Refused>,
 }
 
-/// Calendars that take no new patients. Without numbers, it is all.
+/// Calendars that don't accept new patients. No IDs means all of them.
 #[derive(Deserialize)]
 struct Restriction {
     insurance_sector: Option<String>,
     agenda_ids: Option<Vec<u64>>,
 }
 
-/// Who can book a kind of appointment: in all calendars, or in the one that
-/// it names, which goes first.
+/// Who can book an appointment type, either in all calendars or in the one
+/// specified. Rules for a single calendar take precedence.
 #[derive(Deserialize)]
 struct Configuration {
     insurance: Option<String>,
@@ -106,7 +107,7 @@ impl Fee {
 }
 
 impl Configuration {
-    /// Whether patients can book online. `None` if it does not say.
+    /// Whether patients can book online, or `None` if not specified.
     fn open(&self) -> Option<bool> {
         match (self.disabled, self.online_booking_status.as_deref()) {
             (Some(true), _) | (_, Some("disabled")) => Some(false),
@@ -116,7 +117,7 @@ impl Configuration {
     }
 }
 
-/// Whether patients with an insurance can book a calendar.
+/// Whether patients with this insurance can book a calendar.
 fn open(configurations: &[Configuration], insurance: Option<&str>, agenda: u64) -> bool {
     let rule = |id: Option<u64>| {
         let mut rules = configurations.iter();
@@ -127,7 +128,7 @@ fn open(configurations: &[Configuration], insurance: Option<&str>, agenda: u64) 
     rule(Some(agenda)).or_else(|| rule(None)).unwrap_or(true)
 }
 
-/// The range of several prices, which can differ between calendars.
+/// Combines the prices of several calendars into a range.
 fn range(prices: impl Iterator<Item = Price>) -> Option<Price> {
     prices.reduce(|a, b| Price {
         from: a.from.min(b.from),
@@ -162,9 +163,9 @@ impl Place {
 }
 
 impl Motive {
-    /// `None` if no calendar has such appointments, or if they are disabled
-    /// for every insurance.
-    fn reason(self, agendas: &[Agenda], fees: &[Fee]) -> Option<VisitReason> {
+    /// Returns `None` if no calendar offers this type or it's disabled for
+    /// every insurance.
+    fn kind(self, agendas: &[Agenda], fees: &[Fee]) -> Option<AppointmentType> {
         let agendas = agendas
             .iter()
             .filter(|agenda| agenda.visit_motive_ids.contains(&self.id));
@@ -212,16 +213,16 @@ impl Motive {
             }
         };
         let restrictions = self.new_patient_restrictions.into_iter();
-        let closed_to_new = restrictions.map(calendars).collect();
+        let closed_to_new_patients = restrictions.map(calendars).collect();
         let limits = self.age_referral_restrictions.into_iter().flatten();
         let ages = limits.filter_map(|limit| {
             let of = calendars(limit.calendars);
             AgeLimit::read(of.insurance, of.agenda_ids, &limit.age?)
         });
         let ages = ages.collect();
-        bookable.then(|| VisitReason {
+        bookable.then(|| AppointmentType {
             closed,
-            closed_to_new,
+            closed_to_new_patients,
             ages,
             id: self.id,
             name: full_name(&[self.name]),
@@ -233,8 +234,8 @@ impl Motive {
     }
 }
 
-/// What names a profile in its address, whatever comes before and after it:
-/// the last part of the path.
+/// Extracts the slug that identifies a profile, i.e. the last segment of the
+/// URL path.
 pub fn profile_slug(url: &str) -> Option<String> {
     let path = url.trim().split(['?', '#']).next()?;
     let slug = path.rsplit('/').find(|part| !part.is_empty())?;
@@ -242,7 +243,7 @@ pub fn profile_slug(url: &str) -> Option<String> {
 }
 
 impl Client {
-    /// The profile with the address `url`, or a path on Doctolib.
+    /// Loads the profile at `url`, which may also be a path on Doctolib.
     pub async fn profile(&self, url: &str) -> Result<ProfileDetails, Error> {
         let page = self.doctolib.page(url.trim());
         let slug = page.as_ref().and_then(|page| {
@@ -250,7 +251,7 @@ impl Client {
             Some(last.to_owned())
         });
         let (Some(page), Some(slug)) = (page, slug) else {
-            let message = format!("{url:?} is not the address of a profile on Doctolib");
+            let message = format!("{url:?} is not a Doctolib profile URL");
             return Err(Error::InvalidInput(message));
         };
         let query = [
@@ -258,20 +259,20 @@ impl Client {
             ("locale", self.country.code().to_owned()),
         ];
         let Answer { data } = self.doctolib.get(PATH, &query).await?;
-        let reasons = data.visit_motives.into_iter();
+        let kinds = data.visit_motives.into_iter();
         Ok(ProfileDetails {
             id: data.profile.id,
             name: full_name(&[data.profile.name_with_title]),
-            speciality: data.profile.speciality.and_then(|s| s.name),
+            specialty: data.profile.specialty.and_then(|s| s.name),
             on_request: data.profile.bookable_on_request_enabled != Some(false),
             url: page.into(),
             languages: Vec::new(),
             website: None,
             description: None,
-            details_missing: None,
+            details_error: None,
             practices: data.places.into_iter().map(Place::practice).collect(),
-            visit_reasons: reasons
-                .filter_map(|motive| motive.reason(&data.agendas, &data.fees))
+            appointment_types: kinds
+                .filter_map(|motive| motive.kind(&data.agendas, &data.fees))
                 .collect(),
         })
     }

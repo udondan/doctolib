@@ -1,4 +1,4 @@
-//! What `book` and `cancel` print.
+//! Text output of `book`, `cancel`, `appointments` and `people`.
 
 use std::io::Write;
 
@@ -23,8 +23,8 @@ pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyho
     if lists.iter().all(|(_, list)| list.is_empty()) {
         writeln!(out, "No appointments.")?;
     }
-    if result.more {
-        writeln!(out, "\nThere are more appointments on the website.")?;
+    if result.has_more {
+        writeln!(out, "\nYou have more upcoming appointments on the website.")?;
     }
     Ok(())
 }
@@ -32,11 +32,11 @@ pub(crate) fn appointments(result: &Appointments, out: &mut impl Write) -> anyho
 pub(crate) fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
     let canceled = if found.canceled { ", canceled" } else { "" };
     writeln!(out, "\n  {}{canceled}", minute(&found.start))?;
-    let who = join(&[Some(&found.practitioner), found.speciality.as_deref()]);
+    let who = join(&[Some(&found.practitioner), found.specialty.as_deref()]);
     writeln!(out, "  {who}")?;
     for (label, value) in [
         ("substitute: ", &found.substitute),
-        ("", &found.visit_reason),
+        ("", &found.appointment_type),
         ("for ", &found.patient),
         ("", &found.address.as_ref().map(address)),
         ("", &found.url),
@@ -50,7 +50,7 @@ pub(crate) fn own(found: &OwnAppointment, out: &mut impl Write) -> anyhow::Resul
 
 pub(crate) fn people(result: &People, out: &mut impl Write) -> anyhow::Result<()> {
     for person in &result.people {
-        let you = if person.main { " (you)" } else { "" };
+        let you = if person.account_holder { " (you)" } else { "" };
         let age = person.age.map(|age| counted(age, "year"));
         let insurance = person.insurance.map(doctolib_core::Insurance::name);
         let name = format!("{}{you}", person.name);
@@ -59,7 +59,7 @@ pub(crate) fn people(result: &People, out: &mut impl Write) -> anyhow::Result<()
     Ok(())
 }
 
-/// What would be booked.
+/// Prints what would be booked.
 pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<()> {
     writeln!(out, "\n  {}", minute(&plan.start))?;
     writeln!(out, "  {}", clean(&plan.name))?;
@@ -71,7 +71,7 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
     let insurance = plan.insurance.map(doctolib_core::Insurance::name);
     for (label, value) in [
         ("", address(&plan.address)),
-        ("", clean(&plan.visit_reason.name)),
+        ("", clean(&plan.appointment_type.name)),
         ("for ", join(&[Some(&plan.patient), Some(new)])),
         (
             "address: ",
@@ -95,7 +95,7 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
 }
 
 pub(crate) fn booked(result: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
-    let open = " (the practice still has to confirm it)";
+    let open = " (still to be confirmed by the practice)";
     writeln!(out, "Booked{}:", if result.pending { open } else { "" })?;
     own(result, out)
 }
@@ -109,7 +109,7 @@ pub(crate) fn canceled(result: &Canceled, out: &mut impl Write) -> anyhow::Resul
 
 #[cfg(test)]
 mod tests {
-    use doctolib_core::model::{Address, ReasonName};
+    use doctolib_core::model::{Address, TypeName};
 
     use super::*;
 
@@ -125,7 +125,7 @@ mod tests {
             start: "2027-01-21T13:30:00.000+01:00".into(),
             name: "Dr. Erika Muster".into(),
             address: Address::default(),
-            visit_reason: ReasonName {
+            appointment_type: TypeName {
                 id: 1,
                 name: "Kontrolle".into(),
             },

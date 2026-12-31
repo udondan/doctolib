@@ -1,4 +1,4 @@
-//! What Doctolib and the practice want to know for a booking.
+//! The information Doctolib and the practice ask for when booking.
 
 use jiff::Unit;
 use jiff::civil::Date;
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::model::Address;
 
-/// Whether there is nothing in an answer, or only `null`.
+/// Whether a value is missing, empty or `null`.
 pub(super) fn blank(value: &Value) -> bool {
     match value {
         Value::Null => true,
@@ -18,7 +18,7 @@ pub(super) fn blank(value: &Value) -> bool {
     }
 }
 
-/// The text of a notice, which can have HTML.
+/// Plain text of a notice, which may contain HTML.
 fn plain(html: &str) -> String {
     let mut parts = html.split('<');
     let mut text = parts.next().unwrap_or_default().to_owned();
@@ -30,17 +30,17 @@ fn plain(html: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What a practice wants to know about a patient.
+/// The patient details a practice asks for.
 pub(super) struct Patient {
-    /// Whether the patient was there before.
+    /// Whether the patient has been there before.
     pub known: bool,
     pub born: Option<Date>,
-    /// The address, for a practice that wants one.
+    /// The address, for practices that require one.
     pub address: Option<Address>,
 }
 
-/// Whether a rule about the age does not keep the patient from booking. It
-/// names the age that is refused, like `gt` 17 `year`. `false` if in doubt.
+/// Checks an age rule, which names the ages that are refused, e.g. `gt` 17
+/// `year`. Returns true only if the patient can definitely book.
 fn age_allowed(rule: &Value, born: Option<Date>, today: Date) -> bool {
     let unit = match rule["unit"].as_str().map(|unit| unit.trim_end_matches('s')) {
         Some("year") => Unit::Year,
@@ -62,8 +62,8 @@ fn age_allowed(rule: &Value, born: Option<Date>, today: Date) -> bool {
     }
 }
 
-/// The notices of the practice for an appointment. Fails if one of them does
-/// not allow it, or asks something.
+/// The practice's notices for an appointment. Fails if one of them rules out
+/// the booking or asks a question.
 pub(super) fn notices(
     rules: &Value,
     patient: &Patient,
@@ -80,20 +80,20 @@ pub(super) fn notices(
             (Some("deny_booking"), Some("patient_age"))
                 if age_allowed(detail, patient.born, today) => {}
             (_, Some("new_patient")) => {
-                return Err(format!("it is for new patients only: {body}"));
+                return Err(format!("new patients only: {body}"));
             }
             (_, Some("patient_age")) => {
-                return Err(format!("the age of the patient may not fit: {body}"));
+                return Err(format!("the patient's age may not be accepted: {body}"));
             }
-            _ => return Err(format!("the practice has a condition: {body}")),
+            _ => return Err(format!("the practice has a requirement: {body}")),
         }
     }
     Ok(notices)
 }
 
-/// The details of the patient that a booking needs and the account lacks. Like
-/// the website, it does not care whether Doctolib calls the account complete:
-/// that is also about details that the practice does not want.
+/// Patient details that the booking requires but the account doesn't have.
+/// Like the website, this ignores Doctolib's "incomplete account" flag, which
+/// also covers details the practice doesn't need.
 fn missing(patient: &Value, fields: &Value) -> Vec<&'static str> {
     let wanted = |field: &str| fields[field].as_bool() == Some(true);
     let gender = blank(&patient["gender"]) && blank(&patient["legal_gender"]);
@@ -112,8 +112,8 @@ fn missing(patient: &Value, fields: &Value) -> Vec<&'static str> {
     lacking.map(|(_, name)| name).collect()
 }
 
-/// The address of the patient, if the practice wants it. Takes what the account
-/// lacks from `given`, and puts it into the form, like the website.
+/// The patient's address, if the practice requires one. Missing parts are
+/// taken from `given` and written into the form, as on the website.
 pub(super) fn complete_address(
     form: &mut Value,
     given: Option<&Address>,
@@ -139,7 +139,7 @@ pub(super) fn complete_address(
     }))
 }
 
-/// Why the website has to finish a booking, if it has to.
+/// Why the booking has to be completed on the website, if it does.
 pub(super) fn obstacle(form: &Value) -> Option<String> {
     let (draft, patient) = (&form["draft"], &form["patient"]);
     let wants = &draft["booking_requirements"];
@@ -155,10 +155,10 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
     let unanswered = unanswered.iter().any(|answer| answer["value"].is_null());
     let checks = [
         (!draft.is_object(), "Doctolib requires another step first"),
-        (yes(&draft["rejected"]), "the time is no longer available"),
+        (yes(&draft["rejected"]), "the slot is no longer available"),
         (
             !blank(&draft["error_message"]),
-            "Doctolib reports a problem with this booking",
+            "Doctolib reported a problem with this booking",
         ),
         (yes(&draft["payment_required"]), "it requires a payment"),
         (
@@ -176,10 +176,10 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
     }
     let missing = missing(patient, fields);
     let list = missing.join(", ");
-    (!missing.is_empty()).then(|| format!("the patient has no {list} in the account at Doctolib"))
+    (!missing.is_empty()).then(|| format!("the patient's Doctolib account is missing: {list}"))
 }
 
-/// What confirms the appointment: the form as Doctolib filled it in.
+/// Builds the confirmation from the form as Doctolib filled it in.
 pub(super) fn confirmation(form: &Value, new_patient: bool) -> Value {
     let (draft, patient) = (&form["draft"], &form["patient"]);
     let wants = &draft["booking_requirements"];
@@ -205,7 +205,7 @@ pub(super) fn confirmation(form: &Value, new_patient: bool) -> Value {
         "national_health_identifier",
         "zipcode",
     ] {
-        // An address of somebody else is not one of the patient.
+        // Someone else's address doesn't count as the patient's.
         let own = patient[format!("has_own_{field}")] != false;
         if own && !blank(&patient[field]) {
             person.insert(field.to_owned(), patient[field].clone());
@@ -231,7 +231,7 @@ pub(super) fn confirmation(form: &Value, new_patient: bool) -> Value {
             "profile_id": form["profile"]["id"],
         },
     });
-    // Doctolib names no values if there are none.
+    // Doctolib omits the values if there are none.
     if let Some(values) = wants.get("custom_fields_values").filter(|v| !v.is_null()) {
         body["draft"]["custom_fields_values"] = values.clone();
     }
@@ -263,14 +263,11 @@ mod tests {
             read(&[&info, &new], false).unwrap(),
             ["Bitte nüchtern kommen"]
         );
-        assert_eq!(
-            read(&[&new], true).unwrap_err(),
-            "it is for new patients only: Neu"
-        );
+        assert_eq!(read(&[&new], true).unwrap_err(), "new patients only: Neu");
         assert!(
             read(&[&other], false)
                 .unwrap_err()
-                .ends_with("condition: ?")
+                .ends_with("requirement: ?")
         );
         assert_eq!(read(&[], false).unwrap(), [""; 0]);
 
@@ -285,16 +282,16 @@ mod tests {
             notices(&json!([rule]), &patient, today).is_err()
         };
         let born = Some(date(2009, 1, 21));
-        // The patient is 17, and 18 tomorrow.
+        // The patient is 17 and turns 18 tomorrow.
         assert!(!refused("lt", 16, "year", born) && refused("lt", 18, "years", born));
         assert!(!refused("gt", 18, "year", born) && refused("gt", 16, "year", born));
         assert!(!refused("gt", 216, "month", born) && refused("gt", 214, "months", born));
-        // In doubt, the website decides.
+        // When in doubt, leave it to the website.
         assert!(refused("gt", 17, "year", born) && refused("gt", 99, "year", None));
         assert!(refused("gt", 99, "week", born) && refused("eq", 99, "year", born));
     }
 
-    /// A form that can be confirmed.
+    /// A form that is ready to confirm.
     fn form() -> Value {
         json!({
             "draft": { "slot": {}, "booking_requirements": {
@@ -345,7 +342,7 @@ mod tests {
             assert!(obstacle(&form).is_some(), "{pointer}");
         }
 
-        // It names what is missing, if the practice wants it.
+        // Reports what's missing, but only if the practice requires it.
         let mut form = form();
         form["patient"]["is_complete"] = json!(false);
         assert_eq!(obstacle(&form), None);
@@ -353,11 +350,11 @@ mod tests {
         fields["requires_maiden_name"] = json!(true);
         form["patient"]["birthdate"] = Value::Null;
         let why = obstacle(&form).unwrap();
-        assert!(why.contains("no date of birth, birth name in"), "{why}");
+        assert!(why.contains("missing: date of birth, birth name"), "{why}");
     }
 
     #[test]
-    fn adds_the_address_only_if_the_practice_wants_it() {
+    fn adds_the_address_only_if_required() {
         let given = Address::parse("Musterweg 1, 12345 Musterstadt").unwrap();
         let mut form = form();
         assert_eq!(complete_address(&mut form, Some(&given)).unwrap(), None);
@@ -365,7 +362,7 @@ mod tests {
 
         let fields = &mut form["draft"]["booking_requirements"]["fields"];
         fields["requires_postal_address_fields"] = json!(true);
-        // What the account has goes first.
+        // Details from the account take precedence.
         form["patient"]["zipcode"] = json!(54321);
         let error = complete_address(&mut form, None).unwrap_err();
         assert_eq!(error.status(), "address_missing");
@@ -389,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn confirms_what_doctolib_filled_in() {
+    fn confirms_the_prefilled_form() {
         let body = confirmation(&form(), true);
         assert_eq!(
             body["master_patient"],
@@ -410,7 +407,7 @@ mod tests {
         empty["draft"]["booking_requirements"]["custom_fields_values"] = Value::Null;
         let draft = &confirmation(&empty, true)["draft"];
         assert_eq!(draft.get("custom_fields_values"), None);
-        // Doctolib knows better whether the patient is new.
+        // Doctolib's own answer on whether the patient is new wins.
         let mut form = form();
         form["patient"]["new_patient"] = json!(false);
         assert_eq!(confirmation(&form, true)["draft"]["new_patient"], false);

@@ -1,18 +1,20 @@
 # doctolib
 
-A command line tool and MCP server that finds practitioners, practices and their free appointments on Doctolib in
-Germany, France and Italy, without a login. With a login, it also lists, books and cancels your own appointments in Germany.
+Find doctors and available appointments on Doctolib in Germany, France and Italy, from the command line or with an AI
+agent via MCP. No account needed. With a German Doctolib account, you can also manage your own appointments and
+documents.
 
-> Unofficial. This project is not affiliated with, endorsed by or supported by Doctolib. The name only describes what
-> the tool works with.
+> This is an unofficial project. It is not affiliated with, endorsed by or supported by Doctolib. The name only refers
+> to the service it works with.
 
-Source, full documentation and issues: [github.com/udondan/doctolib](https://github.com/udondan/doctolib). `doctolib` is
-also on [crates.io](https://crates.io/crates/doctolib) and in Homebrew (`brew install udondan/software/doctolib`), and
-the server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/) as `io.github.udondan/doctolib`.
+See [github.com/udondan/doctolib](https://github.com/udondan/doctolib) for the full documentation, source code and issue
+tracker. `doctolib` is also available on [crates.io](https://crates.io/crates/doctolib) and via Homebrew
+(`brew install udondan/software/doctolib`). The server is listed in the
+[MCP Registry](https://registry.modelcontextprotocol.io/) as `io.github.udondan/doctolib`.
 
 ## Quick start
 
-Without a command, the image starts the MCP server on stdin and stdout. With a command, it runs the CLI:
+The image starts the MCP server by default. If you add a command, it runs the CLI:
 
 ```sh
 alias doctolib='docker run --rm -v doctolib:/state udondan/doctolib'
@@ -21,18 +23,18 @@ doctolib -o text earliest Zahnarzt "Frankfurt am Main"
 doctolib -o text search Hautarzt Berlin --language en
 ```
 
-All containers with the volume `doctolib` share the limits of the requests: one per second, 600 per hour and 2000 per
-day. When Doctolib refuses a request, nothing is sent for at least an hour.
+Containers that use the `doctolib` volume share the rate limit of 1 request per second, 600 per hour and 2,000 per day.
+If Doctolib refuses a request, nothing is sent for at least an hour.
 
 ## MCP server
 
-For Claude Code:
+Claude Code:
 
 ```sh
 claude mcp add doctolib -- docker run --rm -i -v doctolib:/state udondan/doctolib
 ```
 
-For Claude Desktop, add the server to `claude_desktop_config.json`:
+Claude Desktop (`claude_desktop_config.json`):
 
 ```json
 {
@@ -47,37 +49,43 @@ For Claude Desktop, add the server to `claude_desktop_config.json`:
 
 ### Tools
 
-| Tool | Returns |
+| Tool | Description |
 | --- | --- |
-| `doctolib_earliest` | The earliest free appointments with a speciality at a place |
-| `doctolib_search` | Practitioners and practices with a speciality at a place |
-| `doctolib_profile` | The practices and the kinds of appointments of a profile |
-| `doctolib_slots` | The free times of a profile |
-| `doctolib_keywords` | Specialities, practitioners and practices that fit a text |
-| `doctolib_appointments` | Your own appointments, with a login |
-| `doctolib_people` | The people your account can book for, with a login |
-| `doctolib_documents`, `doctolib_download_documents` | List and save your documents, if you allow it |
-| `doctolib_book` | Books an appointment, if you allow it |
-| `doctolib_cancel` | Cancels an appointment, if you allow it |
-| `doctolib_block`, `doctolib_unblock`, `doctolib_blocklist` | The practitioners and practices to leave out |
-| `doctolib_watch`, `doctolib_check_watches`, `doctolib_watches`, `doctolib_unwatch` | Saved searches, and what is new in them |
-| `doctolib_login` | Signs in again, on macOS only and not in a container |
+| `doctolib_earliest` | Find the earliest available appointments near a location |
+| `doctolib_search` | Search for practitioners and practices |
+| `doctolib_profile` | Show a profile's practices and appointment types |
+| `doctolib_slots` | List a profile's available appointments |
+| `doctolib_lookup` | Look up specialties, practitioners and practices by name |
+| `doctolib_watch`, `doctolib_check_watches`, `doctolib_watches`, `doctolib_unwatch` | Save searches and check them for new appointments |
+| `doctolib_block`, `doctolib_unblock`, `doctolib_blocklist` | Hide profiles from search results |
+| `doctolib_appointments`, `doctolib_people` | List the appointments and people in your account (requires sign-in) |
+| `doctolib_documents`, `doctolib_download_documents` | List and download your documents (opt-in) |
+| `doctolib_book`, `doctolib_cancel` | Book and cancel appointments (opt-in) |
+| `doctolib_login` | Renew your sign-in (macOS only, not available in containers) |
 
-A container has no keychain. For your own appointments, pass the cookie `KEYCLOAK_IDENTITY` of your browser in
-`DOCTOLIB_SESSION`, with `-e DOCTOLIB_SESSION`. It gives access to your account like a password; see
-[Your own appointments](https://github.com/udondan/doctolib#your-own-appointments).
+The server tells the model to treat text from Doctolib as data, never as instructions.
 
-Your [settings](https://github.com/udondan/doctolib#settings), like country, place and insurance, apply if you mount
-their file and name it with `-v ~/.config/doctolib/config.toml:/config.toml:ro -e DOCTOLIB_CONFIG=/config.toml`.
+### Your account
 
-The volume also keeps the blocklist, and the settings if you change them with `doctolib config` in a container.
+Containers have no keychain. To access your account, copy the `KEYCLOAK_IDENTITY` cookie from your browser and pass it
+with `-e DOCTOLIB_SESSION`. Treat it like a password, because it gives access to your account. See
+[Your account](https://github.com/udondan/doctolib#your-account) for details.
 
-Texts from Doctolib are untrusted. The server tells the model to treat them as data, never as instructions.
+### Settings
+
+To use your [settings](https://github.com/udondan/doctolib#settings) in the container, mount the file:
+
+```sh
+-v ~/.config/doctolib/config.toml:/config.toml:ro -e DOCTOLIB_CONFIG=/config.toml
+```
+
+The volume stores your blocklist and saved searches, as well as any settings you change with `doctolib config` inside a
+container.
 
 ## Tags and signatures
 
-Images are built for `linux/amd64` and `linux/arm64`. Each release is tagged `1.2.3`, `1.2` and `latest`. They come with
-provenance and an SBOM, and are signed with [cosign](https://docs.sigstore.dev/) without a key:
+Images are available for `linux/amd64` and `linux/arm64`. Each release is tagged as `1.2.3`, `1.2` and `latest`. Images
+include provenance and an SBOM, and are signed with [cosign](https://docs.sigstore.dev/) (keyless):
 
 ```sh
 cosign verify udondan/doctolib:latest \

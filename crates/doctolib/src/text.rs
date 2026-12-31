@@ -1,4 +1,4 @@
-//! The results as text for a terminal.
+//! Plain text output for the terminal.
 
 mod booking;
 mod documents;
@@ -12,8 +12,8 @@ use crate::blocklist::{Blocklist, Entry};
 use doctolib_core::Insurance;
 use doctolib_core::age::{AgeLimit, counted};
 use doctolib_core::model::{
-    Address, ErrorBody, Keywords, Price, ProfileDetails, Search, SearchResult, SignedIn,
-    VisitReason,
+    Address, AppointmentType, ErrorBody, Lookup, Price, ProfileDetails, Search, SearchResult,
+    SignedIn,
 };
 
 pub(crate) use booking::{appointments, booked, canceled, own, people, plan};
@@ -21,13 +21,13 @@ pub(crate) use documents::{documents, saved_files};
 pub(crate) use slots::{earliest, slots};
 pub(crate) use watch::{news, removed, saved, watches};
 
-/// `text` without control characters, so that a text from Doctolib cannot
-/// move the cursor or change the terminal.
+/// Removes control characters, so that text from Doctolib can't move the
+/// cursor or change terminal settings.
 pub(crate) fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// The parts that exist, separated by commas.
+/// Joins the non-empty parts with commas.
 fn join(parts: &[Option<&str>]) -> String {
     let parts = parts.iter().flatten().filter(|part| !part.is_empty());
     parts.map(|part| clean(part)).collect::<Vec<_>>().join(", ")
@@ -46,9 +46,9 @@ pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()
     }
     let times = body.status == "slot_taken";
     let hint = if times {
-        "Free times on that day:"
+        "Available that day:"
     } else {
-        "Choose one by its number with --reason:"
+        "Choose one with --type:"
     };
     writeln!(out, "\n{hint}")?;
     for candidate in &body.candidates {
@@ -62,11 +62,11 @@ pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()
     Ok(())
 }
 
-pub(crate) fn keywords(result: &Keywords, out: &mut impl Write) -> anyhow::Result<()> {
-    if result.keywords.is_empty() && result.profiles.is_empty() {
+pub(crate) fn lookup(result: &Lookup, out: &mut impl Write) -> anyhow::Result<()> {
+    if result.specialties.is_empty() && result.profiles.is_empty() {
         writeln!(out, "No results.")?;
     }
-    for keyword in &result.keywords {
+    for keyword in &result.specialties {
         writeln!(out, "{}  {}", clean(&keyword.slug), clean(&keyword.name))?;
     }
     for profile in &result.profiles {
@@ -83,11 +83,11 @@ pub(crate) fn keywords(result: &Keywords, out: &mut impl Write) -> anyhow::Resul
     Ok(())
 }
 
-/// Says how many the blocklist leaves out, so that nobody misses them
-/// without knowing why.
+/// Mentions results hidden by the blocklist, so that users don't wonder where
+/// they went.
 fn hidden(blocked: usize, out: &mut impl Write) -> anyhow::Result<()> {
     if blocked > 0 {
-        let how = "use --no-block to include";
+        let how = "use --include-blocked to show";
         writeln!(out, "Hidden by your blocklist: {blocked} ({how})")?;
     }
     Ok(())
@@ -122,13 +122,14 @@ pub(crate) fn unblocked(result: &Entry, out: &mut impl Write) -> anyhow::Result<
 }
 
 pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()> {
-    let speciality = clean(&result.speciality.name);
-    let place = clean(&result.place.name);
+    let specialty = clean(&result.specialty.name);
+    let place = clean(&result.location.name);
     let (total, page) = (result.total, result.page);
-    writeln!(out, "{speciality}, {place}: {total} results, page {page}")?;
+    let results = if total == 1 { "result" } else { "results" };
+    writeln!(out, "{specialty}, {place}: {total} {results}, page {page}")?;
     if let Some(gender) = result.gender {
         let (count, name) = (result.results.len(), gender.name());
-        writeln!(out, "only {name}: {count} on this page")?;
+        writeln!(out, "{name} only: {count} on this page")?;
     }
     if let Some(radius) = result.radius {
         let count = result.results.len();
@@ -142,7 +143,7 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
     Ok(())
 }
 
-/// A price like `35 EUR`, `35 to 50 EUR` or `from 35 EUR`.
+/// Formats a price, e.g. `35 EUR`, `35 to 50 EUR` or `from 35 EUR`.
 fn price(price: Option<Price>) -> Option<String> {
     let Price { from, to } = price?;
     Some(match to {
@@ -153,7 +154,7 @@ fn price(price: Option<Price>) -> Option<String> {
 }
 
 fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()> {
-    let title = join(&[Some(&found.name), found.speciality.as_deref()]);
+    let title = join(&[Some(&found.name), found.specialty.as_deref()]);
     writeln!(out, "{title}")?;
     let place = address(&found.address);
     let distance = found.distance.map(|km| format!("({km:.1} km)"));
@@ -167,10 +168,10 @@ fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()
     if let Some(sector) = &found.sector {
         writeln!(out, "  sector: {}", clean(sector).replace('_', " "))?;
     }
-    match &found.visit_reason {
-        Some(reason) => {
-            let regulars = (reason.new_patients == Some(false)).then_some("no new patients");
-            let details = join(&[Some(&reason.name), price(reason.price).as_deref(), regulars]);
+    match &found.appointment_type {
+        Some(kind) => {
+            let regulars = (kind.new_patients == Some(false)).then_some("no new patients");
+            let details = join(&[Some(&kind.name), price(kind.price).as_deref(), regulars]);
             writeln!(out, "  appointment type: {details}")?;
         }
         None => writeln!(out, "  no online booking")?,
@@ -181,8 +182,8 @@ fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()
     Ok(())
 }
 
-/// The day and the time of an appointment, like `2027-01-21 13:30`, of a
-/// time like `2027-01-21T13:30:00.000+01:00`.
+/// Formats a start time as `2027-01-21 13:30`, given a timestamp such as
+/// `2027-01-21T13:30:00.000+01:00`.
 fn minute(time: &str) -> String {
     clean(time).replace('T', " ").chars().take(16).collect()
 }
@@ -196,38 +197,38 @@ pub(crate) fn signed_out(result: &SignedOut, out: &mut impl Write) -> anyhow::Re
     let text = if result.removed {
         "Signed out."
     } else {
-        "You were not signed in."
+        "You weren't signed in."
     };
     writeln!(out, "{text}")?;
     if result.password_removed {
-        let text = "Removed the saved email and password from the keychain.";
+        let text = "Removed your saved email and password from the keychain.";
         writeln!(out, "{text}")?;
     }
     Ok(())
 }
 
-/// Which new patients cannot book a kind of appointment in any calendar.
-fn closed_to_new(reason: &VisitReason) -> Option<String> {
+/// Which insurance types an appointment type doesn't accept for new patients.
+fn closed_to_new_patients(kind: &AppointmentType) -> Option<String> {
     let closed = |insurance: &Insurance| {
-        let insured = reason.insurances.iter().any(|i| i == insurance.name());
-        (insured || reason.insurances.is_empty())
-            && reason.calendars(Some(*insurance), true, None).is_empty()
+        let insured = kind.insurances.iter().any(|i| i == insurance.name());
+        (insured || kind.insurances.is_empty())
+            && kind.calendars(Some(*insurance), true, None).is_empty()
     };
     let all = [Insurance::Public, Insurance::Private];
     let names: Vec<_> = all.iter().filter(|i| closed(i)).map(|i| i.name()).collect();
     (!names.is_empty()).then(|| format!("no new patients ({})", names.join(", ")))
 }
 
-/// The ages that a kind of appointment is for, like `up to 18 years`. They can
-/// differ between the insurances.
-fn ages(reason: &VisitReason) -> Option<String> {
+/// Formats the age limits of an appointment type, e.g. `up to 18 years`. They
+/// may depend on the insurance.
+fn ages(kind: &AppointmentType) -> Option<String> {
     let known = |name: &&str| {
-        let all = &reason.insurances;
+        let all = &kind.insurances;
         all.is_empty() || all.iter().any(|one| one == name)
     };
     let names = [Insurance::Public, Insurance::Private].map(Insurance::name);
     let names = names.into_iter().filter(known);
-    let ages: Vec<_> = names.map(|name| (name, ages_with(reason, name))).collect();
+    let ages: Vec<_> = names.map(|name| (name, ages_with(kind, name))).collect();
     let (_, first) = ages.first()?;
     if ages.iter().all(|(_, text)| text == first) {
         return first.clone();
@@ -239,12 +240,12 @@ fn ages(reason: &VisitReason) -> Option<String> {
     Some(ages.collect::<Vec<_>>().join(", "))
 }
 
-/// The ages for patients with one insurance.
-fn ages_with(reason: &VisitReason, insurance: &str) -> Option<String> {
+/// Formats the age limits for one insurance type.
+fn ages_with(kind: &AppointmentType, insurance: &str) -> Option<String> {
     let applies = |limit: &&AgeLimit| limit.insurance.as_deref().is_none_or(|i| i == insurance);
-    let limits: Vec<_> = reason.ages.iter().filter(applies).collect();
+    let limits: Vec<_> = kind.ages.iter().filter(applies).collect();
     let every = |limit: &&AgeLimit| {
-        let mut ids = reason.agenda_ids.iter();
+        let mut ids = kind.agenda_ids.iter();
         ids.all(|id| limit.agenda_ids.contains(id))
     };
     if !limits.iter().all(every) {
@@ -253,18 +254,22 @@ fn ages_with(reason: &VisitReason, insurance: &str) -> Option<String> {
     let from = limits.iter().filter_map(|limit| limit.from_months);
     let to = limits.iter().filter_map(|limit| limit.to_months);
     let from = from.max().map(|months| match months % 12 {
-        0 => format!("from {}", counted(months / 12, "year")),
-        _ => format!("from {}", counted(months, "month")),
+        0 => counted(months / 12, "year"),
+        _ => counted(months, "month"),
     });
     let to = to.min().map(|months| match (months + 1) % 12 {
-        0 => format!("up to {}", counted((months + 1) / 12 - 1, "year")),
-        _ => format!("up to {}", counted(months, "month")),
+        0 => counted((months + 1) / 12 - 1, "year"),
+        _ => counted(months, "month"),
     });
-    let parts: Vec<String> = [from, to].into_iter().flatten().collect();
-    (!parts.is_empty()).then(|| parts.join(" "))
+    match (from, to) {
+        (Some(from), Some(to)) => Some(format!("{from} to {to}")),
+        (Some(from), None) => Some(format!("{from} and older")),
+        (None, Some(to)) => Some(format!("up to {to}")),
+        (None, None) => None,
+    }
 }
 
-/// A line with a label, if there is something to say.
+/// Prints a line with a label, unless the text is empty.
 fn labeled(label: &str, text: &str, indent: &str, out: &mut impl Write) -> anyhow::Result<()> {
     if !text.is_empty() {
         writeln!(out, "{indent}{label}: {}", clean(text))?;
@@ -272,7 +277,7 @@ fn labeled(label: &str, text: &str, indent: &str, out: &mut impl Write) -> anyho
     Ok(())
 }
 
-/// The start of a long text, in one line.
+/// Shortens a long text to fit on one line.
 fn shortened(text: &str) -> String {
     const LENGTH: usize = 300;
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -281,11 +286,11 @@ fn shortened(text: &str) -> String {
     }
     let start: String = line.chars().take(LENGTH).collect();
     let words = start.rsplit_once(' ').map_or(&*start, |(words, _)| words);
-    format!("{words} … (all of it with -o json)")
+    format!("{words} … (use -o json for the full text)")
 }
 
 pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::Result<()> {
-    let title = join(&[Some(&result.name), result.speciality.as_deref()]);
+    let title = join(&[Some(&result.name), result.specialty.as_deref()]);
     writeln!(out, "{title}\n  {}", result.url)?;
     for practice in &result.practices {
         let place = address(&practice.address);
@@ -300,7 +305,7 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
             writeln!(out, "    {day}  {}", clean(&ranges))?;
         }
         labeled("payment", &practice.payment.join(", "), "    ", out)?;
-        labeled("stations", &practice.stations.join("; "), "    ", out)?;
+        labeled("transit", &practice.stations.join("; "), "    ", out)?;
         labeled("access", &practice.access.join(", "), "    ", out)?;
     }
     labeled("languages", &result.languages.join(", "), "  ", out)?;
@@ -308,19 +313,24 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
     labeled("website", website, "  ", out)?;
     let description = result.description.as_deref().unwrap_or_default();
     labeled("about", &shortened(description), "  ", out)?;
-    let missing = result.details_missing.as_deref().unwrap_or_default();
-    labeled("no opening hours and details", missing, "  ", out)?;
-    writeln!(out, "\nbookable online:")?;
-    for reason in &result.visit_reasons {
-        let insurances = Some(reason.insurances.join(", ")).filter(|list| !list.is_empty());
+    let missing = result.details_error.as_deref().unwrap_or_default();
+    labeled(
+        "opening hours and other details not available",
+        missing,
+        "  ",
+        out,
+    )?;
+    writeln!(out, "\nAppointment types:")?;
+    for kind in &result.appointment_types {
+        let insurances = Some(kind.insurances.join(", ")).filter(|list| !list.is_empty());
         let insurances = insurances.map(|list| format!(" [{list}]"));
-        let name = format!("{}{}", reason.name, insurances.unwrap_or_default());
-        let closed = closed_to_new(reason);
-        let price = price(reason.price);
-        let ages = ages(reason);
+        let name = format!("{}{}", kind.name, insurances.unwrap_or_default());
+        let closed = closed_to_new_patients(kind);
+        let price = price(kind.price);
+        let ages = ages(kind);
         let details = [&Some(name), &ages, &price, &closed];
         let details = join(&details.map(Option::as_deref));
-        writeln!(out, "  {}  {details}", reason.id)?;
+        writeln!(out, "  {}  {details}", kind.id)?;
     }
     Ok(())
 }
@@ -328,16 +338,16 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
 #[cfg(test)]
 mod tests {
     use doctolib_core::model::{
-        Appointments, Area, Closed, Keyword, MatchedReason, OwnAppointment, Place, Practice,
-        Profile, VisitReason,
+        AppointmentType, Appointments, Area, Closed, Location, MatchedType, OwnAppointment,
+        Practice, Profile, SpecialtyName,
     };
 
     use super::*;
 
     #[test]
-    fn prints_keywords_without_control_characters() {
-        let result = Keywords {
-            keywords: vec![Keyword {
+    fn prints_names_without_control_characters() {
+        let result = Lookup {
+            specialties: vec![SpecialtyName {
                 slug: "zahnmedizin".into(),
                 name: "Zahn\u{1b}[31marzt".into(),
             }],
@@ -357,7 +367,7 @@ mod tests {
             ],
         };
         let mut out = Vec::new();
-        keywords(&result, &mut out).unwrap();
+        lookup(&result, &mut out).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "zahnmedizin  Zahn[31marzt\n\
@@ -367,13 +377,13 @@ mod tests {
     }
 
     #[test]
-    fn says_that_nothing_was_found() {
-        let result = Keywords {
-            keywords: Vec::new(),
+    fn reports_no_results() {
+        let result = Lookup {
+            specialties: Vec::new(),
             profiles: Vec::new(),
         };
         let mut out = Vec::new();
-        keywords(&result, &mut out).unwrap();
+        lookup(&result, &mut out).unwrap();
         assert_eq!(out, b"No results.\n");
     }
 
@@ -394,14 +404,14 @@ mod tests {
     pub(super) fn erika() -> SearchResult {
         SearchResult {
             name: "Dr. Erika Muster".into(),
-            speciality: Some("Zahnärztin".into()),
+            specialty: Some("Zahnärztin".into()),
             gender: Some(doctolib_core::Gender::Female),
             address: street(),
             distance: Some(3.24),
             languages: vec!["de".into(), "en".into()],
             telehealth: false,
             sector: Some("contracted_1".into()),
-            visit_reason: Some(MatchedReason {
+            appointment_type: Some(MatchedType {
                 id: 1,
                 name: "Kontrolle".into(),
                 new_patients: Some(false),
@@ -416,8 +426,8 @@ mod tests {
         }
     }
 
-    pub(super) fn town() -> Place {
-        Place {
+    pub(super) fn town() -> Location {
+        Location {
             name: "Musterstadt".into(),
             town: "Musterstadt".into(),
             latitude: 50.1,
@@ -431,8 +441,8 @@ mod tests {
         }
     }
 
-    pub(super) fn dentist() -> Keyword {
-        Keyword {
+    pub(super) fn dentist() -> SpecialtyName {
+        SpecialtyName {
             slug: "zahnmedizin".into(),
             name: "Zahnarzt".into(),
         }
@@ -442,20 +452,20 @@ mod tests {
     fn prints_search_results() {
         let empty = SearchResult {
             name: "Praxis Beispiel".into(),
-            speciality: None,
+            specialty: None,
             gender: None,
             address: Address::default(),
             distance: None,
             languages: Vec::new(),
             sector: None,
-            visit_reason: None,
+            appointment_type: None,
             practice_id: None,
             url: None,
             ..erika()
         };
         let mut result = Search {
-            speciality: dentist(),
-            place: town(),
+            specialty: dentist(),
+            location: town(),
             total: 2,
             page: 1,
             gender: None,
@@ -477,7 +487,7 @@ mod tests {
         result.results.pop();
         let text = printed(|out| search(&result, out));
         assert!(
-            text.contains("page 1\nonly female: 1 on this page\n"),
+            text.contains("page 1\nfemale only: 1 on this page\n"),
             "{text}"
         );
         result.radius = Some(10);
@@ -510,15 +520,15 @@ mod tests {
     fn prints_choices_one_per_line() {
         let print = |found: doctolib_core::Error| printed(|out| error(&found.body(), out));
         let candidates = vec!["1 Kontrolle".into(), "2 Schmerzen".into()];
-        let text = print(doctolib_core::Error::AmbiguousReason { candidates });
-        let end = "several appointment types match\n\nChoose one by its number with --reason:\n  1 Kontrolle\n  \
-                   2 Schmerzen\n";
+        let text = print(doctolib_core::Error::AmbiguousType { candidates });
+        let end = "more than one appointment type matches\n\nChoose one with --type:\n  1 \
+                   Kontrolle\n  2 Schmerzen\n";
         assert!(text.ends_with(end), "{text}");
         let candidates = vec!["2027-01-21T13:30:00.000+01:00".into()];
         let text = print(doctolib_core::Error::SlotTaken { candidates });
         assert_eq!(
             text,
-            "error: that time is not available\n\nFree times on that day:\n  2027-01-21 13:30\n"
+            "error: that slot isn't available\n\nAvailable that day:\n  2027-01-21 13:30\n"
         );
     }
 
@@ -539,8 +549,8 @@ mod tests {
     }
 
     #[test]
-    fn names_the_ages() {
-        let mut reason = VisitReason {
+    fn formats_age_limits() {
+        let mut kind = AppointmentType {
             id: 1,
             name: "Kontrolle".into(),
             insurances: Vec::new(),
@@ -548,39 +558,39 @@ mod tests {
             agenda_ids: vec![2],
             practice_ids: vec![3],
             closed: Vec::new(),
-            closed_to_new: Vec::new(),
+            closed_to_new_patients: Vec::new(),
             ages: vec![limit(2, Some(1), None), limit(2, None, Some(8))],
         };
-        let expected = "from 1 month up to 8 months";
-        assert_eq!(ages(&reason).as_deref(), Some(expected));
-        reason.ages = vec![limit(2, None, Some(227)), limit(2, None, Some(300))];
-        assert_eq!(ages(&reason).as_deref(), Some("up to 18 years"));
-        // Only for one insurance, and different for both.
+        let expected = "1 month to 8 months";
+        assert_eq!(ages(&kind).as_deref(), Some(expected));
+        kind.ages = vec![limit(2, None, Some(227)), limit(2, None, Some(300))];
+        assert_eq!(ages(&kind).as_deref(), Some("up to 18 years"));
+        // A limit for one insurance only, then different limits for both.
         let only = |insurance: &str, from| AgeLimit {
             insurance: Some(insurance.into()),
             ..limit(2, Some(from), None)
         };
-        reason.ages = vec![only("public", 216)];
-        let expected = "from 18 years (public)";
-        assert_eq!(ages(&reason).as_deref(), Some(expected));
-        reason.ages.push(only("private", 72));
-        let expected = "from 18 years (public), from 6 years (private)";
-        assert_eq!(ages(&reason).as_deref(), Some(expected));
-        reason.insurances = vec!["private".into()];
-        assert_eq!(ages(&reason).as_deref(), Some("from 6 years"));
-        reason.agenda_ids.push(3);
+        kind.ages = vec![only("public", 216)];
+        let expected = "18 years and older (public)";
+        assert_eq!(ages(&kind).as_deref(), Some(expected));
+        kind.ages.push(only("private", 72));
+        let expected = "18 years and older (public), 6 years and older (private)";
+        assert_eq!(ages(&kind).as_deref(), Some(expected));
+        kind.insurances = vec!["private".into()];
+        assert_eq!(ages(&kind).as_deref(), Some("6 years and older"));
+        kind.agenda_ids.push(3);
         let expected = "age limits in some calendars";
-        assert_eq!(ages(&reason).as_deref(), Some(expected));
+        assert_eq!(ages(&kind).as_deref(), Some(expected));
     }
 
     #[test]
     fn prints_profiles() {
         let result = ProfileDetails {
-            details_missing: Some("Doctolib is unavailable".into()),
+            details_error: Some("Doctolib is unavailable".into()),
             on_request: false,
             id: Some(9),
             name: "Dr. Erika Muster".into(),
-            speciality: Some("Zahnärztin".into()),
+            specialty: Some("Zahnärztin".into()),
             url: "https://www.doctolib.de/x".into(),
             practices: vec![Practice {
                 ids: vec![3],
@@ -598,8 +608,8 @@ mod tests {
             languages: vec!["de".into(), "en".into()],
             website: None,
             description: Some("Wort ".repeat(80)),
-            visit_reasons: vec![
-                VisitReason {
+            appointment_types: vec![
+                AppointmentType {
                     id: 1,
                     name: "Kontrolle".into(),
                     insurances: vec!["private".into(), "public".into()],
@@ -610,13 +620,13 @@ mod tests {
                     agenda_ids: vec![2],
                     practice_ids: vec![3],
                     closed: Vec::new(),
-                    closed_to_new: vec![Closed {
+                    closed_to_new_patients: vec![Closed {
                         insurance: Some("public".into()),
                         agenda_ids: vec![2],
                     }],
                     ages: vec![limit(2, Some(420), None)],
                 },
-                VisitReason {
+                AppointmentType {
                     id: 4,
                     name: "Beratung".into(),
                     insurances: Vec::new(),
@@ -624,7 +634,7 @@ mod tests {
                     agenda_ids: vec![2],
                     practice_ids: vec![3],
                     closed: Vec::new(),
-                    closed_to_new: Vec::new(),
+                    closed_to_new_patients: Vec::new(),
                     ages: vec![limit(2, None, Some(227))],
                 },
             ],
@@ -634,11 +644,11 @@ mod tests {
             format!(
                 "Dr. Erika Muster, Zahnärztin\n  https://www.doctolib.de/x\n  \
              Praxis Muster, Musterweg 1, 12345 Musterstadt\n    mon  08:00-12:00, 14:00-18:00\n    \
-             payment: card\n    stations: U Musterplatz (U6)\n    \
+             payment: card\n    transit: U Musterplatz (U6)\n    \
              access: Erdgeschoss, Barrierefreier Zugang\n  languages: de, en\n  \
-             about: Wort {}… (all of it with -o json)\n  \
-             no opening hours and details: Doctolib is unavailable\n\
-             \nbookable online:\n  1  Kontrolle [private, public], from 35 years, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung, up to 18 years\n",
+             about: Wort {}… (use -o json for the full text)\n  \
+             opening hours and other details not available: Doctolib is unavailable\n\
+             \nAppointment types:\n  1  Kontrolle [private, public], 35 years and older, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung, up to 18 years\n",
                 "Wort ".repeat(59)
             )
         );
@@ -651,9 +661,9 @@ mod tests {
             start: "2027-01-21T13:30:00.000+01:00".into(),
             end: None,
             practitioner: "Dr. Erika Muster".into(),
-            speciality: Some("Zahnärztin".into()),
+            specialty: Some("Zahnärztin".into()),
             substitute: Some("Dr. Max Beispiel".into()),
-            visit_reason: Some("Kontrolle".into()),
+            appointment_type: Some("Kontrolle".into()),
             patient: Some("Mia Muster".into()),
             address: Some(street()),
             canceled: true,
@@ -664,22 +674,22 @@ mod tests {
             confirmed: vec![full],
             pending: Vec::new(),
             past: Vec::new(),
-            more: true,
+            has_more: true,
         };
         assert_eq!(
             printed(|out| appointments(&result, out)),
             "Confirmed:\n\n  2027-01-21 13:30, canceled\n  Dr. Erika Muster, Zahnärztin\n    \
              substitute: Dr. Max Beispiel\n    Kontrolle\n    for Mia Muster\n    \
-             Musterweg 1, 12345 Musterstadt\n    https://www.doctolib.de/x\n\nThere are more appointments on the website.\n"
+             Musterweg 1, 12345 Musterstadt\n    https://www.doctolib.de/x\n\nYou have more upcoming appointments on the website.\n"
         );
         let text = printed(|out| booked(&result.confirmed[0], out));
         assert!(text.starts_with("Booked:\n"), "{text}");
         result.confirmed[0].pending = true;
         let text = printed(|out| booked(&result.confirmed[0], out));
-        let expected = "Booked (the practice still has to confirm it):\n";
+        let expected = "Booked (still to be confirmed by the practice):\n";
         assert!(text.starts_with(expected), "{text}");
         result.confirmed.clear();
-        result.more = false;
+        result.has_more = false;
         let text = printed(|out| appointments(&result, out));
         assert_eq!(text, "No appointments.\n");
     }
@@ -697,6 +707,6 @@ mod tests {
             printed(|out| signed_out(&result, out))
         };
         assert_eq!(out(true), "Signed out.\n");
-        assert_eq!(out(false), "You were not signed in.\n");
+        assert_eq!(out(false), "You weren't signed in.\n");
     }
 }

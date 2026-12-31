@@ -1,4 +1,4 @@
-//! End-to-end tests of the MCP tools that change appointments.
+//! End-to-end tests for MCP tools that access the user's account.
 #![cfg(not(windows))]
 
 mod support;
@@ -22,7 +22,7 @@ struct Session {
 }
 
 impl Session {
-    /// The server of a user with these settings.
+    /// Starts a server with the given settings.
     async fn start(url: &str, settings: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("doctolib");
@@ -46,7 +46,7 @@ impl Session {
         }
     }
 
-    /// The result of a tool, or its error.
+    /// Calls a tool and returns its result or error.
     async fn call(&self, tool: &'static str, arguments: Value) -> Value {
         let arguments = arguments.as_object().unwrap().clone();
         let params = CallToolRequestParams::new(tool).with_arguments(arguments);
@@ -69,12 +69,12 @@ fn order(more: &Value) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn books_and_cancels() {
-    // Doctolib ends the session before each of them.
+    // Doctolib ends the session before each change.
     let ends = Arc::new(AtomicBool::new(true));
     let (url, state) = practice_that_ends(false, false, Arc::clone(&ends)).await;
     let session = Session::start(&url, ON).await;
     let found = session.call("doctolib_people", json!({})).await;
-    let person = json!({ "name": "Erika", "main": true, "insurance": null, "age": null });
+    let person = json!({ "name": "Erika", "account_holder": true, "insurance": null, "age": null });
     assert_eq!(found["people"], json!([person]));
     let booked = session.call("doctolib_book", order(&json!({}))).await;
     assert_eq!(booked["booked"], true, "{booked}");
@@ -112,7 +112,7 @@ async fn shows_what_it_would_book() {
         (&json!(false), &json!(null))
     );
     assert_eq!(shown["plan"]["patient_address"]["city"], "Musterstadt");
-    // Nothing is booked, and the reservation is given back.
+    // Nothing was booked and the reservation was released.
     assert_eq!(*state.lock().unwrap(), (0, false, false));
 }
 
@@ -130,7 +130,7 @@ async fn stops_when_the_client_cancels_the_call() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     call.cancel(None).await.unwrap();
-    // It gives the reservation back.
+    // The reservation is released.
     while state.lock().unwrap().1 {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -139,7 +139,7 @@ async fn stops_when_the_client_cancels_the_call() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn changes_nothing_unless_the_user_allows_it() {
+async fn changes_nothing_without_permission() {
     let (url, state) = practice(false, false).await;
     let session = Session::start(&url, "agent_login = true\n").await;
     let refused = session.call("doctolib_book", order(&json!({}))).await;
@@ -153,7 +153,7 @@ async fn changes_nothing_unless_the_user_allows_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn saves_documents_once_the_user_allows_it() {
+async fn downloads_documents_only_with_permission() {
     let (url, _) = practice(false, false).await;
     let home = tempfile::tempdir().unwrap();
     let directory = home.path().join("files");

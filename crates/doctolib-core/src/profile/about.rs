@@ -1,12 +1,12 @@
-//! What the public page of a profile says besides the appointments.
+//! Practice details from the public profile page.
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
 use super::profile_slug;
-use crate::keywords::full_name;
 use crate::language;
+use crate::lookup::full_name;
 use crate::model::{Opening, ProfileDetails};
 use crate::{Client, Error, Weekday};
 
@@ -36,11 +36,11 @@ struct Language {
     iso_code: Option<String>,
 }
 
-/// How a practice is paid.
+/// Payment details of a practice.
 #[derive(Deserialize)]
 struct Detail {
     practice_id: Option<u64>,
-    /// The ways to pay, and whether it takes them.
+    /// Payment methods and whether they're accepted.
     payment_means: Option<BTreeMap<String, Option<bool>>>,
 }
 
@@ -55,7 +55,7 @@ struct Place {
 
 #[derive(Deserialize)]
 struct Hours {
-    /// From 0 for Sunday.
+    /// Day of the week, where 0 is Sunday.
     day: usize,
     ranges: Vec<Vec<String>>,
     enabled: Option<bool>,
@@ -78,7 +78,7 @@ impl Hours {
 }
 
 impl Station {
-    /// The station with its lines, like `U Musterplatz (U6, M1)`.
+    /// The stop with its lines, e.g. `U Musterplatz (U6, M1)`.
     fn text(self) -> Option<String> {
         let name = full_name(&[self.name]);
         let lines = self.lines.unwrap_or_default().join(", ");
@@ -90,7 +90,7 @@ impl Station {
     }
 }
 
-/// A text without empty lines and spaces around it.
+/// Trims each line and drops empty ones.
 fn text(text: Option<String>) -> Option<String> {
     let text = text?;
     let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
@@ -99,16 +99,16 @@ fn text(text: Option<String>) -> Option<String> {
 }
 
 impl Client {
-    /// The profile like [`Self::profile`], with what its page says about the
-    /// practices. That takes another request. Without an answer to it, the
-    /// rest still counts.
+    /// Like [`Self::profile`], plus details from the public profile page. This
+    /// takes an additional request. If that request fails, the rest is still
+    /// returned.
     pub async fn profile_page(&self, url: &str) -> Result<ProfileDetails, Error> {
         let mut profile = self.profile(url).await?;
         let slug = profile_slug(&profile.url).unwrap_or_default();
         let path = format!("/profiles/{slug}.json");
         match self.doctolib.get::<Answer>(&path, &[]).await {
             Ok(Answer { data }) => data.add_to(&mut profile),
-            Err(error) => profile.details_missing = Some(error.to_string()),
+            Err(error) => profile.details_error = Some(error.to_string()),
         }
         Ok(profile)
     }

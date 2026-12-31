@@ -1,4 +1,4 @@
-//! Small JSON files that all processes of the user share.
+//! Small JSON files shared by all of the user's processes.
 
 use std::fs::{self, File};
 use std::io;
@@ -7,9 +7,9 @@ use std::path::Path;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Changes the contents of `path`, or its default if there is no file. The
-/// lock is a file of its own, because the file itself is replaced at once and
-/// never half written.
+/// Updates the contents of `path`, starting from the default if the file
+/// doesn't exist. The lock is a separate file, because the data file is
+/// replaced atomically and never left half-written.
 pub(crate) fn update<S, T>(path: &Path, change: impl FnOnce(&mut S) -> T) -> io::Result<T>
 where
     S: Default + Serialize + DeserializeOwned,

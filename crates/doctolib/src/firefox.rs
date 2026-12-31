@@ -1,8 +1,8 @@
-//! The sign-in of Firefox, from the file with which it restores its windows.
+//! Reads the sign-in from Firefox's session restore file.
 //!
-//! Doctolib sets the cookie that keeps a browser signed in only until the
-//! browser closes. Firefox keeps such cookies in this file while it runs. The
-//! files are only read, and only the cookie of Doctolib is used.
+//! Doctolib's sign-in cookie only lasts until the browser is closed, and
+//! Firefox keeps such cookies in this file while it's running. The file is
+//! only read, and nothing but the Doctolib cookie is used.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,21 +13,21 @@ use serde::Deserialize;
 
 /// The cookie that keeps a browser signed in.
 const IDENTITY: &str = "KEYCLOAK_IDENTITY";
-/// The hosts of Doctolib in Germany.
+/// Hosts of Doctolib's German site.
 const HOSTS: [&str; 2] = ["www.doctolib.de", "doctolib.de"];
 
-/// The file while Firefox runs, and the one after it was closed.
+/// Session files while Firefox is running and after it was closed.
 const FILES: [&str; 2] = [
     "sessionstore-backups/recovery.jsonlz4",
     "sessionstore.jsonlz4",
 ];
-/// The first bytes of the files. The size of the contents follows.
+/// Magic bytes at the start of the file, followed by the uncompressed size.
 const MAGIC: &[u8] = b"mozLz40\0";
-/// The most a file can hold, against broken ones.
+/// Maximum size to accept, as protection against corrupt files.
 const MAX: usize = 512 * 1024 * 1024;
 
-/// Below the home directory, where Firefox keeps its profiles: on macOS and
-/// Linux, also as a Snap or Flatpak.
+/// Where Firefox keeps its profiles, relative to the home directory. Covers
+/// macOS and Linux, including Snap and Flatpak.
 const PROFILES: [&str; 5] = [
     "Library/Application Support/Firefox/Profiles",
     ".mozilla/firefox",
@@ -52,7 +52,7 @@ struct Cookie {
     value: String,
 }
 
-/// The directories with the profiles of Firefox.
+/// Directories that contain Firefox profiles.
 fn directories(env: &impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let home = env("HOME").map(PathBuf::from).into_iter();
     let home = home.flat_map(|home| PROFILES.map(|path| home.join(path)));
@@ -60,7 +60,7 @@ fn directories(env: &impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     home.chain(windows).collect()
 }
 
-/// The cookie in the contents of a file, if there is one.
+/// Extracts the cookie from a session file, if present.
 fn cookie(data: &[u8]) -> Option<String> {
     let data = data.strip_prefix(MAGIC)?;
     let (size, data) = data.split_first_chunk::<4>()?;
@@ -78,7 +78,7 @@ fn cookie(data: &[u8]) -> Option<String> {
     found.map(|cookie| cookie.value)
 }
 
-/// The sign-in of the profile of Firefox that was used last.
+/// Returns the sign-in from the most recently used Firefox profile.
 pub(crate) fn sign_in(env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
     let profiles = directories(env)
         .into_iter()
@@ -92,8 +92,8 @@ pub(crate) fn sign_in(env: &impl Fn(&str) -> Option<String>) -> Result<String, E
     let mut newest = files.into_iter().rev();
     let found = newest.find_map(|(_, file)| cookie(&fs::read(file).ok()?));
     found.ok_or_else(|| {
-        let message = "Firefox is not signed in to Doctolib: sign in at https://www.doctolib.de \
-                       in Firefox, keep it open, and try again after half a minute";
+        let message = "Firefox isn't signed in to Doctolib: sign in at https://www.doctolib.de in \
+                       Firefox, keep it open, and try again after 30 seconds";
         Error::InvalidInput(message.to_owned())
     })
 }
@@ -108,7 +108,7 @@ mod tests {
     use super::*;
 
     fn file(host: &str, name: &str, value: &str) -> Vec<u8> {
-        // Firefox has many more fields.
+        // Real files have many more fields.
         let session = json!({
             "version": ["sessionrestore", 1], "windows": [{ "tabs": [] }],
             "cookies": [{}, { "host": host, "name": name, "value": value, "path": "/" }],
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_only_the_cookie_of_doctolib() {
+    fn reads_only_the_doctolib_cookie() {
         let found = |host, name, value| cookie(&file(host, name, value));
         for host in ["www.doctolib.de", ".doctolib.de"] {
             assert_eq!(found(host, IDENTITY, "x").as_deref(), Some("x"));
@@ -141,13 +141,13 @@ mod tests {
         assert_eq!(cookie(&whole[..whole.len() - 5]), None);
         assert_eq!(cookie(&pack("no JSON")), None);
         assert_eq!(cookie(&pack("{}")), None);
-        // A size that would take all memory.
+        // A size that would use up all memory.
         let huge = [MAGIC, &u32::MAX.to_le_bytes(), &whole[12..]].concat();
         assert_eq!(cookie(&huge), None);
     }
 
     #[test]
-    fn takes_the_profile_that_was_used_last() {
+    fn uses_the_most_recent_profile() {
         let home = tempfile::tempdir().unwrap();
         let env = |name: &str| (name == "HOME").then(|| home.path().to_str().unwrap().to_owned());
         assert_eq!(sign_in(&env).unwrap_err().status(), "invalid_input");
@@ -172,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn knows_the_place_on_windows() {
+    fn uses_the_windows_directories() {
         let env = |name: &str| (name == "APPDATA").then(|| "base".to_owned());
         let expected = Path::new("base").join("Mozilla/Firefox/Profiles");
         assert_eq!(directories(&env), [expected]);

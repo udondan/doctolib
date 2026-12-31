@@ -1,11 +1,11 @@
-//! The sign-in in a small window, with the web engine of macOS.
+//! Sign-in window based on macOS's built-in web engine.
 //!
-//! The page is the one of Doctolib. `window.js` fills in the email, the
-//! password and the code there, each once, like a password manager. Whatever
-//! else the page asks for, like a captcha, is left to the user, who can also
-//! do all of it. The window waits for the cookie that keeps a browser signed
-//! in, and closes. Nothing of it stays on the disk. The keychain keeps the
-//! cookies by which Doctolib recognizes a device.
+//! The window shows Doctolib's own sign-in page. Like a password manager,
+//! `window.js` fills in the email, password and code, each only once. Anything
+//! else, such as a captcha, is left to the user, who can also do everything by
+//! hand. The window closes as soon as it has the cookie that keeps a browser
+//! signed in. Nothing is written to disk. The cookies that let Doctolib
+//! recognize the device are kept in the keychain.
 
 mod device;
 mod exchange;
@@ -33,15 +33,15 @@ use progress::Progress;
 
 /// The cookie that keeps a browser signed in.
 const IDENTITY: &str = "KEYCLOAK_IDENTITY";
-/// The cookie of a session, which comes last.
+/// The session cookie, which is set last.
 const TOKEN: &str = "_doctolib_idp_access_token";
 
-/// Whether a window can open: not in a remote shell.
+/// Whether a window can be opened. Not possible in a remote shell.
 pub(crate) fn possible(env: &impl Fn(&str) -> Option<String>) -> bool {
     env("SSH_CONNECTION").is_none()
 }
 
-/// The menu, without which the shortcuts to copy and paste do nothing.
+/// Creates the menu. Copy and paste shortcuts don't work without one.
 fn menu() -> Result<Menu, muda::Error> {
     let app = Submenu::with_items("doctolib", true, &[&PredefinedMenuItem::quit(None)])?;
     let edit = Submenu::with_items(
@@ -58,15 +58,15 @@ fn menu() -> Result<Menu, muda::Error> {
     Menu::with_items(&[&app, &edit])
 }
 
-/// What a complete sign-in leaves.
+/// Result of a completed sign-in.
 struct SignIn {
     /// The cookie that keeps a browser signed in.
     identity: String,
-    /// The cookies for the next window.
+    /// Cookies to restore in the next window.
     device: String,
 }
 
-/// The cookies, once the sign-in is complete.
+/// Returns the cookies once the sign-in is complete.
 fn signed_in(page: &WebView, host: &str) -> Option<SignIn> {
     let cookies = page.cookies().ok()?;
     let value = |name: &str| {
@@ -80,19 +80,19 @@ fn signed_in(page: &WebView, host: &str) -> Option<SignIn> {
     })
 }
 
-/// The script for the page to sign in.
+/// Script that runs on the sign-in page.
 const SCRIPT: &str = include_str!("window.js");
-/// What happens in the window.
+/// Events in the window's event loop.
 enum Message {
-    /// Time to look at the page again.
+    /// Time to check the page again.
     Tick,
-    /// What the page asks for, from the script.
+    /// The input the page is asking for, reported by the script.
     Page(String),
     /// Ctrl-C in the terminal.
     Interrupt,
 }
 
-/// The email and password to use, and whether they are new.
+/// Returns the credentials to use and whether they're new.
 async fn credentials(keychain: &Keychain) -> anyhow::Result<Option<(Credentials, bool)>> {
     if let Some(stored) = keychain.credentials()? {
         return Ok(Some((stored, false)));
@@ -109,8 +109,8 @@ async fn credentials(keychain: &Keychain) -> anyhow::Result<Option<(Credentials,
     Ok(Some((Credentials::new(email, password), true)))
 }
 
-/// Says what failed, and goes on: a complete sign-in is worth more than what
-/// the keychain keeps for the next one.
+/// Reports a failure without aborting: completing the sign-in matters more
+/// than saving data for the next one.
 fn noted<T: Default>(result: Result<T, doctolib_core::Error>) -> T {
     result.unwrap_or_else(|error| {
         eprintln!("{error}");
@@ -118,8 +118,8 @@ fn noted<T: Default>(result: Result<T, doctolib_core::Error>) -> T {
     })
 }
 
-/// Signs in to the Doctolib at `base_url` in a window. Returns the cookie.
-/// Has to run on the main thread.
+/// Signs in to the Doctolib site at `base_url` in a window and returns the
+/// cookie. Must run on the main thread.
 pub(crate) async fn sign_in(base_url: &str, keychain: &Keychain) -> anyhow::Result<String> {
     let with = credentials(keychain).await?;
     let mut progress = Progress::default();
@@ -127,16 +127,16 @@ pub(crate) async fn sign_in(base_url: &str, keychain: &Keychain) -> anyhow::Resu
     let with_these = with.as_ref().map(|(with, _)| with);
     let done = open(base_url, &known, with_these, &mut progress);
     if progress.refused && noted(keychain.delete_credentials()) {
-        // Else the next sign-in would send the wrong ones again.
-        eprintln!("Removed the saved email and password from the keychain.");
+        // Otherwise the next sign-in would use the wrong credentials again.
+        eprintln!("Removed your saved email and password from the keychain.");
     }
     let SignIn { identity, device } = done?;
     noted(keychain.set_device(&device));
     if let Some((with, true)) = with
         && !progress.refused
     {
-        let question = "Save your email and password in the keychain? Next time you will need \
-                        at most a code. [y/N]";
+        let question = "Save your email and password in the keychain? Next time you'll need a code \
+                        at most. [y/N]";
         let keep = terminal::ask(question).await?.unwrap_or_default();
         if terminal::is_yes(&keep) {
             noted(keychain.set_credentials(&with));
@@ -145,8 +145,8 @@ pub(crate) async fn sign_in(base_url: &str, keychain: &Keychain) -> anyhow::Resu
     Ok(identity)
 }
 
-/// Signs in for an agent, in a window that nobody sees unless it needs the
-/// user, and tells it over a socket what happens.
+/// Signs in on behalf of an agent. The window stays hidden unless the user is
+/// needed. The agent is kept up to date over a socket.
 pub(crate) async fn serve(
     config: &Config,
     keychain: Result<Keychain, Error>,
@@ -157,7 +157,7 @@ pub(crate) async fn serve(
     };
     let done = sign_in_for(config, keychain, &agent).await;
     let stay = match &done {
-        // For an agent that asks again after the user completed it.
+        // In case the agent asks again after the user has finished signing in.
         Ok(()) => 30,
         Err(_) => 2,
     };
@@ -177,8 +177,8 @@ async fn sign_in_for(
 ) -> anyhow::Result<()> {
     let keychain = keychain?;
     let with = keychain.credentials()?.context(
-        "no email and password are saved: the user has to run `doctolib login` in a terminal \
-         and save them",
+        "no saved email and password: the user has to run `doctolib login` in a terminal and save \
+         them",
     )?;
     let mut progress = Progress::for_agent(Arc::clone(agent));
     let known = noted(keychain.device()).unwrap_or_default();
@@ -193,17 +193,17 @@ async fn sign_in_for(
     Ok(())
 }
 
-/// The page in the window.
+/// The web page in the window.
 struct Page {
     view: WebView,
-    /// The start of the address where Doctolib signs users in.
+    /// URL prefix of Doctolib's sign-in pages.
     sign_in: String,
     host: String,
 }
 
 impl Page {
-    /// Runs the script, but only where Doctolib signs users in. The script
-    /// looks again, since the page can change until it runs.
+    /// Runs the script, but only on Doctolib's sign-in pages. The script
+    /// checks the URL again, because the page may change before it runs.
     fn run(&self, step: Option<(&str, String)>) {
         let there = |url: String| url.starts_with(&self.sign_in);
         if self.view.url().is_ok_and(there) {
@@ -217,7 +217,7 @@ impl Page {
     }
 }
 
-/// The window with the page, which gets the `known` cookies.
+/// Creates the window with its web page and restores the `known` cookies.
 fn window(
     base_url: &str,
     known: &str,
@@ -229,19 +229,19 @@ fn window(
         .with_inner_size(LogicalSize::new(520.0, 780.0))
         .with_visible(visible)
         .build(events)
-        .context("cannot open a window")?;
+        .context("can't open a window")?;
     let sign_in = format!("{base_url}/authn/");
     let (pages, from) = (events.create_proxy(), sign_in.clone());
     let view = WebViewBuilder::new()
         .with_incognito(true)
         .with_ipc_handler(move |request| {
-            // Only what the page to sign in says.
+            // Only accept messages from the sign-in page.
             if request.uri().to_string().starts_with(&from) {
                 let _ = pages.send_event(Message::Page(request.body().clone()));
             }
         })
         .build(&window)
-        .context("cannot open the page to sign in")?;
+        .context("can't open the sign-in page")?;
     let host = base_url.parse::<wry::http::Uri>()?;
     let host = host.host().unwrap_or_default().to_owned();
     for cookie in device::restore(known, &host) {
@@ -259,8 +259,8 @@ fn window(
     Ok((window, page))
 }
 
-/// Looks what the page wants, if there is something to fill in, and shows the
-/// window of an agent if it needs the user.
+/// Checks what the page is asking for if there's something to fill in, and
+/// shows an agent's window if the user is needed.
 fn look(window: &Window, page: &Page, progress: &Progress, fills: bool) {
     if fills {
         page.run(None);
@@ -272,15 +272,15 @@ fn look(window: &Window, page: &Page, progress: &Progress, fills: bool) {
     window.set_focus();
     if let Some(agent) = &progress.agent {
         agent.tell(
-            "Doctolib asks for something else: the user has to complete the sign-in in the \
+            "Doctolib is asking for something else: the user has to complete the sign-in in the \
              window that just opened, then try again",
         );
     }
 }
 
-/// Sends what does not come from the window: the ticks and Ctrl-C.
+/// Sends events from outside the window: timer ticks and Ctrl-C.
 fn send_ticks(events: &EventLoop<Message>) -> anyhow::Result<()> {
-    // A clock of its own, since other events must not delay the check.
+    // Use a separate timer, so that other events can't delay the checks.
     let clock = events.create_proxy();
     thread::spawn(move || {
         while clock.send_event(Message::Tick).is_ok() {
@@ -288,8 +288,8 @@ fn send_ticks(events: &EventLoop<Message>) -> anyhow::Result<()> {
         }
     });
 
-    // The questions before took over the signal, and the loop of the window
-    // blocks their runtime.
+    // Earlier prompts took over the signal handler, and the window's event
+    // loop blocks their runtime.
     let signals = events.create_proxy();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -316,7 +316,7 @@ fn open(
     } else {
         ActivationPolicy::Accessory
     });
-    let menu = menu().context("cannot create the menu of the window")?;
+    let menu = menu().context("can't create the window's menu")?;
     menu.init_for_nsapp();
     let (window, page) = window(base_url, known, visible, &events)?;
     eprintln!(
@@ -334,8 +334,8 @@ fn open(
     let cookie = Cell::new(None);
     let mut done = false;
     events.run_return(|event, _, next| {
-        // The next event after the end leaves the loop, so that the window
-        // has disappeared by then.
+        // Leave the event loop on the next event, so that the window has
+        // disappeared by then.
         *next = if done {
             ControlFlow::Exit
         } else {

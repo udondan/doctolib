@@ -1,6 +1,6 @@
-//! The diagnostic log on stderr: `-v`, `-vv`, `DOCTOLIB_LOG` and
-//! `DOCTOLIB_LOG_FILE`. Never on stdout, which belongs to the output and to
-//! the MCP transport. The log has no search terms.
+//! Diagnostic log on stderr, controlled by `-v`, `-vv`, `DOCTOLIB_LOG` and
+//! `DOCTOLIB_LOG_FILE`. It never goes to stdout, which is reserved for output
+//! and the MCP transport. Search terms are not logged.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -13,18 +13,18 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 use tracing_subscriber::{Layer as _, fmt};
 
-/// The environment variable with the level or filter of the log.
+/// Environment variable with the log level or filter.
 pub(crate) const ENV_LOG: &str = "DOCTOLIB_LOG";
 
-/// The environment variable with a file that gets the log too.
+/// Environment variable with a file to write the log to as well.
 pub(crate) const ENV_LOG_FILE: &str = "DOCTOLIB_LOG_FILE";
 
-/// The crates that a bare level like `debug` applies to. Other crates log
-/// only when named, like `hyper=debug`.
+/// Crates that a plain level such as `debug` applies to. Others only log if
+/// named explicitly, e.g. `hyper=debug`.
 const CRATES: &[&str] = &["doctolib", "doctolib_core"];
 
-/// The filter of the log: `info` for `-v`, `debug` for `-vv` and more, else
-/// the value of [`ENV_LOG`], else none.
+/// The effective filter: `info` for `-v`, `debug` for `-vv` or more, otherwise
+/// the value of [`ENV_LOG`].
 pub(crate) fn filter(verbose: u8, variable: Option<&str>) -> anyhow::Result<Option<EnvFilter>> {
     let spec = match (verbose, variable.map(str::trim)) {
         (0, None | Some("")) => return Ok(None),
@@ -37,7 +37,7 @@ pub(crate) fn filter(verbose: u8, variable: Option<&str>) -> anyhow::Result<Opti
         .map(str::trim)
         .filter(|d| !d.is_empty())
         .collect();
-    // A crate that is named keeps its own level.
+    // An explicitly named crate keeps its own level.
     let named = |c: &&str| parts.iter().any(|d| d.split(['=', '[']).next() == Some(*c));
     let directives: Vec<String> = parts
         .iter()
@@ -57,7 +57,7 @@ pub(crate) fn filter(verbose: u8, variable: Option<&str>) -> anyhow::Result<Opti
     Ok(Some(filter))
 }
 
-/// Starts the log, if `-v` or [`ENV_LOG`] asks for it.
+/// Starts logging if requested with `-v` or [`ENV_LOG`].
 pub(crate) fn init(verbose: u8) -> anyhow::Result<()> {
     let variable = std::env::var(ENV_LOG).ok();
     let Some(filter) = filter(verbose, variable.as_deref())? else {
@@ -71,11 +71,11 @@ pub(crate) fn init(verbose: u8) -> anyhow::Result<()> {
     tracing_subscriber::registry()
         .with(stderr.and_then(file).with_filter(filter))
         .try_init()
-        .context("cannot start the log")
+        .context("can't start logging")
 }
 
-/// Opens the log file for appending, readable only by the user, also if it
-/// existed with other permissions.
+/// Opens the log file for appending and makes sure only the user can read it,
+/// even if it already existed with other permissions.
 fn open(path: &Path) -> anyhow::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).append(true);
@@ -90,7 +90,7 @@ fn open(path: &Path) -> anyhow::Result<File> {
         }
         Ok(file)
     };
-    open().with_context(|| format!("cannot open the log file {}", path.display()))
+    open().with_context(|| format!("can't open the log file {}", path.display()))
 }
 
 #[cfg(test)]
@@ -121,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_the_file_for_the_user() {
+    fn log_file_is_private() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("doctolib.log");
         open(&path).unwrap();
@@ -130,12 +130,12 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(), 0o600);
-            // An existing file that others can read is restricted.
+            // Permissions of an existing file are tightened.
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
             open(&path).unwrap();
             assert_eq!(mode(), 0o600);
         }
         let error = open(&dir.path().join("missing/doctolib.log")).unwrap_err();
-        assert!(error.to_string().starts_with("cannot open the log file "));
+        assert!(error.to_string().starts_with("can't open the log file "));
     }
 }

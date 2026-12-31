@@ -1,4 +1,4 @@
-//! Searches practitioners and practices at a place.
+//! Searches for practitioners and practices.
 
 use std::time::Duration;
 
@@ -6,15 +6,15 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::keywords::full_name;
-use crate::model::{Address, Keyword, MatchedReason, Place, Price, Search, SearchResult};
+use crate::lookup::full_name;
+use crate::model::{Address, Location, MatchedType, Price, Search, SearchResult, SpecialtyName};
 use crate::profile::profile_slug;
 use crate::{Client, Country, Error, language};
 
 const PATH: &str = "/patient-health-search/api/v1/hcp/search";
 
-/// The sectors of the French health insurance: doctors are in 1, 2 or not
-/// contracted (3), others are contracted or not.
+/// Sectors of the French health insurance system. Doctors belong to sector 1
+/// or 2 or are not contracted (sector 3); others are either contracted or not.
 pub const SECTORS: [&str; 12] = [
     "contracted_1",
     "contracted_1_with_extra",
@@ -30,10 +30,10 @@ pub const SECTORS: [&str; 12] = [
     "organization_non_contracted",
 ];
 
-/// The most days [`SearchQuery::within`] can have.
+/// Upper limit for [`SearchQuery::within`].
 pub const MAX_WITHIN: u32 = 60;
 
-/// The gender of a practitioner, as Doctolib names it.
+/// Gender of a practitioner as listed on Doctolib.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Gender {
@@ -42,7 +42,7 @@ pub enum Gender {
 }
 
 impl Gender {
-    /// The name on Doctolib.
+    /// Doctolib's name for it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Female => "female",
@@ -51,52 +51,53 @@ impl Gender {
     }
 }
 
-/// What to search.
+/// Search criteria.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchQuery {
-    /// A speciality, by its name or its slug.
-    pub speciality: String,
-    /// A town, a postal code or an address.
-    pub place: String,
-    /// Only practitioners who speak one of these languages, codes like `en`.
+    /// Specialty by name or slug.
+    #[serde(alias = "speciality")]
+    pub specialty: String,
+    /// Town, postal code or address.
+    #[serde(alias = "place")]
+    pub location: String,
+    /// Only practitioners who speak one of these languages (ISO codes, e.g.
+    /// `en`).
     pub languages: Vec<String>,
-    /// Only practitioners with video consultations.
+    /// Only practitioners who offer video consultations.
     pub telehealth: bool,
-    /// Only practitioners in these sectors of the French health insurance,
-    /// some of [`SECTORS`].
+    /// Only practitioners in these French insurance sectors, see [`SECTORS`].
     pub sectors: Vec<String>,
-    /// Only practitioners with a free appointment within this many days.
+    /// Only practitioners with availability in the next `within` days.
     pub within: Option<u32>,
-    /// Only practitioners of this gender. Leaves out practices, and whom
-    /// Doctolib names no gender for.
+    /// Only practitioners of this gender. Excludes practices and anyone whose
+    /// gender isn't listed.
     pub gender: Option<Gender>,
-    /// Only within this many km of the place, as the crow flies, up to
-    /// [`MAX_RADIUS`]. Leaves out whom Doctolib names no location for.
+    /// Only results within this distance in km, up to [`MAX_RADIUS`]. Excludes
+    /// results without coordinates.
     pub radius: Option<u32>,
-    /// Leaves out these profiles, by [`crate::profile_slug`].
+    /// Slugs of profiles to exclude, see [`crate::profile_slug`].
     #[serde(skip)]
     pub blocked: Vec<String>,
-    /// The page, from 1.
+    /// Page number, starting at 1.
     pub page: u32,
 }
 
-/// The largest radius of a search in km.
+/// Maximum search radius in km.
 pub const MAX_RADIUS: u32 = 100;
 
-/// How far the order of the results can be from that of their distances, in
-/// km.
+/// How far results may be out of order by distance, in km.
 const ROUGHLY: f64 = 5.0;
 
 impl SearchQuery {
-    /// Whether a result has the gender and the distance that are asked for.
+    /// Whether a result matches the requested gender and radius.
     pub(crate) fn fits(&self, result: &SearchResult) -> bool {
         let near = |radius: u32| result.distance.is_some_and(|km| km <= f64::from(radius));
         (self.gender.is_none() || result.gender == self.gender) && self.radius.is_none_or(near)
     }
 
-    /// Whether everybody on a page is so far away that nobody on a later one
-    /// is near. Doctolib puts the nearest first, but only roughly.
+    /// Whether this page is already so far out that later pages can't contain
+    /// anyone nearby. Doctolib sorts by distance, but only roughly.
     pub(crate) fn beyond(&self, results: &[SearchResult]) -> bool {
         let far = |radius: u32| {
             let far = |km| km > f64::from(radius) + ROUGHLY;
@@ -106,7 +107,7 @@ impl SearchQuery {
         self.radius.is_some_and(far)
     }
 
-    /// Whether the user does not want to see a result.
+    /// Whether the user has blocked this result.
     pub(crate) fn blocks(&self, result: &SearchResult) -> bool {
         let slug = result.url.as_deref().and_then(profile_slug);
         slug.is_some_and(|slug| self.blocked.contains(&slug))
@@ -127,8 +128,9 @@ struct Provider {
     first_name: Option<String>,
     name: Option<String>,
     gender: Option<String>,
-    speciality: Option<Speciality>,
-    location: Option<Location>,
+    #[serde(rename = "speciality")]
+    specialty: Option<Specialty>,
+    location: Option<Site>,
     languages: Option<Vec<String>>,
     link: Option<String>,
     references: Option<References>,
@@ -138,12 +140,12 @@ struct Provider {
 }
 
 #[derive(Deserialize)]
-struct Speciality {
+struct Specialty {
     name: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct Location {
+struct Site {
     lat: Option<f64>,
     lng: Option<f64>,
     address: Option<String>,
@@ -193,17 +195,17 @@ struct OnlineBooking {
 }
 
 impl Provider {
-    fn result(self, client: &Client, place: &Place) -> SearchResult {
-        let location = self.location.as_ref();
-        let point = location.and_then(|location| Some((location.lat?, location.lng?)));
+    fn result(self, client: &Client, location: &Location) -> SearchResult {
+        let site = self.location.as_ref();
+        let point = site.and_then(|site| Some((site.lat?, site.lng?)));
         let booking = self.online_booking.unwrap_or(OnlineBooking {
             agenda_ids: None,
             telehealth: None,
         });
-        let address = self.location.map(|location| Address {
-            street: location.address,
-            zipcode: location.zipcode,
-            city: location.city,
+        let address = self.location.map(|site| Address {
+            street: site.address,
+            zipcode: site.zipcode,
+            city: site.city,
         });
         let gender = [Gender::Female, Gender::Male]
             .into_iter()
@@ -211,17 +213,17 @@ impl Provider {
         SearchResult {
             gender,
             name: full_name(&[self.title, self.first_name, self.name]),
-            speciality: self.speciality.and_then(|speciality| speciality.name),
+            specialty: self.specialty.and_then(|specialty| specialty.name),
             address: address.unwrap_or_default(),
-            distance: point.map(|(lat, lng)| place.distance(lat, lng)),
+            distance: point.map(|(lat, lng)| location.distance(lat, lng)),
             languages: (self.languages.into_iter().flatten())
                 .map(language::from_doctolib)
                 .collect(),
             sector: self.regulation_sector,
             telehealth: booking.telehealth.unwrap_or(false),
-            visit_reason: self
+            appointment_type: self
                 .matched_visit_motive
-                .and_then(|motive| motive.reason(booking.agenda_ids)),
+                .and_then(|motive| motive.kind(booking.agenda_ids)),
             practice_id: self.references.and_then(|r| r.practice_id),
             url: self.link.and_then(|link| client.url(&link)),
         }
@@ -229,9 +231,9 @@ impl Provider {
 }
 
 impl Motive {
-    /// The kind of appointment, in its own calendars or else in `agenda_ids`.
-    fn reason(self, agenda_ids: Option<Vec<u64>>) -> Option<MatchedReason> {
-        Some(MatchedReason {
+    /// The matching appointment type, using its own calendars or `agenda_ids`.
+    fn kind(self, agenda_ids: Option<Vec<u64>>) -> Option<MatchedType> {
+        Some(MatchedType {
             id: self.visit_motive_id?,
             name: full_name(&[self.name]),
             new_patients: self.allow_new_patients,
@@ -241,21 +243,21 @@ impl Motive {
     }
 }
 
-/// Whether `text` is the slug of the speciality or one of its names, like
-/// `Hautarzt` of `Hautarzt / Dermatologe`.
-fn names(keyword: &Keyword, text: &str) -> bool {
+/// Whether `text` is the specialty's slug or one of its names, e.g. `Hautarzt`
+/// for `Hautarzt / Dermatologe`.
+fn names(keyword: &SpecialtyName, text: &str) -> bool {
     let text = text.to_lowercase();
     let name = keyword.name.to_lowercase();
     keyword.slug == text || name == text || name.split('/').any(|part| part.trim() == text)
 }
 
-/// Whether `text` could be a slug, like `zahnmedizin`.
+/// Whether `text` looks like a slug, e.g. `zahnmedizin`.
 fn like_slug(text: &str) -> bool {
     text.chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Value {
+fn body(country: Country, slug: &str, location: &Location, query: &SearchQuery) -> Value {
     let mut filters = json!({});
     if !query.languages.is_empty() {
         let codes = query.languages.iter();
@@ -273,46 +275,46 @@ fn body(country: Country, slug: &str, place: &Place, query: &SearchQuery) -> Val
         let sectors = query.sectors.iter().map(|sector| sector.to_uppercase());
         filters["regulationSector"] = json!(sectors.collect::<Vec<_>>());
     }
-    let area = query.radius.map_or(place.area, |km| place.around(km));
+    let area = query.radius.map_or(location.area, |km| location.around(km));
     json!({
         "keyword": slug,
         "location": { "place": {
-            "name": place.town,
+            "name": location.town,
             "country": country.code(),
             "type": "locality",
             "viewport": {
                 "northeast": { "lat": area.north, "lng": area.east },
                 "southwest": { "lat": area.south, "lng": area.west },
             },
-            "gpsPoint": { "lat": place.latitude, "lng": place.longitude },
+            "gpsPoint": { "lat": location.latitude, "lng": location.longitude },
         } },
         "filters": filters,
     })
 }
 
-/// Refuses a radius out of range.
+/// Rejects a radius outside the supported range.
 fn check_radius(radius: Option<u32>) -> Result<(), Error> {
     if radius.is_none_or(|km| (1..=MAX_RADIUS).contains(&km)) {
         return Ok(());
     }
-    let message = format!("the radius must be 1 to {MAX_RADIUS} km");
+    let message = format!("the radius must be between 1 and {MAX_RADIUS} km");
     Err(Error::InvalidInput(message))
 }
 
-/// Checks [`SearchQuery::within`].
+/// Validates [`SearchQuery::within`].
 pub(crate) fn check_within(within: Option<u32>) -> Result<(), Error> {
     if within.is_none_or(|days| (1..=MAX_WITHIN).contains(&days)) {
         return Ok(());
     }
-    let message = format!("the days to search must be 1 to {MAX_WITHIN}");
+    let message = format!("the number of days must be between 1 and {MAX_WITHIN}");
     Err(Error::InvalidInput(message))
 }
 
 impl Client {
-    /// One page of the practitioners and practices with a speciality at a
-    /// place.
+    /// Returns one page of practitioners and practices for a specialty at a
+    /// location.
     pub async fn search(&self, query: &SearchQuery) -> Result<Search, Error> {
-        let mut page = self.search_everybody(query).await?;
+        let mut page = self.search_anyone(query).await?;
         page.results.retain(|result| query.fits(result));
         let all = page.results.len();
         page.results.retain(|result| !query.blocks(result));
@@ -320,85 +322,87 @@ impl Client {
         Ok(page)
     }
 
-    /// Like [`Self::search`], but with every gender.
-    pub(crate) async fn search_everybody(&self, query: &SearchQuery) -> Result<Search, Error> {
+    /// Like [`Self::search`], but without filtering by gender.
+    pub(crate) async fn search_anyone(&self, query: &SearchQuery) -> Result<Search, Error> {
         if query.page == 0 {
-            return Err(Error::InvalidInput("the first page is 1".to_owned()));
+            return Err(Error::InvalidInput("page numbers start at 1".to_owned()));
         }
         self.check_sectors(&query.sectors)?;
         check_within(query.within)?;
         check_radius(query.radius)?;
-        let text = query.speciality.trim();
-        let keywords = self.keywords(text).await?.keywords;
+        let text = query.specialty.trim();
+        let keywords = self.lookup(text).await?.specialties;
         let exact = keywords.iter().find(|keyword| names(keyword, text));
-        let place = self.place(&query.place).await?;
-        // Doctolib finds specialities by name only, so a slug is tried as it
-        // is before the best guess.
+        let location = self.location(&query.location).await?;
+        // Doctolib only finds specialties by name, so try a slug as it is
+        // before falling back to the best match.
         if exact.is_none() && like_slug(text) {
-            let keyword = Keyword {
+            let keyword = SpecialtyName {
                 slug: text.to_owned(),
                 name: text.to_owned(),
             };
-            let found = self.search_keyword(&keyword, &place, query).await?;
+            let found = self.search_keyword(&keyword, &location, query).await?;
             if found.total > 0 || self.is_slug(&keyword).await? {
                 return Ok(found);
             }
         }
         let Some(keyword) = exact.or(keywords.first()) else {
-            return Err(Error::NotFound(format!("no speciality fits {text:?}")));
+            return Err(Error::NotFound(format!("no specialty found for {text:?}")));
         };
-        self.search_keyword(keyword, &place, query).await
+        self.search_keyword(keyword, &location, query).await
     }
 
-    /// Doctolib ignores sectors it does not know, and those outside France.
+    /// Doctolib silently ignores unknown sectors and any sector outside
+    /// France.
     fn check_sectors(&self, sectors: &[String]) -> Result<(), Error> {
         if !sectors.is_empty() && self.country != Country::France {
-            let message = "only France has sectors of the health insurance";
+            let message = "insurance sectors only exist in France";
             return Err(Error::InvalidInput(message.to_owned()));
         }
         let known = |sector: &&String| SECTORS.contains(&sector.as_str());
         match sectors.iter().find(|sector| !known(sector)) {
             None => Ok(()),
             Some(sector) => Err(Error::InvalidInput(format!(
-                "there is no sector {sector:?}, there are: {}",
+                "unknown sector {sector:?}, choose from: {}",
                 SECTORS.join(", ")
             ))),
         }
     }
 
-    /// Whether there is anybody with `keyword` in the country. Doctolib
-    /// answers alike to an unknown slug and to a search without results.
-    async fn is_slug(&self, keyword: &Keyword) -> Result<bool, Error> {
-        let everybody = SearchQuery {
+    /// Checks whether a specialty exists by searching the entire country.
+    /// Doctolib responds the same way to an unknown slug and to a search
+    /// without results.
+    async fn is_slug(&self, keyword: &SpecialtyName) -> Result<bool, Error> {
+        let anyone = SearchQuery {
             page: 1,
             ..SearchQuery::default()
         };
-        let country = self.country.place();
-        let found = self.search_keyword(keyword, &country, &everybody).await?;
+        let country = self.country.location();
+        let found = self.search_keyword(keyword, &country, &anyone).await?;
         Ok(found.total > 0)
     }
 
     pub(crate) async fn search_keyword(
         &self,
-        keyword: &Keyword,
-        place: &Place,
+        keyword: &SpecialtyName,
+        location: &Location,
         query: &SearchQuery,
     ) -> Result<Search, Error> {
-        // Doctolib counts from 0.
+        // Doctolib starts counting at 0.
         let page = [("page", (query.page - 1).to_string())];
-        let body = body(self.country, &keyword.slug, place, query);
+        let body = body(self.country, &keyword.slug, location, query);
         let answer: Answer = self.doctolib.post(PATH, &page, &body).await?;
         let results = answer.healthcare_providers.into_iter();
         Ok(Search {
-            speciality: keyword.clone(),
-            place: place.clone(),
+            specialty: keyword.clone(),
+            location: location.clone(),
             total: answer.total,
             page: query.page,
             gender: query.gender,
             radius: query.radius,
             blocked: 0,
             results: results
-                .map(|provider| provider.result(self, place))
+                .map(|provider| provider.result(self, location))
                 .collect(),
         })
     }
