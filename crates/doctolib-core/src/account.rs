@@ -53,10 +53,13 @@ pub enum Login {
 
 impl Login {
     /// Uses the cookie from [`ENV_SESSION`], or the keychain if it isn't set.
-    /// A cookie from another country's site doesn't count.
+    /// A cookie from another country's site doesn't count. Nobody has said
+    /// where this one is from, so if it doesn't say so either, it only counts
+    /// for the default country.
     pub fn from_env(env: &impl Fn(&str) -> Option<String>, country: Country) -> Self {
         if let Some(text) = env(ENV_SESSION).filter(|text| !text.is_empty()) {
-            let found = cookie(&text).filter(|cookie| is_from(cookie, country));
+            let found =
+                cookie(&text).filter(|cookie| issuer(cookie).unwrap_or_default() == country);
             return found.map_or(Self::None, Self::Given);
         }
         let keychain = Keychain::open(env).map(|keychain| keychain.for_country(country));
@@ -104,10 +107,14 @@ fn end(token: &SecretString) -> Option<Timestamp> {
     end.filter(|end| *end > Timestamp::UNIX_EPOCH)
 }
 
+/// The country whose site issued a token, if it says so.
+fn issuer(token: &SecretString) -> Option<Country> {
+    Country::of_url(&claims(token)?.iss?)
+}
+
 /// Whether a token may be from this country's site. Unknown ones may be.
 fn is_from(token: &SecretString, country: Country) -> bool {
-    let site = claims(token).and_then(|claims| claims.iss);
-    site.is_none_or(|site| Country::of_url(&site).is_none_or(|other| other == country))
+    issuer(token).is_none_or(|issuer| issuer == country)
 }
 
 #[derive(Deserialize)]
@@ -579,7 +586,7 @@ mod tests {
 
     #[test]
     fn prefers_the_cookie_from_the_environment() {
-        let from = |session: &str, file: &str| {
+        let from_in = |country: Country, session: &str, file: &str| {
             let env = |name: &str| {
                 let value = match name {
                     ENV_SESSION => session,
@@ -590,8 +597,9 @@ mod tests {
                 };
                 Some(value.to_owned())
             };
-            Login::from_env(&env, Country::Italy)
+            Login::from_env(&env, country)
         };
+        let from = |session: &str, file: &str| from_in(Country::Germany, session, file);
         let login = |session: &str| from(session, "");
         assert!(matches!(login(VALUE), Login::Given(_)));
         assert!(!format!("{:?}", login(VALUE)).contains("eyJ"));
@@ -604,10 +612,13 @@ mod tests {
         assert!(matches!(from("", "/nowhere/x"), Login::Keychain(_)));
 
         // A cookie is only sent to the site that issued it.
-        for (site, ours) in [("it", true), ("de", false), ("example", true)] {
+        for (site, issuer) in [("it", "it"), ("de", "de"), ("example", "de")] {
             let claims = format!(r#"{{"iss":"https://www.doctolib.{site}/authn/x"}}"#);
             let token = format!("eyJ.{}.x", BASE64_URL_SAFE_NO_PAD.encode(claims));
-            assert_eq!(matches!(login(&token), Login::Given(_)), ours, "{site}");
+            for country in Country::ALL {
+                let given = matches!(from_in(country, &token, ""), Login::Given(_));
+                assert_eq!(given, country.code() == issuer, "{site}");
+            }
         }
     }
 }
