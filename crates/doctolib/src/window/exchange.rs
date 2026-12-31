@@ -1,7 +1,7 @@
 //! Lets the sign-in window report to agents over a socket.
 //!
 //! Each connection sends one line, either empty or containing a code, and
-//! receives one reply as soon as there's something to report.
+//! receives one line in reply as soon as there's something to report.
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -78,7 +78,10 @@ impl Exchange {
         {
             return;
         }
-        let _ = stream.write_all(self.reply(line.trim()).as_bytes());
+        // The line break ends the reply, because on Windows, clients don't always
+        // notice when the connection is closed.
+        let reply = self.reply(line.trim()).replace('\n', " ") + "\n";
+        let _ = stream.write_all(reply.as_bytes());
     }
 
     /// Accepts a code, if there is one, and waits for the outcome.
@@ -136,11 +139,7 @@ mod tests {
     use super::*;
 
     fn send(socket: &Path, line: &str) -> String {
-        let mut stream = UnixStream::connect(socket).unwrap();
-        writeln!(stream, "{line}").unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
-        reply
+        crate::agent::talk(socket, line).unwrap()
     }
 
     #[test]
@@ -163,22 +162,25 @@ mod tests {
             let first = code();
             window.ask(true);
             let second = code();
-            window.tell("signed_in");
+            window.tell("signed\nin");
             [first, second]
         });
         assert_eq!(send(&socket, ""), CODE_REQUIRED);
         assert_eq!(send(&socket, "111111"), CODE_REFUSED);
         assert_eq!(send(&socket, ""), CODE_REFUSED);
-        assert_eq!(send(&socket, "222222"), "signed_in");
-        assert_eq!(send(&socket, "333333"), "signed_in");
+        // Replies are always a single line.
+        assert_eq!(send(&socket, "222222"), "signed in");
+        assert_eq!(send(&socket, "333333"), "signed in");
         assert_eq!(window.join().unwrap(), ["111111", "222222"]);
         assert_eq!(exchange.code(), None);
 
         // Anything that isn't text is ignored.
         let mut stream = UnixStream::connect(&socket).unwrap();
         stream.write_all(b"\xff\n").unwrap();
+        let timeout = Some(Duration::from_secs(5));
+        stream.set_read_timeout(timeout).unwrap();
         let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
+        let _ = stream.read_to_string(&mut reply);
         assert_eq!(reply, "");
         exchange.end();
         assert!(!socket.exists());
