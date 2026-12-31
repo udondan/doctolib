@@ -242,6 +242,8 @@ async fn sign_in_for(
     lang: Lang,
 ) -> anyhow::Result<()> {
     let keychain = keychain?;
+    // Read this first, in case the user corrects the files in the meantime.
+    let files = keychain.credentials_version();
     let with = match given {
         Some(with) => with,
         None => keychain.credentials()?.with_context(|| {
@@ -262,7 +264,6 @@ async fn sign_in_for(
     if progress.refused {
         noted(keychain.delete_credentials());
     }
-    let files = keychain.credentials_version();
     if let Some(reason) = progress.failed().filter(|_| hidden || files.is_some()) {
         match pause::Reason::of(reason) {
             Some(reason) => pause::record(reason, files)?,

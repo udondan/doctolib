@@ -820,9 +820,9 @@ docker exec -i doctolib doctolib mcp
 - **If Doctolib wants a code**, they fail with `code_required`. Enter it within 10 minutes with
   `doctolib login --code 123456`, or let your agent do that. This only works in a container that keeps
   running, because the sign-in waits there for the code.
-- **If a sign-in fails**, `doctolib` doesn't try again by itself for an hour. After a rejected password or
-  several rejected codes, it waits until you correct the file or run `doctolib login`. This keeps your
-  account from being locked.
+- **If a sign-in fails**, `doctolib` doesn't try again by itself for an hour. After a rejected password, it
+  waits until you correct the file, and after several rejected codes until you run `doctolib login`. This
+  keeps your account from being locked.
 - **To sign out**, run `doctolib logout` and set `agent_login` to `off`. Otherwise, `doctolib` signs in
   again the next time you use your account.
 - **If Doctolib refuses the browser** or wants to check it, `doctolib` sends nothing for an hour. It
