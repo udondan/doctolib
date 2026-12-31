@@ -39,6 +39,10 @@ pub(super) struct Progress {
     pub(super) stopped: Option<&'static str>,
     /// Time of the last step.
     moved: Option<Instant>,
+    /// What the page asked for last, for the log.
+    page: String,
+    /// The step that was last reported as slow.
+    slow: Option<Instant>,
 }
 
 impl Progress {
@@ -57,6 +61,10 @@ impl Progress {
         page: &str,
         with: &Credentials,
     ) -> Option<(&'static str, String)> {
+        if self.page != page {
+            tracing::info!(page, "asked for");
+            page.clone_into(&mut self.page);
+        }
         let (page, refused) = match page.strip_suffix(" refused") {
             Some(page) => (page, true),
             None => (page, false),
@@ -151,6 +159,16 @@ impl Progress {
         }
     }
 
+    /// Whether the last step has taken long. Only true once per step.
+    pub(super) fn slow(&mut self) -> bool {
+        let long = self.moved.is_some_and(|moved| moved.elapsed() > LONG);
+        let new = long && !self.asked && self.slow != self.moved;
+        if new {
+            self.slow = self.moved;
+        }
+        new
+    }
+
     /// Whether an agent's window needs the user's attention.
     pub(super) fn stuck(&self) -> bool {
         let limit = if self.hidden { LONG_HIDDEN } else { LONG };
@@ -188,6 +206,10 @@ mod tests {
         let mut progress = waiting(true, 70);
         progress.asked = true;
         assert_eq!(progress.failed(), None);
+
+        assert!(!progress.slow());
+        progress.asked = false;
+        assert!(progress.slow() && !progress.slow());
 
         // There's nothing to fill in on other pages.
         let with = Credentials::new(String::new(), String::new());

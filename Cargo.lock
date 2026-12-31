@@ -860,6 +860,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "tracing",
  "tracing-subscriber",
  "webkit2gtk",
  "wry",

@@ -35,7 +35,7 @@ use tao::platform::unix::WindowExtUnix as _;
 use tao::window::{Window, WindowBuilder};
 #[cfg(target_os = "linux")]
 use wry::WebViewBuilderExtUnix as _;
-use wry::{WebView, WebViewBuilder};
+use wry::{PageLoadEvent, WebView, WebViewBuilder};
 
 use crate::credentials::{self, interrupted, noted};
 use crate::{agent, pause, settings, terminal};
@@ -308,6 +308,10 @@ fn window(
             let ours = request.uri().to_string().starts_with(&from);
             let _ = ours.then(|| pages.send_event(Message::Page(request.body().clone())));
         });
+    let view = view.with_on_page_load_handler(|event, url| {
+        let loaded = matches!(event, PageLoadEvent::Finished);
+        tracing::info!(page = page::place(&url), loaded, "page");
+    });
     #[cfg(target_os = "macos")]
     let view = view.build(&window).with_context(agent::no_window)?;
     #[cfg(target_os = "linux")]
@@ -460,6 +464,9 @@ fn open(
                 done = found.is_some() || progress.failed().is_some();
                 cookie.set(found);
                 look(&window, &page, progress, with.is_some());
+                if progress.slow() {
+                    page.describe();
+                }
             }
             Event::UserEvent(Message::Page(asks)) => {
                 if let Some(step) = with.and_then(|with| progress.next(&asks, with)) {

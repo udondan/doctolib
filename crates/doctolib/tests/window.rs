@@ -80,7 +80,9 @@ async fn respond(state: Shared, request: Request) -> Response {
         | "/account/documents.json"
         | "/account/appointments.json" => StatusCode::UNAUTHORIZED.into_response(),
         "/auth/patient_de" => Redirect::to(&format!("{REALM}renew")).into_response(),
-        "/authn/start" if state.puzzles => Html("Are you a robot?").into_response(),
+        "/authn/start" if state.puzzles => {
+            Html("<input value='made up'><button>Are you sure?</button>").into_response()
+        }
         "/authn/start" => Html(
             "<button>Registrieren</button>\
              <button onclick=\"location='/authn/user'\">Einloggen</button>",
@@ -544,11 +546,28 @@ fn shows_the_window_if_the_user_is_needed() {
     let screen = Screen::new();
     setup.state.lock().unwrap().puzzles = true;
     let mut command = setup.doctolib(&["login", "--agent"]);
-    let output = command.env("DISPLAY", &screen.display).output().unwrap();
+    let log = setup.home.path().join("log");
+    command
+        .env("DOCTOLIB_LOG", "debug")
+        .env("DOCTOLIB_LOG_FILE", &log)
+        .env("DISPLAY", &screen.display);
+    let output = command.output().unwrap();
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(text.contains("in the window that just opened"), "{text}");
     signal_window(&setup, "-INT");
     setup.wait_for_window();
+
+    let log = std::fs::read_to_string(log).unwrap();
+    for expected in [
+        "/authn/start\"",
+        "status=200",
+        "asked for page=\"other\"",
+        "token=false identity=false",
+        "Are you sure?",
+    ] {
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+    assert!(!log.contains("made up"), "{log}");
 }
 
 #[test]

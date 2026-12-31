@@ -10,9 +10,27 @@ use wry::WebViewExtUnix as _;
 
 #[cfg(target_os = "linux")]
 use super::Message;
+use super::{IDENTITY, TOKEN};
 
 /// Script that runs on the sign-in page.
 const SCRIPT: &str = include_str!("../window.js");
+
+/// Describes the sign-in page for the log: kinds of fields and labels of
+/// buttons, but never what the fields contain.
+const DESCRIBE: &str = r#"(() => {
+  const seen = (all) => [...document.querySelectorAll(all)].filter((e) => e.offsetParent !== null);
+  const off = (e) => (e.disabled ? " (disabled)" : "");
+  return JSON.stringify({
+    fields: seen("input").map((e) => (e.autocomplete || e.type) + (e.value ? " (filled in)" : "") + off(e)),
+    buttons: seen("button").map((e) => e.textContent.trim().slice(0, 40) + off(e)),
+    frames: document.querySelectorAll("iframe").length,
+  });
+})()"#;
+
+/// A URL for the log. Its query may contain secrets.
+pub(super) fn place(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
+}
 
 /// The web page in the window.
 pub(super) struct Page {
@@ -23,6 +41,20 @@ pub(super) struct Page {
 }
 
 impl Page {
+    /// Logs what the window shows, because the sign-in doesn't get on.
+    pub(super) fn describe(&self) {
+        let url = self.view.url().unwrap_or_default();
+        let cookies = self.view.cookies().unwrap_or_default();
+        let has = |name| cookies.iter().any(|cookie| cookie.name() == name);
+        let (token, identity) = (has(TOKEN), has(IDENTITY));
+        tracing::info!(page = place(&url), token, identity, "waiting");
+        // Other pages may show personal data.
+        let ours = url.starts_with(&self.sign_in);
+        let script = if ours { DESCRIBE } else { "" };
+        let log = |form: String| tracing::info!(form, "waiting");
+        let _ = self.view.evaluate_script_with_callback(script, log);
+    }
+
     /// Runs the script, but only on Doctolib's sign-in pages. The script
     /// checks the URL again, because the page may change before it runs.
     pub(super) fn run(&self, step: Option<(&str, String)>) {
@@ -50,6 +82,7 @@ pub(super) fn report_refusals(view: &WebView, base_url: &str, events: &EventLoop
             resource.connect_finished(move |resource| {
                 let status = resource.response().map(|response| response.status_code());
                 let url = resource.uri().unwrap_or_default();
+                tracing::debug!(status, url = place(&url), "response");
                 if matches!(status, Some(403 | 429))
                     && ours.iter().any(|ours| url.starts_with(ours))
                 {
