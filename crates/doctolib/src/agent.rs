@@ -7,7 +7,7 @@
 //! socket, never the password or a cookie. If the user has just entered their
 //! password, the process gets it on stdin.
 
-use std::io::{Read, Write as _};
+use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::path::Path;
 
 use anyhow::Context as _;
@@ -342,19 +342,20 @@ fn client(country: Country) -> Result<Client, Error> {
 }
 
 /// Sends a line and returns the reply, or `None` if nothing is listening.
-fn talk(socket: &Path, line: &str) -> Option<String> {
+pub(crate) fn talk(socket: &Path, line: &str) -> Option<String> {
     #[cfg(unix)]
     let stream = std::os::unix::net::UnixStream::connect(socket);
     #[cfg(windows)]
     let stream = uds_windows::UnixStream::connect(socket);
     let mut stream = stream.ok()?;
     let mut reply = String::new();
-    // The window replies within a minute.
+    // The window replies within a minute. Don't wait for it to close the
+    // connection, because on Windows, that sometimes goes unnoticed.
     let _ = stream
         .set_read_timeout(Some(std::time::Duration::from_secs(75)))
         .and_then(|()| writeln!(stream, "{line}"))
-        .and_then(|()| stream.read_to_string(&mut reply));
-    Some(reply)
+        .and_then(|()| BufReader::new(&mut stream).read_line(&mut reply));
+    Some(reply.trim_end().to_owned())
 }
 
 /// Starts the window process if that's all right, and returns its first reply.
