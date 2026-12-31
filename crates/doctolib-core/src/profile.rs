@@ -268,6 +268,7 @@ impl Client {
             languages: Vec::new(),
             website: None,
             description: None,
+            details_missing: None,
             practices: data.places.into_iter().map(Place::practice).collect(),
             visit_reasons: reasons
                 .filter_map(|motive| motive.reason(&data.agendas, &data.fees))

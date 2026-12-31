@@ -228,7 +228,9 @@ kind of appointment, for which insurance and age, the price if Doctolib names on
 whether it is closed to new patients.
 
 If the practice says so on its page, `profile` also shows opening hours, stations, access,
-means of payment, languages and how it describes itself.
+means of payment, languages and how it describes itself. That takes another request, which
+Doctolib sometimes refuses. Then `profile` says so and shows the rest, and `doctolib` sends
+nothing for an hour, as after every refusal (see [Limits](#limits)).
 
 ```console
 $ doctolib profile https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster

@@ -306,6 +306,8 @@ pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::
     labeled("website", website, "  ", out)?;
     let description = result.description.as_deref().unwrap_or_default();
     labeled("about", &shortened(description), "  ", out)?;
+    let missing = result.details_missing.as_deref().unwrap_or_default();
+    labeled("no opening hours and details", missing, "  ", out)?;
     writeln!(out, "\nbookable online:")?;
     for reason in &result.visit_reasons {
         let insurances = Some(reason.insurances.join(", ")).filter(|list| !list.is_empty());
@@ -572,6 +574,7 @@ mod tests {
     #[test]
     fn prints_profiles() {
         let result = ProfileDetails {
+            details_missing: Some("Doctolib is unavailable".into()),
             on_request: false,
             id: Some(9),
             name: "Dr. Erika Muster".into(),
@@ -631,7 +634,8 @@ mod tests {
              Praxis Muster, Musterweg 1, 12345 Musterstadt\n    mon  08:00-12:00, 14:00-18:00\n    \
              payment: card\n    stations: U Musterplatz (U6)\n    \
              access: Erdgeschoss, Barrierefreier Zugang\n  languages: de, en\n  \
-             about: Wort {}… (all of it with -o json)\n\
+             about: Wort {}… (all of it with -o json)\n  \
+             no opening hours and details: Doctolib is unavailable\n\
              \nbookable online:\n  1  Kontrolle [private, public], from 35 years, 35 to 50.5 EUR, no new patients (public)\n  4  Beratung, up to 18 years\n",
                 "Wort ".repeat(59)
             )

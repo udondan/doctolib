@@ -438,6 +438,8 @@ async fn reads_the_page_of_a_profile() {
     // The rest counts without the page.
     let found = client.profile_page("/x/y/no-page").await.unwrap();
     assert_eq!((found.languages.len(), found.visit_reasons.len()), (0, 2));
+    let missing = found.details_missing.unwrap();
+    assert!(missing.contains("/profiles/no-page.json"), "{missing}");
 }
 
 #[tokio::test]

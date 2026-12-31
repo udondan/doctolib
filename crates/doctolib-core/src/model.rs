@@ -172,6 +172,9 @@ pub struct ProfileDetails {
     pub website: Option<String>,
     /// How they describe themselves, in their own words.
     pub description: Option<String>,
+    /// Why there are no opening hours, languages and other details, if Doctolib
+    /// did not send them.
+    pub details_missing: Option<String>,
     pub practices: Vec<Practice>,
     pub visit_reasons: Vec<VisitReason>,
     /// Whether there can be appointments that the practice has to confirm.

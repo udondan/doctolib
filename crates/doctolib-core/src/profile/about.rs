@@ -108,7 +108,7 @@ impl Client {
         let path = format!("/profiles/{slug}.json");
         match self.doctolib.get::<Answer>(&path, &[]).await {
             Ok(Answer { data }) => data.add_to(&mut profile),
-            Err(error) => tracing::warn!(status = error.status(), "no page of the profile"),
+            Err(error) => profile.details_missing = Some(error.to_string()),
         }
         Ok(profile)
     }
