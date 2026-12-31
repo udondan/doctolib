@@ -192,6 +192,25 @@ impl Item {
     }
 }
 
+/// A client for searches, see [`Account::reader`].
+#[derive(Debug)]
+pub enum Reader {
+    /// Uses the user's session.
+    SignedIn(Client),
+    /// Anonymous, because the user isn't signed in.
+    Anonymous(Client),
+    /// Anonymous, because the user's session has expired or can't be renewed.
+    Expired(Client),
+}
+
+impl Reader {
+    /// The client, signed in or not.
+    pub fn client(self) -> Client {
+        let (Self::SignedIn(client) | Self::Anonymous(client) | Self::Expired(client)) = self;
+        client
+    }
+}
+
 /// The user's Doctolib account.
 pub struct Account {
     pub(crate) http: Http,
@@ -211,6 +230,8 @@ pub(crate) struct Session {
     pub(crate) held: Option<u64>,
     /// Rotated replacement for a fixed cookie, which can't be written back.
     newest: Option<SecretString>,
+    /// Cookie that Doctolib no longer accepts.
+    expired: Option<SecretString>,
 }
 
 impl Session {
@@ -259,17 +280,24 @@ impl Account {
         account.renew(&mut newest).await?;
         let newest = newest.unwrap_or(given);
         keychain.set(&newest)?;
+        // This may be a different account.
+        client.forget_account().map_err(Error::State)?;
         Ok(SignedIn { signed_in: true })
+    }
+
+    /// The saved cookie, or `newest` instead of a fixed one.
+    fn identity(&self, newest: Option<&SecretString>) -> Result<Option<SecretString>, Error> {
+        Ok(match &self.login {
+            Login::Keychain(keychain) => keychain.get()?,
+            Login::Given(cookie) => Some(newest.unwrap_or(cookie).clone()),
+            Login::None => None,
+        })
     }
 
     /// Starts a new session. `newest` takes precedence over a fixed cookie and
     /// receives the rotated one, even if a later step fails.
     async fn renew(&self, newest: &mut Option<SecretString>) -> Result<(), Error> {
-        let identity = match &self.login {
-            Login::Keychain(keychain) => keychain.get()?,
-            Login::Given(cookie) => Some(newest.as_ref().unwrap_or(cookie).clone()),
-            Login::None => None,
-        };
+        let identity = self.identity(newest.as_ref())?;
         let identity = identity.ok_or(Error::LoginRequired)?;
         if end(&identity).is_some_and(|end| end <= Timestamp::now()) {
             return Err(Error::LoginRequired);
@@ -320,6 +348,36 @@ impl Account {
             self.start(&mut session).await?;
         }
         Ok(session)
+    }
+
+    /// Returns a client for searches that uses the user's session if they are
+    /// signed in. Otherwise, or if the session can't be renewed, it is
+    /// anonymous. Fails only if no requests are allowed at the moment.
+    pub async fn reader(&self, client: &Client) -> Result<Reader, Error> {
+        let mut session = self.session.lock().await;
+        if session.fresh() {
+            return Ok(Reader::SignedIn(client.with_session(self.http.clone())?));
+        }
+        let anonymous = client.for_country(client.country)?;
+        let Ok(Some(identity)) = self.identity(session.newest.as_ref()) else {
+            return Ok(Reader::Anonymous(anonymous));
+        };
+        // Don't try the same cookie for every search.
+        let same = |old: &SecretString| old.expose_secret() == identity.expose_secret();
+        if session.expired.as_ref().is_some_and(same) {
+            return Ok(Reader::Expired(anonymous));
+        }
+        match self.start(&mut session).await {
+            Ok(()) => Ok(Reader::SignedIn(client.with_session(self.http.clone())?)),
+            Err(error @ (Error::Blocked { .. } | Error::LimitReached { .. } | Error::State(_))) => {
+                Err(error)
+            }
+            Err(Error::LoginRequired) => {
+                session.expired = Some(identity);
+                Ok(Reader::Expired(anonymous))
+            }
+            Err(_) => Ok(Reader::Expired(anonymous)),
+        }
     }
 
     /// Upcoming appointments, or all past ones if `past` is set.

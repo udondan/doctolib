@@ -19,7 +19,7 @@ use crate::limit::{Limiter, Limits};
 use crate::{Config, Error};
 
 /// A remote service such as Doctolib.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Http {
     service: &'static str,
     client: reqwest::Client,

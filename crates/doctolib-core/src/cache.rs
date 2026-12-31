@@ -14,6 +14,9 @@ use crate::{Client, Error};
 /// How long a cached profile is used.
 const MAX_AGE: Duration = Duration::from_hours(24);
 
+/// Marks profiles that were loaded with the user's session.
+const ACCOUNT: &str = ".account";
+
 /// Whether a file was saved recently enough. Files from the future don't
 /// count.
 fn is_fresh(path: &Path) -> io::Result<bool> {
@@ -52,12 +55,29 @@ impl Client {
         self
     }
 
+    /// Deletes cached profiles that were loaded with the user's session.
+    pub fn forget_account(&self) -> io::Result<()> {
+        let Some(directory) = self.profiles.as_ref().filter(|path| path.is_dir()) else {
+            return Ok(());
+        };
+        let ending = format!("{ACCOUNT}.json");
+        for file in fs::read_dir(directory)? {
+            let file = file?;
+            if file.file_name().to_string_lossy().ends_with(&ending) {
+                fs::remove_file(file.path())?;
+            }
+        }
+        Ok(())
+    }
+
     /// File for a part of a profile. `None` without a cache, or if the slug
     /// can't be a file name.
     fn cache_file(&self, slug: &str, part: &str) -> Option<PathBuf> {
         let safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
         let directory = self.profiles.as_ref()?;
-        let name = format!("{}-{slug}.{part}.json", self.country.code());
+        // Signed-in users may see more.
+        let who = if self.is_signed_in() { ACCOUNT } else { "" };
+        let name = format!("{}-{slug}.{part}{who}.json", self.country.code());
         (!slug.is_empty() && slug.chars().all(safe)).then(|| directory.join(name))
     }
 

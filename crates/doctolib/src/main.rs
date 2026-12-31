@@ -29,7 +29,7 @@ use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::model::{Address, Appointments};
 use doctolib_core::{
     Account, Age, CANCEL_REASONS, Client, Config, Country, DocumentFilter, Error, Hours, Keychain,
-    Login, Order, SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
+    Login, Order, Reader, SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
 };
 use jiff::Timestamp;
 use jiff::civil::{Date, Time};
@@ -212,6 +212,9 @@ enum Command {
     /// `--from firefox`, it uses your Firefox session. On other systems, or if
     /// you pipe something in, it reads a browser cookie from stdin. Your
     /// sign-in is stored in the system keychain.
+    ///
+    /// While you're signed in, searches in Germany use your session too, so
+    /// Doctolib can link them to your account.
     #[command(after_help = account::HOW)]
     Login(LoginArgs),
     /// Sign out of doctolib. Your browser stays signed in.
@@ -610,12 +613,12 @@ async fn watched(command: WatchCommand, context: &Context, format: Format) -> an
             let until = args.until;
             let (what, used) = args.what(url, country, context)?;
             context.note(&used, format);
-            let saved = watch::add(&client(country)?, country, what, until).await?;
+            let saved = watch::add(&client(country).await?, country, what, until).await?;
             output::show(&saved, format, out, text::saved)
         }
         WatchCommand::List => output::show(&watch::list()?, format, out, text::watches),
         WatchCommand::Check { id } => {
-            let found = watch::check(&client(context.country)?, id).await?;
+            let found = watch::check(&reader(context.country).await?, id).await?;
             output::show(&found, format, out, text::news)?;
             let failed = found.results.iter().any(|result| result.error.is_some());
             anyhow::ensure!(!failed, "some saved searches couldn't be checked");
@@ -685,7 +688,7 @@ async fn block(
     let Some(url) = url else {
         return output::show(&Blocklist::load()?, format, out, text::blocklist);
     };
-    let blocked = blocklist::block(&client_of(url, country)?, url, note).await?;
+    let blocked = blocklist::block(&client_of(url, country).await?, url, note).await?;
     output::show(&blocked, format, out, text::blocked)
 }
 
@@ -769,14 +772,32 @@ fn config(country: Country) -> Config {
     Config::new(country, &env)
 }
 
-fn client(country: Country) -> anyhow::Result<Client> {
+/// Client for a country. In Germany, it uses the user's session if they are
+/// signed in.
+async fn client(country: Country) -> anyhow::Result<Client> {
+    if country == Country::Germany {
+        return reader(country).await;
+    }
     Ok(Client::new(&config(country))?)
+}
+
+/// Client that uses the user's session for all requests to Germany.
+async fn reader(country: Country) -> anyhow::Result<Client> {
+    let config = config(Country::Germany);
+    let german = Client::new(&config)?;
+    let account = Account::new(&german, &config, Login::from_env(&env))?;
+    let reader = account.reader(&german).await?;
+    // Keep quiet in cron jobs, which would send an email.
+    let expired = matches!(reader, Reader::Expired(_)) && io::stderr().is_terminal();
+    let note = "Your Doctolib session has expired. Searching anonymously.\n";
+    eprint!("{}", if expired { note } else { "" });
+    Ok(reader.client().for_country(country)?)
 }
 
 /// Client for the country of `url`, or for `country` if the URL doesn't
 /// contain one.
-fn client_of(url: &str, country: Country) -> anyhow::Result<Client> {
-    client(Country::of_url(url).unwrap_or(country))
+async fn client_of(url: &str, country: Country) -> anyhow::Result<Client> {
+    client(Country::of_url(url).unwrap_or(country)).await
 }
 
 /// Configuration for the user's account, which only exists in Germany.
@@ -992,7 +1013,7 @@ async fn earliest(args: EarliestArgs, context: &Context, format: Format) -> anyh
     let limit = args.wanted.limit;
     let wanted = args.wanted.wanted(context, country, &mut used);
     context.note(&used, format);
-    let client = client(country)?.refresh(args.refresh.refresh);
+    let client = client(country).await?.refresh(args.refresh.refresh);
     let result = client.earliest(&query, limit, args.from, &wanted).await?;
     output::show(&result, format, &mut io::stdout(), text::earliest)
 }
@@ -1003,13 +1024,13 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
     let country = context.country;
     match command {
         Command::Lookup { text } => {
-            let result = client(country)?.lookup(&text).await?;
+            let result = client(country).await?.lookup(&text).await?;
             output::show(&result, format, out, text::lookup)
         }
         Command::Search { search, page } => {
             let (query, used) = search.query(page, &context)?;
             context.note(&used, format);
-            let result = client(country)?.search(&query).await?;
+            let result = client(country).await?.search(&query).await?;
             output::show(&result, format, out, text::search)
         }
         Command::Slots {
@@ -1040,7 +1061,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
                 from,
                 days,
             };
-            let client = client(country)?.refresh(refresh.refresh);
+            let client = client(country).await?.refresh(refresh.refresh);
             let result = client.slots(&query).await?;
             output::show(&result, format, out, text::slots)
         }
@@ -1055,7 +1076,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         }
         Command::Profile { url, refresh } => {
             note_blocked(&url, format);
-            let client = client_of(&url, country)?.refresh(refresh.refresh);
+            let client = client_of(&url, country).await?.refresh(refresh.refresh);
             let result = client.profile_page(&url).await?;
             output::show(&result, format, out, text::profile)
         }
@@ -1074,7 +1095,9 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         Command::People => people(country, format).await,
         Command::Documents(args) => documents(args, country, format).await,
         Command::Login(args) => login(args, country, format).await,
-        Command::Logout { all } => account::logout(Keychain::open(&env), all, format, out),
+        Command::Logout { all } => {
+            account::logout(&config(country), Keychain::open(&env), all, format, out)
+        }
         Command::Book(args) => book(args, &context, format).await,
         Command::Cancel(args) => cancel(args, country, format).await,
         Command::Mcp => serve(context).await,

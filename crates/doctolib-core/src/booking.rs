@@ -26,7 +26,7 @@ use crate::model::{
     Address, AppointmentType, Appointments, BookingPlan, OwnAppointment, ProfileDetails, TypeName,
 };
 use crate::slots::{choose, instant, insured, practice_in};
-use crate::{Client, Country, Error, Hours, Insurance, SlotsQuery};
+use crate::{Client, Country, Error, Insurance, SlotsQuery};
 
 const DRAFT: &str = "/online_booking/draft.json";
 const PATIENTS: &str = "/account/master_patients.json";
@@ -271,13 +271,13 @@ impl Account {
             appointment_type: order.appointment_type.clone(),
             insurance: order.insurance,
             new_patient: !order.existing_patient,
-            // The practice enforces its own age limits.
-            age: None,
             from: Some(day),
-            hours: Hours::default(),
             days: 1,
+            // The practice enforces its own age limits.
+            ..SlotsQuery::default()
         };
         let practice = practice_in(&order.url);
+        let client = &self.reader(client).await?.client();
         // Cached profiles may be outdated.
         let profile = client.load_profile(&order.url, true).await?;
         let kind = choose(&profile, &query, practice)?;

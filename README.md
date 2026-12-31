@@ -23,7 +23,7 @@ terminal, or let an AI agent do it for you via MCP.
 
 - **Find the earliest appointment** near you. Filter by insurance, distance, language, age,
   appointment type and the times that suit you.
-- **No account needed.** Searches are anonymous and work in Germany, France and Italy.
+- **No account needed.** Search in Germany, France and Italy without signing in.
 - **Get in on cancellations.** Save a search and see only what's new since your last check.
 - **Manage your own appointments** 🇩🇪. View, book and cancel them for yourself and your family,
   and export them to your calendar.
@@ -488,6 +488,15 @@ takes precedence over the keychain, so update or unset it once it expires. Treat
 password. [SECURITY.md](https://github.com/udondan/doctolib/blob/main/SECURITY.md) explains how your
 sign-in is protected.
 
+#### Searching while signed in
+
+Once you're signed in, all requests to doctolib.de use your session, including searches. Practices may
+offer more to patients they know. It also means that Doctolib can link your searches to your account.
+Searches in France and Italy are always anonymous.
+
+If your session has expired, searches still work, but anonymously. To search anonymously without signing
+out, set `DOCTOLIB_NO_KEYCHAIN=1`.
+
 ### Appointments
 
 ```console
@@ -813,8 +822,9 @@ $ doctolib -o json appointments
 To avoid putting load on Doctolib, all running instances together send at most 1 request per second, 600
 per hour and 2,000 per day. If Doctolib refuses a request, `doctolib` sends nothing for at least an hour.
 
-Requests use a desktop browser's `User-Agent`. They don't include cookies unless they access your
-account.
+Requests use a desktop browser's `User-Agent`. They only include cookies if you're
+[signed in](#searching-while-signed-in). Each time you run a command while signed in, renewing the
+session takes about three extra requests.
 
 Locations are looked up on [Nominatim](https://nominatim.openstreetmap.org), which only receives the
 location itself. Each one is looked up once and then cached. Map data ©

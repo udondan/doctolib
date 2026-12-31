@@ -12,7 +12,7 @@ use axum::response::{IntoResponse as _, Response};
 use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::Server;
-use doctolib_core::{Account, Error, Keychain, Login};
+use doctolib_core::{Account, Client, Country, Error, Keychain, Login, Reader};
 use keyring_core::mock;
 use secrecy::ExposeSecret as _;
 use serde_json::json;
@@ -313,4 +313,87 @@ async fn stores_only_accepted_cookies() {
     let error = login(token("other", LATER)).await;
     assert!(matches!(error, Error::LoginRequired), "{error}");
     assert!(keychain.get().unwrap().is_none());
+}
+
+/// A practice that only shows its full name to patients who are signed in.
+fn practice(parts: &Parts, body: &str) -> Response {
+    if !parts.uri.path().ends_with("/info.json") {
+        return doctolib(parts, body);
+    }
+    let known = cookies(parts).contains("_doctolib_idp_access_token=t");
+    let name = if known { "Praxis Muster" } else { "Praxis" };
+    Json(json!({ "data": {
+        "profile": { "name_with_title": name }, "places": [], "visit_motives": [], "agendas": [],
+    } }))
+    .into_response()
+}
+
+async fn practice_name(client: &Client) -> String {
+    client.profile("/x/praxis-muster").await.unwrap().name
+}
+
+#[tokio::test]
+async fn searches_with_the_session_if_signed_in() {
+    let mut server = Server::start(practice).await;
+    let state = tempfile::tempdir().unwrap();
+    server.config.state_dir = Some(state.path().to_owned());
+    let account = account(&server, Login::Given(token("good", LATER).into()));
+    let anonymous = server.client();
+    // The second time, the session is reused.
+    for sessions in [1, 1] {
+        let reader = account.reader(&anonymous).await.unwrap();
+        assert!(matches!(reader, Reader::SignedIn(_)));
+        let client = reader.client();
+        assert_eq!(practice_name(&client).await, "Praxis Muster");
+        let started = paths(&server);
+        let started = started.iter().filter(|path| *path == "/auth/patient_de");
+        assert_eq!(started.count(), sessions);
+
+        // Other countries never see the cookies, not even on the same server.
+        let french = client.for_country(Country::France).unwrap();
+        assert!(!french.is_signed_in());
+        assert_eq!(practice_name(&french).await, "Praxis");
+        let german = french.for_country(Country::Germany).unwrap();
+        assert_eq!(practice_name(&german).await, "Praxis Muster");
+    }
+
+    // Both versions are cached separately. Signing out deletes only one.
+    assert_eq!(practice_name(&anonymous).await, "Praxis");
+    let files = || {
+        std::fs::read_dir(state.path().join("profiles"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(files(), 3);
+    anonymous.forget_account().unwrap();
+    assert_eq!(files(), 2);
+}
+
+#[tokio::test]
+async fn searches_anonymously_without_a_session() {
+    let server = Server::start(practice).await;
+    let anonymous = server.client();
+    let reader = account(&server, Login::None).reader(&anonymous).await;
+    assert!(matches!(reader, Ok(Reader::Anonymous(_))));
+    assert_eq!(server.count(), 0);
+
+    // An expired cookie is only tried once.
+    let expired = account(&server, Login::Given(token("other", LATER).into()));
+    for _ in 0..2 {
+        let reader = expired.reader(&anonymous).await.unwrap();
+        assert!(matches!(reader, Reader::Expired(_)));
+        assert_eq!(practice_name(&reader.client()).await, "Praxis");
+    }
+    let started = paths(&server);
+    let started = started.iter().filter(|path| *path == "/auth/patient_de");
+    assert_eq!(started.count(), 1);
+
+    // If the identity service is down, searches still work.
+    let down = account(&server, Login::Given(token("down", LATER).into()));
+    let reader = down.reader(&anonymous).await.unwrap();
+    assert!(matches!(reader, Reader::Expired(_)));
+    // If it refuses the request, nothing else is sent either.
+    let blocked = account(&server, Login::Given(token("blocked", LATER).into()));
+    let error = blocked.reader(&anonymous).await.unwrap_err();
+    assert_eq!(error.status(), "blocked");
 }

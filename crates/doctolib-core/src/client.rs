@@ -1,5 +1,6 @@
-//! Anonymous Doctolib client. It uses no login and no cookies, and its
-//! requests look like those of a desktop browser.
+//! Doctolib client for searches, profiles and availability. Its requests look
+//! like those of a desktop browser. It is anonymous unless
+//! [`Account::reader`](crate::Account::reader) adds the user's session.
 
 use std::path::PathBuf;
 
@@ -33,6 +34,8 @@ pub struct Client {
     pub(crate) profiles: Option<PathBuf>,
     /// Whether to load profiles again even if they are cached.
     pub(crate) refresh: bool,
+    /// Doctolib's German site with the user's session, if they are signed in.
+    session: Option<Http>,
     config: Config,
 }
 
@@ -61,17 +64,37 @@ impl Client {
             places: config.state_dir.as_ref().map(|dir| dir.join("places.json")),
             profiles: config.state_dir.as_ref().map(|dir| dir.join("profiles")),
             refresh: false,
+            session: None,
             config: config.clone(),
         })
     }
 
+    /// Returns the same client with the user's session.
+    pub(crate) fn with_session(&self, session: Http) -> Result<Self, Error> {
+        let mut client = self.for_country(self.country)?;
+        client.session = Some(session);
+        client.for_country(self.country)
+    }
+
+    /// Whether requests include the user's session. That's never the case
+    /// outside Germany.
+    pub fn is_signed_in(&self) -> bool {
+        self.country == Country::Germany && self.session.is_some()
+    }
+
     /// Returns a client for another country that shares this one's rate
-    /// limits.
+    /// limits. The user's session is only used for Germany.
     pub fn for_country(&self, country: Country) -> Result<Self, Error> {
         let config = self.config.for_country(country);
+        let session = self.session.clone();
+        let doctolib = match &session {
+            Some(session) if country == Country::Germany => session.clone(),
+            _ => self.doctolib.with(&config, &config.base_url, USER_AGENT)?,
+        };
         Ok(Self {
             country,
-            doctolib: self.doctolib.with(&config, &config.base_url, USER_AGENT)?,
+            doctolib,
+            session,
             geocoder: self
                 .geocoder
                 .with(&config, &config.geocoder_url, GEOCODER_USER_AGENT)?,
