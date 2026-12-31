@@ -497,11 +497,12 @@ doctolib login
 **macOS and Windows:** Enter your email and password in the terminal. A small window opens with Doctolib's
 sign-in page, fills in your credentials and closes when you're done. If Doctolib emails you a code,
 you'll be asked for it. You can save your credentials in the keychain, so that next time you'll need
-a code at most. If you'd rather sign in manually in the window, leave the email empty.
+a code at most. If you'd rather sign in manually in the window, leave the email empty. On Windows, this
+requires Microsoft Edge WebView2, which comes with Windows 11 and most Windows 10 computers.
 
 **Docker:** `doctolib` can sign in by itself in a container, see [Sign in on a server](#sign-in-on-a-server).
 
-**Linux:** Sign in to Doctolib in Firefox, keep it open, wait 30 seconds and run
+**Linux, and Windows without WebView2:** Sign in to Doctolib in Firefox, keep it open, wait 30 seconds and run
 `doctolib login --from firefox`. With any other browser, or over SSH, copy the session cookie from
 your browser's developer tools. `doctolib login --help` walks you through it.
 

@@ -16,17 +16,63 @@ fn lines() -> &'static Mutex<Receiver<String>> {
         // Use a plain thread: the runtime would wait for a blocking task on
         // shutdown.
         std::thread::spawn(move || {
+            #[cfg(windows)]
+            reads::start();
             for line in io::stdin().lines().map_while(Result::ok) {
+                #[cfg(windows)]
+                reads::end();
                 let _ = send.blocking_send(line);
+                #[cfg(windows)]
+                reads::start();
             }
         });
         Mutex::new(lines)
     })
 }
 
+/// Keeps the thread from reading ahead on Windows. Microsoft doesn't document
+/// whether hiding the input also applies to a read that has already started. If
+/// it didn't, a password would be visible.
+#[cfg(windows)]
+mod reads {
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    #[derive(PartialEq)]
+    enum State {
+        Idle,
+        Wanted,
+        Reading,
+    }
+
+    static STATE: Mutex<State> = Mutex::new(State::Idle);
+    static CHANGED: Condvar = Condvar::new();
+
+    /// Waits until someone wants a line.
+    pub(super) fn start() {
+        let state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = CHANGED.wait_while(state, |state| *state != State::Wanted);
+        *state.unwrap_or_else(PoisonError::into_inner) = State::Reading;
+    }
+
+    pub(super) fn end() {
+        *STATE.lock().unwrap_or_else(PoisonError::into_inner) = State::Idle;
+    }
+
+    /// Makes the thread read a line, unless it's already reading one.
+    pub(super) fn want() {
+        let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+        if *state == State::Idle {
+            *state = State::Wanted;
+            CHANGED.notify_all();
+        }
+    }
+}
+
 /// Returns the next line if one is already available.
 #[cfg(sign_in_window)]
 pub(crate) fn line() -> Option<String> {
+    #[cfg(windows)]
+    reads::want();
     let mut lines = lines().lock().unwrap_or_else(PoisonError::into_inner);
     lines.try_recv().ok()
 }
@@ -81,6 +127,8 @@ pub(crate) async fn ask_hidden(question: &str) -> anyhow::Result<Option<String>>
 pub(crate) async fn ask(question: &str) -> anyhow::Result<Option<String>> {
     eprint!("\n{question} ");
     io::stderr().flush()?;
+    #[cfg(windows)]
+    reads::want();
     tokio::select! {
         line = std::future::poll_fn(|context| {
             let mut lines = lines().lock().unwrap_or_else(PoisonError::into_inner);

@@ -9,6 +9,96 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Runs `doctolib login` in a console and types these answers. Returns whether
+/// it succeeded and everything the console showed.
+fn in_console(home: &Path, url: &str, input: &[(&str, &str)]) -> (bool, String) {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::io::{Read as _, Write as _};
+
+    let size = PtySize {
+        cols: 300,
+        rows: 50,
+        ..PtySize::default()
+    };
+    let console = native_pty_system().openpty(size).unwrap();
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_doctolib"));
+    command.args(["-o", "text", "--lang", "en", "login"]);
+    command.env("DOCTOLIB_BASE_URL", url);
+    command.env("DOCTOLIB_CONFIG", home.join("config.toml"));
+    let mut child = console.slave.spawn_command(command).unwrap();
+    drop(console.slave);
+    let mut output = console.master.try_clone_reader().unwrap();
+    let mut keys = console.master.take_writer().unwrap();
+    let (send, bytes) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = [0; 1000];
+        while let Ok(count) = output.read(&mut buffer) {
+            if count == 0 || send.send(buffer[..count].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+
+    let (mut shown, mut seen) = (Vec::new(), 0);
+    let mut input = input.iter().peekable();
+    let start = Instant::now();
+    let status = loop {
+        assert!(
+            start.elapsed() < Duration::from_secs(180),
+            "stuck: {}",
+            String::from_utf8_lossy(&shown)
+        );
+        let new = bytes.recv_timeout(Duration::from_millis(200));
+        if let Ok(new) = &new {
+            // The console asks where the cursor is and waits for the answer.
+            if new.windows(4).any(|part| part == b"\x1b[6n") {
+                keys.write_all(b"\x1b[1;1R").unwrap();
+            }
+            shown.extend(new);
+        }
+        let text = String::from_utf8_lossy(&shown[seen..]).into_owned();
+        if let Some((_, answer)) = input.next_if(|(prompt, _)| text.contains(prompt)) {
+            seen = shown.len();
+            // Type like a person, after the prompt.
+            std::thread::sleep(Duration::from_millis(500));
+            write!(keys, "{answer}\r").unwrap();
+        }
+        if new.is_err()
+            && let Some(status) = child.try_wait().unwrap()
+        {
+            break status;
+        }
+    };
+    (
+        status.success(),
+        String::from_utf8_lossy(&shown).into_owned(),
+    )
+}
+
+#[test]
+#[ignore = "uses the user's own files and Credential Manager, so it only runs in CI"]
+fn asks_in_the_console_without_showing_the_password() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("config.toml"), "").unwrap();
+    let (url, _) = sign_in::serve();
+    let answers = [
+        ("sign in manually):", "a@example.org"),
+        ("Password:", "made up"),
+        ("just emailed you:", "123456"),
+        ("[y/N]", "y"),
+    ];
+    let (done, text) = in_console(home.path(), &url, &answers);
+    assert!(done && text.contains("Signed in."), "{text}");
+    // It does show other input, so this isn't just a console without echo.
+    assert!(text.contains("a@example.org"), "{text}");
+    assert!(!text.contains("made up"), "{text}");
+
+    // The credentials are saved now.
+    let (done, text) = in_console(home.path(), &url, &[("just emailed you:", "123456")]);
+    assert!(done && !text.contains("Password:"), "{text}");
+    assert!(doctolib(home.path(), &url, &["logout", "--all"]).0);
+}
+
 /// Runs `doctolib` and returns whether it succeeded, and its messages.
 fn doctolib(home: &Path, url: &str, args: &[&str]) -> (bool, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_doctolib"));

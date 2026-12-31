@@ -233,7 +233,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Sign in with the window
-        run: cargo test -p doctolib --locked --test window_windows -- --ignored --nocapture
+        run: cargo test -p doctolib --locked --test window_windows -- --ignored --nocapture --test-threads=1
 
   # Codecov reports its results asynchronously. This job waits for them, so
   # that the required job can depend on coverage.
