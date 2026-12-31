@@ -324,11 +324,11 @@ impl Settings {
         match key {
             "country" => {
                 let country = Country::from_code(value);
-                self.country = Some(country.ok_or_else(&wrong)?);
+                self.country = Some(country.ok_or_else(wrong)?);
             }
             "insurance" => {
                 let insurance = Insurance::from_name(value);
-                self.insurance = Some(insurance.ok_or_else(&wrong)?);
+                self.insurance = Some(insurance.ok_or_else(wrong)?);
             }
             "languages" => {
                 let languages = list(value);
@@ -362,7 +362,7 @@ impl Settings {
                 let days = days.iter().map(|day| Weekday::parse(day));
                 let days: Option<Vec<_>> = days.map(|day| Some(day?.name().to_owned())).collect();
                 let days = days.filter(|days| !days.is_empty());
-                self.weekdays = days.ok_or_else(&wrong)?;
+                self.weekdays = days.ok_or_else(wrong)?;
             }
             "sectors" => {
                 let sectors = list(value);
@@ -372,7 +372,7 @@ impl Settings {
             }
             LANG => {
                 let lang = Lang::from_code(value);
-                self.lang = Some(lang.ok_or_else(&wrong)?);
+                self.lang = Some(lang.ok_or_else(wrong)?);
             }
             AGENT_LOGIN | AGENT_BOOKING | AGENT_DOCUMENTS => {
                 ensure!(matches!(value, "on" | "off"), wrong());
@@ -382,7 +382,7 @@ impl Settings {
                 let format = Format::from_str(value, true).ok();
                 // Most commands have nothing to put into a calendar.
                 let format = format.filter(|format| *format != Format::Ics);
-                self.output = Some(format.ok_or_else(&wrong)?);
+                self.output = Some(format.ok_or_else(wrong)?);
             }
         }
         Ok(())
