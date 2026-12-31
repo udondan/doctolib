@@ -104,7 +104,7 @@ fn reports_why_it_cannot_sign_in() {
     assert!(
         [
             "DOCTOLIB_NO_KEYCHAIN",
-            "only works on macOS",
+            "can't open a window",
             "Xvfb",
             "DOCTOLIB_SESSION_FILE"
         ]

@@ -266,10 +266,10 @@ pub(super) const TEXTS: [Text; 121] = [
         it: "Numero della ricerca salvata. Se omesso, tutte",
     },
     Text {
-        en: "On macOS and Windows, this opens Doctolib's sign-in page in a small window. With `--from firefox`, it uses your Firefox session. On other systems, or if you pipe something in, it reads a browser cookie from stdin. Your sign-in is stored in the system keychain",
-        de: "Unter macOS und Windows öffnet sich die Anmeldeseite von Doctolib in einem kleinen Fenster. Mit `--from firefox` wird Ihre Sitzung aus Firefox verwendet. Auf anderen Systemen oder über eine Pipe wird ein Browser-Cookie von stdin gelesen. Ihre Anmeldung wird im Schlüsselbund des Systems gespeichert",
-        fr: "Sous macOS et Windows, la page de connexion de Doctolib s'ouvre dans une petite fenêtre. Avec `--from firefox`, votre session Firefox est utilisée. Sur les autres systèmes, ou via un pipe, un cookie de navigateur est lu sur stdin. Votre connexion est enregistrée dans le trousseau du système",
-        it: "Su macOS e Windows si apre la pagina di accesso di Doctolib in una piccola finestra. Con `--from firefox` viene usata la sessione di Firefox. Su altri sistemi, o tramite una pipe, viene letto un cookie del browser da stdin. L'accesso viene salvato nel portachiavi del sistema",
+        en: "This opens Doctolib's sign-in page in a small window. With `--from firefox`, it uses your Firefox session. If you pipe something in, or if no window can be opened, it reads a browser cookie from stdin. Your sign-in is stored in the system keychain",
+        de: "Öffnet die Anmeldeseite von Doctolib in einem kleinen Fenster. Mit `--from firefox` wird Ihre Sitzung aus Firefox verwendet. Über eine Pipe, oder wenn sich kein Fenster öffnen lässt, wird ein Browser-Cookie von stdin gelesen. Ihre Anmeldung wird im Schlüsselbund des Systems gespeichert",
+        fr: "Ouvre la page de connexion de Doctolib dans une petite fenêtre. Avec `--from firefox`, votre session Firefox est utilisée. Via un pipe, ou si aucune fenêtre ne peut être ouverte, un cookie de navigateur est lu sur stdin. Votre connexion est enregistrée dans le trousseau du système",
+        it: "Apre la pagina di accesso di Doctolib in una piccola finestra. Con `--from firefox` viene usata la sessione di Firefox. Tramite una pipe, o se non è possibile aprire una finestra, viene letto un cookie del browser da stdin. L'accesso viene salvato nel portachiavi del sistema",
     },
     Text {
         en: "Only appointment types with these words in their name, e.g. `Sprechstunde`. Can be repeated. Defaults to the type Doctolib suggests, which is often a specialized one",
@@ -572,10 +572,10 @@ pub(super) const TEXTS: [Text; 121] = [
         it: "Accedi al tuo account Doctolib (solo 🇩🇪)",
     },
     Text {
-        en: "Sign in without a terminal, for AI agents (macOS, Windows and Docker only). Uses your saved credentials. Enable it with `doctolib config set agent_login on`",
-        de: "Ohne Terminal anmelden, für KI-Agenten (nur macOS, Windows und Docker). Verwendet Ihre gespeicherten Zugangsdaten. Erlauben Sie es mit `doctolib config set agent_login on`",
-        fr: "Se connecter sans terminal, pour les agents IA (macOS, Windows et Docker uniquement). Utilise vos identifiants enregistrés. Autorisez-le avec `doctolib config set agent_login on`",
-        it: "Accedi senza terminale, per agenti IA (solo macOS, Windows e Docker). Usa le credenziali salvate. Consentilo con `doctolib config set agent_login on`",
+        en: "Sign in without a terminal, for AI agents. Uses your saved credentials. Enable it with `doctolib config set agent_login on`",
+        de: "Ohne Terminal anmelden, für KI-Agenten. Verwendet Ihre gespeicherten Zugangsdaten. Erlauben Sie es mit `doctolib config set agent_login on`",
+        fr: "Se connecter sans terminal, pour les agents IA. Utilise vos identifiants enregistrés. Autorisez-le avec `doctolib config set agent_login on`",
+        it: "Accedi senza terminale, per agenti IA. Usa le credenziali salvate. Consentilo con `doctolib config set agent_login on`",
     },
     Text {
         en: "Sign out of doctolib. Your browser stays signed in",

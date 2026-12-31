@@ -32,7 +32,7 @@ because it gives access to your Doctolib account.
 
 How `doctolib` gets this cookie depends on your system:
 
-- On macOS and Windows, you sign in on Doctolib's own page, in a window based on the system's web
+- With `doctolib login`, you sign in on Doctolib's own page, in a window based on the system's web
   engine. `doctolib` fills in the email, password and code you entered in the terminal,
   and only does so on doctolib.de's sign-in page. It doesn't read what you type into the
   window. The window is private, like a private tab in a browser. On Windows, its web
