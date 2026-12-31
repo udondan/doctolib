@@ -5,8 +5,9 @@ description: Find doctors, dentists, therapists and other practitioners on Docto
 
 # doctolib
 
-`doctolib` searches Doctolib anonymously. Commands for the user's own appointments and
-documents require them to be signed in and only work in Germany. If the user isn't signed in,
+You can search Doctolib without signing in. If the user is signed in, searches in Germany use
+their session. Commands for their own appointments and documents require them to be signed in and
+only work in Germany. If the user isn't signed in,
 give them the `url` from the result so that they can book on the website.
 
 ## Commands

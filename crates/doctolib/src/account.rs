@@ -74,6 +74,7 @@ pub(crate) async fn login(
 }
 
 pub(crate) fn logout(
+    config: &Config,
     keychain: Result<Keychain, Error>,
     all: bool,
     format: Format,
@@ -87,6 +88,8 @@ pub(crate) fn logout(
         removed: keychain.delete()?,
         password_removed: all && keychain.delete_credentials()?,
     };
+    let forgotten = Client::new(config)?.forget_account();
+    forgotten.map_err(Error::State)?;
     output::show(&result, format, out, text::signed_out)
 }
 
@@ -127,10 +130,10 @@ mod tests {
         let credentials = Credentials::new("a@example.org".to_owned(), made_up.clone());
         keychain.set_credentials(&credentials).unwrap();
         keychain.set_device(&made_up).unwrap();
-        logout(open(), false, Format::Text, &mut out).unwrap();
+        logout(&config, open(), false, Format::Text, &mut out).unwrap();
         assert!(keychain.credentials().unwrap().is_some());
         assert!(keychain.device().unwrap().is_some());
-        logout(open(), true, Format::Text, &mut out).unwrap();
+        logout(&config, open(), true, Format::Text, &mut out).unwrap();
         assert!(keychain.device().unwrap().is_none());
         assert_eq!(
             String::from_utf8(out).unwrap(),

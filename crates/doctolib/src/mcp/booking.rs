@@ -126,7 +126,9 @@ impl Server {
             person: params.person,
             address: address.transpose()?,
         };
-        let client = self.client(Country::of_url(&order.url).unwrap_or_default())?;
+        let client = self
+            .client(Country::of_url(&order.url).unwrap_or_default())
+            .await?;
         // Doctolib only holds one reservation per account.
         let _alone = self.changes.lock().await;
         stopped(context)?;

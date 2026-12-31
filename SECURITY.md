@@ -8,10 +8,11 @@ instead of opening a public issue.
 
 ## Signing in
 
-Searches are anonymous: they need no account and send no cookies. Only commands and
-tools that access your account use your sign-in, and they only work with doctolib.de.
-The sign-in cookie is never sent to doctolib.fr or doctolib.it, even if you search
-there.
+You can search without an account, in which case no cookies are sent. Once you're signed
+in, all requests to doctolib.de use your session, so Doctolib can link your searches to
+your account. To avoid that, sign out or set `DOCTOLIB_NO_KEYCHAIN=1`, and unset
+`DOCTOLIB_SESSION` if you use it. Your sign-in is never used for doctolib.fr or
+doctolib.it, even if you search there.
 
 `doctolib login` stores a single cookie, `KEYCLOAK_IDENTITY`. Treat it like a password,
 because it gives access to your Doctolib account.
@@ -110,7 +111,7 @@ None of these files contain passwords or cookies.
 | Saved searches | Specialties and locations you search for, and what was available at the last check | Read and write |
 | Request history | Request timestamps for rate limiting | None |
 | Locations | Locations you searched for, with coordinates | None |
-| Profiles | Public details of profiles you or a search accessed in the last 24 hours | None |
+| Profiles | Details of profiles you or a search accessed in the last 24 hours. Those loaded with your session are kept separately and deleted when you sign out. With `DOCTOLIB_SESSION`, they aren't saved at all. | None |
 
 Your settings, blocklist and saved searches are never sent to Doctolib. Looking up a
 location sends its name to [Nominatim](https://nominatim.openstreetmap.org).

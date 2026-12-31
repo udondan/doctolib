@@ -26,7 +26,7 @@ pub mod secrets;
 mod slots;
 mod store;
 
-pub use account::{Account, Login};
+pub use account::{Account, Login, Reader};
 pub use age::Age;
 pub use booking::{CANCEL_REASONS, Order, Reservation};
 pub use client::Client;

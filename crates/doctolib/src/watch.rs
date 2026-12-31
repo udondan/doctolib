@@ -156,6 +156,16 @@ impl Stored {
         serde_json::from_str(&text).with_context(|| format!("{} is invalid", path.display()))
     }
 
+    /// Germany if any of the selected searches is German, because only those
+    /// use the session.
+    fn country(&self, only: Option<u32>) -> Option<Country> {
+        let selected = |watch: &&Watch| only.is_none_or(|id| watch.id == id);
+        let countries = self.watches.iter().filter(selected);
+        countries
+            .map(|watch| watch.country)
+            .max_by_key(|country| *country == Country::Germany)
+    }
+
     fn store(&self) -> anyhow::Result<()> {
         settings::replace(&path()?, &serde_json::to_string_pretty(self)?)
     }
@@ -239,6 +249,11 @@ pub(crate) fn remove(id: u32) -> anyhow::Result<Listed> {
     let watch = stored.watches.remove(at.ok_or_else(|| missing(id))?);
     stored.store()?;
     Ok(Listed::from(&watch))
+}
+
+/// The country whose client can check one or all saved searches.
+pub(crate) fn country(only: Option<u32>) -> anyhow::Result<Option<Country>> {
+    Ok(Stored::load()?.country(only))
 }
 
 /// Checks one or all saved searches and remembers the results.
@@ -400,6 +415,24 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
+
+    #[test]
+    fn needs_a_german_client_only_for_german_searches() {
+        let watches = [Country::France, Country::Germany, Country::Italy];
+        let watches = (1..).zip(watches).map(|(id, country)| Watch {
+            id,
+            country,
+            ..watch(None)
+        });
+        let stored = Stored {
+            last: 3,
+            watches: watches.collect(),
+        };
+        assert_eq!(stored.country(None), Some(Country::Germany));
+        assert_eq!(stored.country(Some(1)), Some(Country::France));
+        assert_eq!(stored.country(Some(3)), Some(Country::Italy));
+        assert_eq!(stored.country(Some(4)), None);
+    }
 
     fn watch(until: Option<Date>) -> Watch {
         Watch {

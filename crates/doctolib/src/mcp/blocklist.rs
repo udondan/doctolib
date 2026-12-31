@@ -30,7 +30,7 @@ struct UnblockParams {
 impl Server {
     async fn block(&self, params: BlockParams) -> Result<Entry, Error> {
         let country = Country::of_url(&params.url).unwrap_or(self.context.country);
-        let client = self.client(country)?;
+        let client = self.client(country).await?;
         let blocked = blocklist::block(&client, &params.url, params.note);
         blocked.await.map_err(plain)
     }

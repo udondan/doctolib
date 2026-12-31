@@ -39,7 +39,7 @@ use crate::settings::{Given, clock};
 const INSTRUCTIONS: &str = "Finds doctors, dentists and other practitioners on Doctolib in Germany, \
                             France and Italy, along with their available appointments. It can \
                             also manage the user's own appointments and documents if they have \
-                            signed in to their German account. Which tool to use: \
+                            signed in to their German account. Searches in Germany then use their session. Which tool to use: \
                             doctolib_earliest finds the earliest appointment near a location. \
                             For a specific practice, start with doctolib_search, then use \
                             doctolib_profile for its appointment types and doctolib_slots for \
@@ -392,8 +392,12 @@ fn day(text: Option<&str>) -> Result<Option<Date>, Error> {
 }
 
 impl Server {
-    /// Client for a country.
-    fn client(&self, country: Country) -> Result<Client, Error> {
+    /// Client for a country. In Germany, it uses the user's session if they are
+    /// signed in.
+    async fn client(&self, country: Country) -> Result<Client, Error> {
+        if country == Country::Germany {
+            return Ok(self.account.reader(&self.client).await?.client());
+        }
         self.client.for_country(country)
     }
 
@@ -403,12 +407,12 @@ impl Server {
     }
 
     async fn find_lookup(&self, params: LookupParams) -> Result<Lookup, Error> {
-        let client = self.client(self.country(params.country))?;
+        let client = self.client(self.country(params.country)).await?;
         client.lookup(&params.text).await
     }
 
     async fn find_profile(&self, url: &str, refresh: bool) -> Result<ProfileDetails, Error> {
-        let client = self.client(self.country(Country::of_url(url)))?;
+        let client = self.client(self.country(Country::of_url(url))).await?;
         client.refresh(refresh).profile_page(url).await
     }
 
@@ -430,7 +434,7 @@ impl Server {
         };
         *used = self.context.settings.search(given, country, &mut query)?;
         query.blocked = blocked(params.include_blocked, country)?;
-        self.client(country)?.search(&query).await
+        self.client(country).await?.search(&query).await
     }
 
     /// Country and query for listing a profile's appointments.
@@ -457,7 +461,7 @@ impl Server {
 
     async fn find_slots(&self, params: SlotsParams, used: &mut Used) -> Result<Slots, Error> {
         let (country, query) = self.slots_query(params, used)?;
-        self.client(country)?.slots(&query).await
+        self.client(country).await?.slots(&query).await
     }
 
     /// Query for finding the earliest appointments.
@@ -503,7 +507,7 @@ impl Server {
         let from = day(params.from.as_deref())?;
         let (country, check) = (self.country(params.country), params.limit);
         let (query, wanted) = self.earliest_query(params, country, used)?;
-        let client = self.client(country)?;
+        let client = self.client(country).await?;
         client.earliest(&query, check, from, &wanted).await
     }
 

@@ -68,7 +68,7 @@ impl Server {
                 return Err(Error::InvalidInput(message.to_owned()));
             }
         };
-        let client = self.client(country)?;
+        let client = self.client(country).await?;
         let saved = watch::add(&client, country, what, until).await;
         saved.map_err(plain)
     }
@@ -112,8 +112,12 @@ impl Server {
         &self,
         Parameters(params): Parameters<CheckParams>,
     ) -> CallToolResult {
-        let found = watch::check(&self.client, params.id).await;
-        respond(found.map_err(plain), |found| {
+        let found = async {
+            let country = watch::country(params.id).map_err(plain)?;
+            let client = self.client(self.country(country)).await?;
+            watch::check(&client, params.id).await.map_err(plain)
+        };
+        respond(found.await, |found| {
             let new: usize = found.results.iter().map(|result| result.new.len()).sum();
             format!("checked {}: {new} new", found.results.len())
         })
