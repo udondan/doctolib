@@ -510,6 +510,9 @@ pub struct BookingPlan {
     pub new_patient: bool,
     pub insurance: Option<Insurance>,
     pub price: Option<Price>,
+    /// Whether this only sends a request, which the practice then accepts or
+    /// declines.
+    pub on_request: bool,
     /// Substitute covering for the practitioner.
     pub substitute: Option<String>,
     /// Notices from the practice.

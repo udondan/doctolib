@@ -747,7 +747,7 @@ mod tests {
         assert!(text.starts_with("Booked:\n"), "{text}");
         result.confirmed[0].pending = true;
         let text = printed(|out| booked(&result.confirmed[0], out));
-        let expected = "Booked (still to be confirmed by the practice):\n";
+        let expected = "Requested (still to be confirmed by the practice):\n";
         assert!(text.starts_with(expected), "{text}");
         result.confirmed.clear();
         result.has_more = false;

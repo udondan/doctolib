@@ -211,11 +211,15 @@ enum Command {
     ///
     /// Reserves the slot, shows the details and asks you to confirm. If you
     /// decline, the slot is released. If the practice asks questions or
-    /// requires a referral, you'll have to book on the website.
+    /// requires a referral, you'll have to book on the website. If it has to
+    /// approve the appointment first, this sends a request. Requests, and
+    /// bookings in France and Italy, haven't been tested with real
+    /// appointments yet.
     Book(BookArgs),
     /// Cancel an appointment (requires `doctolib login`).
     ///
-    /// Shows the appointment and asks you to confirm.
+    /// Shows the appointment and asks you to confirm. This hasn't been tested
+    /// with real appointments in France and Italy yet.
     Cancel(CancelArgs),
     /// Sign in to your Doctolib account.
     ///

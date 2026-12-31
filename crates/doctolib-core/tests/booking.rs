@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 
 const TIME: &str = "2099-01-20T09:00:00.000+01:00";
 
+const REQUEST_PAGE: &str = "/online_booking/draft/appointment_request_document?x=1";
+
 /// How the server deviates from a successful booking.
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
@@ -65,6 +67,27 @@ enum Case {
     Expired,
     /// The user already has an open draft.
     Open,
+    /// The practice has to approve the appointment, which the list of slots or
+    /// only the form says.
+    Request,
+    Flagged,
+    /// Doctolib wants a request although nothing said so before.
+    Surprise,
+    /// Doctolib rejects the request, or the response is lost.
+    RequestRefused,
+    RequestLost,
+    /// The appointment type is only for private patients, or for either.
+    PrivateOnly,
+    Either,
+}
+
+impl Case {
+    fn is_request(self) -> bool {
+        matches!(
+            self,
+            Self::Request | Self::Flagged | Self::RequestRefused | Self::RequestLost
+        )
+    }
 }
 
 #[derive(Default)]
@@ -94,7 +117,7 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
     let header = [("x-csrf-token", format!("t+{}", state.token))];
     let reply = |body: Value| (header.clone(), Json(body)).into_response();
     match path {
-        "/auth/patient_de" => {
+        "/auth/patient_de" | "/auth/patient_fr" | "/auth/patient_it" => {
             let cookie = "_doctolib_idp_access_token=t; Path=/";
             (
                 StatusCode::FOUND,
@@ -114,17 +137,7 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         "/account/appointments.json" if case == Case::Silent && state.confirmed > 0 => {
             StatusCode::BAD_GATEWAY.into_response()
         }
-        "/account/appointments.json" => {
-            let own = json!({ "id": "a-1", "start_date": "2099-01-20T08:00:00Z" });
-            let other = json!({ "id": "a-9", "start_date": "2099-01-20T08:00:00Z" });
-            let list = match (state.booked, case) {
-                (false, _) => vec![],
-                (true, Case::Twice) => vec![own, other],
-                (true, _) => vec![own],
-            };
-            let more = case == Case::Partial;
-            Json(json!({ "data": { "confirmed": list, "has_next_page": more } })).into_response()
-        }
+        "/account/appointments.json" => appointments(case, state.booked),
         "/account/appointments/a-1" => {
             assert!(body.contains("\"reason\":\"cannot_attend\""), "{body}");
             assert!(body.contains("Danke") || case == Case::Silent, "{body}");
@@ -169,6 +182,9 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         }
         path if path.ends_with("/select_slot") => select(case, state, body, &reply),
         path if path.ends_with("/patient_form") => reply(form(case, parts.uri.query().unwrap())),
+        path if path.ends_with("/appointment_request/v1/confirm") => {
+            request(case, state, body, &reply)
+        }
         path if path.ends_with("/patient_confirm") => confirm(case, state, body, &reply),
         "/availabilities.json"
             if case == Case::TwoPlaces && parts.uri.query().unwrap().contains("practice_ids=4") =>
@@ -179,13 +195,57 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
             }] }))
             .into_response()
         }
-        "/availabilities.json" => free_times(),
+        "/availabilities.json" => free_times(case),
         _ => profile(case),
     }
 }
 
-/// Two available slots, one covered by a substitute, plus one on request.
-fn free_times() -> Response {
+/// Sends the request to the practice.
+fn request(
+    case: Case,
+    state: &mut State,
+    body: &str,
+    reply: &impl Fn(Value) -> Response,
+) -> Response {
+    assert!(state.draft && state.confirmed == 1 && body.is_empty());
+    state.confirmed += 1;
+    if case == Case::RequestRefused {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    (state.booked, state.draft) = (true, false);
+    if case == Case::RequestLost {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    reply(json!({ "redirection": "/online_booking/draft/confirmation" }))
+}
+
+fn appointments(case: Case, booked: bool) -> Response {
+    let own = json!({ "id": "a-1", "start_date": "2099-01-20T08:00:00Z" });
+    let other = json!({ "id": "a-9", "start_date": "2099-01-20T08:00:00Z" });
+    let list = match (booked, case) {
+        (false, _) => vec![],
+        (true, Case::Twice) => vec![own, other],
+        (true, _) => vec![own],
+    };
+    let more = case == Case::Partial;
+    let kind = if case.is_request() {
+        "pending"
+    } else {
+        "confirmed"
+    };
+    Json(json!({ "data": { kind: list, "has_next_page": more } })).into_response()
+}
+
+/// Two available slots, one covered by a substitute, plus one on request. For
+/// a request, only that one.
+fn free_times(case: Case) -> Response {
+    if case.is_request() && case != Case::Flagged {
+        // The website expects these among the other slots too.
+        return Json(json!({ "availabilities": [{
+            "slots": [TIME], "appointment_request_slots": [TIME],
+        }] }))
+        .into_response();
+    }
     Json(json!({ "availabilities": [{
         "slots": [TIME, "2099-01-20T10:00:00.000+01:00"],
         "substitution": { "Dr. Max Beispiel": { "slots": [TIME], "status": "substitute" } },
@@ -201,8 +261,12 @@ fn profile(case: Case) -> Response {
                 { "address": "Musterweg 2", "practice_ids": [4] },
                 { "address": "Musterweg 1", "practice_ids": [3] },
             ],
-            "visit_motives": [{ "id": 1, "name": "Kontrolle", "configurations":
-                (case == Case::PublicOnly).then(|| json!([{ "insurance": "public" }])) }],
+            "visit_motives": [{ "id": 1, "name": "Kontrolle", "configurations": match case {
+                Case::PublicOnly => json!([{ "insurance": "public" }]),
+                Case::PrivateOnly => json!([{ "insurance": "private" }]),
+                Case::Either => json!([{ "insurance": "public" }, { "insurance": "private" }]),
+                _ => Value::Null,
+            } }],
             "agendas": if matches!(case, Case::TwoPlaces | Case::SameTime) {
                 json!([
                     { "id": 2, "practice_id": 3, "visit_motive_ids": [1] },
@@ -249,10 +313,14 @@ fn form(case: Case, query: &str) -> Value {
         json!([])
     };
     json!({
-        "draft": { "booking_requirements": { "patient_questions": questions } },
+        "draft": {
+            "slot": { "vm_bookable_on_request": case.is_request() },
+            "booking_requirements": { "patient_questions": questions },
+        },
         "patient": {
             "uuid": person, "first_name": "x", "last_name": "x", "birthdate": "1990-01-01",
-            "gender": true,
+            "gender": true, "maiden_name": "x", "place_of_birth_unknown": true,
+            "national_health_identifier": "x",
         },
         "profile": { "id": 9 },
     })
@@ -271,6 +339,8 @@ fn confirm(
         Case::RefusedAtTheEnd => return StatusCode::BAD_REQUEST.into_response(),
         Case::Blocked => return StatusCode::FORBIDDEN.into_response(),
         Case::LostBefore => return StatusCode::BAD_GATEWAY.into_response(),
+        Case::Surprise => return reply(json!({ "redirection": REQUEST_PAGE })),
+        _ if case.is_request() => return reply(json!({ "redirection": REQUEST_PAGE })),
         Case::Step => return reply(json!({ "redirection": "/conflict" })),
         Case::Empty => return StatusCode::OK.into_response(),
         Case::Hidden => return reply(json!({ "final_step": true })),
@@ -396,17 +466,69 @@ async fn leaves_no_draft_behind() {
 }
 
 #[tokio::test]
-async fn leaves_requests_to_the_website() {
-    let doctolib = Doctolib::start(Case::Fine).await;
+async fn requests_an_appointment() {
+    // The number of confirmations includes the request.
+    for (case, on_request, status, state) in [
+        (Case::Request, true, "", (false, true, 2)),
+        (Case::Flagged, true, "", (false, true, 2)),
+        (Case::RequestLost, true, "", (false, true, 2)),
+        (
+            Case::RequestRefused,
+            true,
+            "needs_website",
+            (false, false, 2),
+        ),
+        // Never sends a request the user hasn't seen.
+        (Case::Surprise, false, "needs_website", (false, false, 1)),
+    ] {
+        let doctolib = Doctolib::start(case).await;
+        let (client, account) = (doctolib.server.client(), doctolib.account());
+        let reservation = account.reserve(&client, &order()).await.unwrap();
+        assert_eq!(reservation.plan.on_request, on_request);
+        assert_eq!(doctolib.state(), (true, false, 0));
+        let result = account.confirm(reservation).await;
+        assert!(result.as_ref().map_or(true, |own| own.pending));
+        let error = result.err().map_or("", |error| error.status());
+        assert_eq!((error, doctolib.state()), (status, state));
+    }
+}
+
+#[tokio::test]
+async fn books_and_cancels_abroad() {
+    let abroad = async |country, case| {
+        let mut doctolib = Doctolib::start(case).await;
+        doctolib.server.config.country = country;
+        doctolib
+    };
     let order = Order {
-        start: "2099-01-20 12:00".to_owned(),
+        insurance: None,
         ..order()
     };
-    let client = doctolib.server.client();
-    let error = doctolib.account().reserve(&client, &order).await;
-    let error = error.unwrap_err();
+    for (country, case, insurance) in [
+        (Country::France, Case::Fine, None),
+        (Country::France, Case::Request, None),
+        (Country::Italy, Case::Fine, None),
+        (Country::Italy, Case::PrivateOnly, Some(Insurance::Private)),
+    ] {
+        let doctolib = abroad(country, case).await;
+        let (client, account) = (doctolib.server.client(), doctolib.account());
+        let reservation = account.reserve(&client, &order).await.unwrap();
+        assert_eq!(reservation.plan.insurance, insurance);
+        let own = account.confirm(reservation).await.unwrap();
+        let id = own.id.unwrap();
+        account.cancel(&id, "cannot_attend", "Danke").await.unwrap();
+        assert!(!doctolib.state().1);
+    }
+
+    // The patient has to choose between public and private care.
+    let doctolib = abroad(Country::Italy, Case::Either).await;
+    let (client, account) = (doctolib.server.client(), doctolib.account());
+    let error = account.reserve(&client, &order).await.unwrap_err();
     assert_eq!(error.status(), "needs_website");
-    assert!(error.to_string().contains("has to approve it"), "{error}");
+    let insured = self::order();
+    let error = account.reserve(&client, &insured).await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+    assert_eq!(doctolib.state(), (false, false, 0));
 }
 
 #[tokio::test]

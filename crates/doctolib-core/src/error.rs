@@ -173,10 +173,10 @@ impl Error {
                 it: "non è stato prenotato nulla: lo studio richiede l'indirizzo del paziente, ma nel tuo account Doctolib non ce n'è uno",
             ),
             Self::NotReleased { reason } => tr!(
-                en: "{reason}. The slot may still be reserved: please discard it on doctolib.de",
-                de: "{reason}. Der Termin ist möglicherweise noch reserviert. Bitte verwerfen Sie ihn auf doctolib.de",
-                fr: "{reason}. Le créneau est peut-être encore réservé : veuillez l'abandonner sur doctolib.de",
-                it: "{reason}. L'orario potrebbe essere ancora riservato: annullalo su doctolib.de",
+                en: "{reason}. The slot may still be reserved: please discard it on Doctolib's website",
+                de: "{reason}. Der Termin ist möglicherweise noch reserviert. Bitte verwerfen Sie ihn auf der Doctolib-Website",
+                fr: "{reason}. Le créneau est peut-être encore réservé : veuillez l'abandonner sur le site de Doctolib",
+                it: "{reason}. L'orario potrebbe essere ancora riservato: annullalo sul sito di Doctolib",
             ),
             Self::NotCanceled(reason) => tr!(
                 en: "Doctolib didn't cancel the appointment: {reason}",

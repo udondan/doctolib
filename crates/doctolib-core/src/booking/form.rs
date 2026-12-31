@@ -5,7 +5,7 @@ use jiff::civil::Date;
 use serde_json::{Value, json};
 
 use crate::model::Address;
-use crate::{Error, tr};
+use crate::{Country, Error, tr};
 
 /// Whether a value is missing, empty or `null`.
 pub(super) fn blank(value: &Value) -> bool {
@@ -111,10 +111,21 @@ pub(super) fn notices(
 /// Patient details that the booking requires but the account doesn't have.
 /// Like the website, this ignores Doctolib's "incomplete account" flag, which
 /// also covers details the practice doesn't need.
-fn missing(patient: &Value, fields: &Value) -> Vec<String> {
+///
+/// France and Italy need more to identify a patient. These rules come from the
+/// website's code; nobody has tried them with a real account yet.
+fn missing(form: &Value, country: Country) -> Vec<String> {
+    let (draft, patient) = (&form["draft"], &form["patient"]);
+    let fields = &draft["booking_requirements"]["fields"];
+    let french = country == Country::France;
     let wanted = |field: &str| fields[field].as_bool() == Some(true);
-    let gender = blank(&patient["gender"]) && blank(&patient["legal_gender"]);
+    let gender = ["gender", "legal_gender", "biological_sex"];
     let lacks = |field: &str| blank(&patient[field]);
+    let gender = gender.into_iter().all(lacks);
+    let born = lacks("city_of_birth_id") && lacks("country_of_birth_id");
+    let born = born && patient["place_of_birth_unknown"] != true;
+    let identifier = "national_health_identifier";
+    let unidentified = lacks(identifier) && blank(&draft[identifier]);
     let details = [
         (
             lacks("first_name"),
@@ -153,12 +164,30 @@ fn missing(patient: &Value, fields: &Value) -> Vec<String> {
             ),
         ),
         (
-            wanted("requires_maiden_name") && lacks("maiden_name"),
+            (french || wanted("requires_maiden_name")) && lacks("maiden_name"),
             tr!(
                 en: "birth name",
                 de: "Geburtsname",
                 fr: "nom de naissance",
                 it: "cognome di nascita",
+            ),
+        ),
+        (
+            french && born,
+            tr!(
+                en: "place of birth",
+                de: "Geburtsort",
+                fr: "lieu de naissance",
+                it: "luogo di nascita",
+            ),
+        ),
+        (
+            country == Country::Italy && unidentified,
+            tr!(
+                en: "Italian tax code (codice fiscale)",
+                de: "italienische Steuernummer (Codice fiscale)",
+                fr: "code fiscal italien (codice fiscale)",
+                it: "codice fiscale",
             ),
         ),
     ];
@@ -193,19 +222,23 @@ pub(super) fn complete_address(
     }))
 }
 
-/// Why an appointment on request can't be booked here.
-pub(super) fn on_request() -> String {
-    tr!(
-        en: "the practice has to approve it first",
-        de: "Die Praxis muss dem Termin erst zustimmen",
-        fr: "le cabinet doit d'abord accepter la demande",
-        it: "lo studio deve prima approvare la richiesta",
-    )
+/// Whether the practice has to approve the appointment.
+pub(super) fn is_request(form: &Value) -> bool {
+    form["draft"]["slot"]["vm_bookable_on_request"] == true
+}
+
+/// The practice's yes/no questions. Leaves out the social security number if
+/// Doctolib already has it, like the website.
+fn answers(form: &Value) -> impl Iterator<Item = &Value> {
+    let known = !blank(&form["patient"]["ssn"]);
+    let all = &form["draft"]["booking_requirements"]["qualification_answers"];
+    let all = all.as_array().into_iter().flatten();
+    all.filter(move |answer| !known || answer["predicate"][0] != "social_security_number")
 }
 
 /// Why the booking has to be completed on the website, if it does.
-pub(super) fn obstacle(form: &Value) -> Option<String> {
-    let (draft, patient) = (&form["draft"], &form["patient"]);
+pub(super) fn obstacle(form: &Value, country: Country) -> Option<String> {
+    let draft = &form["draft"];
     let wants = &draft["booking_requirements"];
     let fields = &wants["fields"];
     let yes = |value: &Value| value.as_bool() == Some(true);
@@ -215,8 +248,7 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
         let id = id.unwrap_or_else(|| field["id"].to_string());
         field["required"] != false && blank(&wants["custom_fields_values"][id])
     });
-    let unanswered = list(&wants["qualification_answers"]);
-    let unanswered = unanswered.iter().any(|answer| answer["value"].is_null());
+    let unanswered = answers(form).any(|answer| answer["value"].is_null());
     let checks = [
         (
             !draft.is_object(),
@@ -254,7 +286,6 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
                 it: "è richiesto un pagamento",
             ),
         ),
-        (yes(&draft["slot"]["vm_bookable_on_request"]), on_request()),
         (
             yes(&fields["requires_referrer"]),
             tr!(
@@ -277,7 +308,7 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
     if let Some((_, why)) = checks.into_iter().find(|(is, _)| *is) {
         return Some(why);
     }
-    let missing = missing(patient, fields);
+    let missing = missing(form, country);
     let list = missing.join(", ");
     (!missing.is_empty()).then(|| {
         tr!(
@@ -290,7 +321,7 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
 }
 
 /// Builds the confirmation from the form as Doctolib filled it in.
-pub(super) fn confirmation(form: &Value, new_patient: bool) -> Value {
+pub(super) fn confirmation(form: &Value, new_patient: bool, country: Country) -> Value {
     let (draft, patient) = (&form["draft"], &form["patient"]);
     let wants = &draft["booking_requirements"];
     let mut person = serde_json::Map::new();
@@ -321,11 +352,17 @@ pub(super) fn confirmation(form: &Value, new_patient: bool) -> Value {
             person.insert(field.to_owned(), patient[field].clone());
         }
     }
+    if country == Country::Italy {
+        let field = "national_health_identifier";
+        if !blank(&draft[field]) {
+            person.insert(field.to_owned(), draft[field].clone());
+        }
+        person.insert(format!("should_save_{field}"), false.into());
+    }
     let consented = patient["consented"].as_bool() == Some(true);
     person.insert("consented".to_owned(), consented.into());
     person.insert("consented_at".to_owned(), consented.into());
-    let answers = wants["qualification_answers"].as_array();
-    let answers = answers.into_iter().flatten().map(|answer| {
+    let answers = answers(form).map(|answer| {
         let id = &answer["id"];
         let id = id.as_str().map_or_else(|| id.to_string(), str::to_owned);
         (id, answer["value"].clone())
@@ -421,13 +458,12 @@ mod tests {
 
     #[test]
     fn leaves_open_questions_to_the_website() {
-        assert_eq!(obstacle(&form()), None);
+        assert_eq!(obstacle(&form(), Country::Germany), None);
         for (pointer, value) in [
             ("/draft", Value::Null),
             ("/draft/rejected", json!(true)),
             ("/draft/error_message", json!("x")),
             ("/draft/payment_required", json!(true)),
-            ("/draft/slot/vm_bookable_on_request", json!(true)),
             (
                 "/draft/booking_requirements/fields/requires_referrer",
                 json!(true),
@@ -449,17 +485,17 @@ mod tests {
             let mut form = form();
             let (parent, field) = pointer.rsplit_once('/').unwrap();
             form.pointer_mut(parent).unwrap()[field] = value;
-            assert!(obstacle(&form).is_some(), "{pointer}");
+            assert!(obstacle(&form, Country::Germany).is_some(), "{pointer}");
         }
 
         // Reports what's missing, but only if the practice requires it.
         let mut form = form();
         form["patient"]["is_complete"] = json!(false);
-        assert_eq!(obstacle(&form), None);
+        assert_eq!(obstacle(&form, Country::Germany), None);
         let fields = &mut form["draft"]["booking_requirements"]["fields"];
         fields["requires_maiden_name"] = json!(true);
         form["patient"]["birthdate"] = Value::Null;
-        let why = obstacle(&form).unwrap();
+        let why = obstacle(&form, Country::Germany).unwrap();
         assert!(why.contains("missing: date of birth, birth name"), "{why}");
     }
 
@@ -478,7 +514,7 @@ mod tests {
         assert_eq!(error.status(), "address_missing");
         let address = complete_address(&mut form, Some(&given)).unwrap().unwrap();
         assert_eq!(address.zipcode.as_deref(), Some("54321"));
-        let sent = &confirmation(&form, true)["master_patient"];
+        let sent = &confirmation(&form, true, Country::Germany)["master_patient"];
         assert_eq!(
             (&sent["address"], &sent["city"]),
             (&json!("Musterweg 1"), &json!("Musterstadt"))
@@ -497,7 +533,7 @@ mod tests {
 
     #[test]
     fn confirms_the_prefilled_form() {
-        let body = confirmation(&form(), true);
+        let body = confirmation(&form(), true, Country::Germany);
         assert_eq!(
             body["master_patient"],
             json!({
@@ -515,11 +551,51 @@ mod tests {
         );
         let mut empty = form();
         empty["draft"]["booking_requirements"]["custom_fields_values"] = Value::Null;
-        let draft = &confirmation(&empty, true)["draft"];
+        let draft = &confirmation(&empty, true, Country::Germany)["draft"];
         assert_eq!(draft.get("custom_fields_values"), None);
         // Doctolib's own answer on whether the patient is new wins.
         let mut form = form();
         form["patient"]["new_patient"] = json!(false);
-        assert_eq!(confirmation(&form, true)["draft"]["new_patient"], false);
+        assert_eq!(
+            confirmation(&form, true, Country::Germany)["draft"]["new_patient"],
+            false
+        );
+    }
+
+    #[test]
+    fn asks_for_what_each_country_needs() {
+        let why = |form: &Value, country| obstacle(form, country).unwrap_or_default();
+        let mut form = form();
+        let french = why(&form, Country::France);
+        assert!(
+            french.ends_with("missing: birth name, place of birth"),
+            "{french}"
+        );
+        form["patient"]["maiden_name"] = json!("Muster");
+        form["patient"]["place_of_birth_unknown"] = json!(false);
+        let french = why(&form, Country::France);
+        assert!(french.ends_with("missing: place of birth"), "{french}");
+        form["patient"]["place_of_birth_unknown"] = json!(true);
+        assert_eq!(why(&form, Country::France), "");
+
+        let italian = why(&form, Country::Italy);
+        assert!(italian.ends_with("(codice fiscale)"), "{italian}");
+        form["draft"]["national_health_identifier"] = json!("MSTRKE90A41Z112X");
+        assert_eq!(why(&form, Country::Italy), "");
+        let sent = &confirmation(&form, true, Country::Italy)["master_patient"];
+        assert_eq!(sent["national_health_identifier"], "MSTRKE90A41Z112X");
+        assert_eq!(sent["should_save_national_health_identifier"], false);
+    }
+
+    #[test]
+    fn skips_the_social_security_number_if_known() {
+        let mut form = form();
+        let answers = json!([{ "id": 8, "predicate": ["social_security_number"] }]);
+        form["draft"]["booking_requirements"]["qualification_answers"] = answers;
+        assert!(obstacle(&form, Country::Germany).is_some());
+        form["patient"]["ssn"] = json!("1");
+        assert_eq!(obstacle(&form, Country::Germany), None);
+        let draft = &confirmation(&form, true, Country::Germany)["draft"];
+        assert_eq!(draft["qualification_answers"], json!({}));
     }
 }

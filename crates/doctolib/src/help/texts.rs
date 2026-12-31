@@ -470,10 +470,10 @@ pub(super) const TEXTS: [Text; 122] = [
         it: "Rimuovi un'impostazione",
     },
     Text {
-        en: "Reserves the slot, shows the details and asks you to confirm. If you decline, the slot is released. If the practice asks questions or requires a referral, you'll have to book on the website",
-        de: "Reserviert den Termin, zeigt die Einzelheiten und fragt nach. Lehnen Sie ab, wird er wieder freigegeben. Stellt die Praxis Fragen oder verlangt sie eine Überweisung, müssen Sie auf der Website buchen",
-        fr: "Réserve le créneau, affiche les détails et demande votre confirmation. Si vous refusez, le créneau est libéré. Si le cabinet pose des questions ou demande un courrier d'adressage, vous devrez passer par le site",
-        it: "Blocca l'orario, mostra i dettagli e chiede conferma. Se rifiuti, l'orario torna libero. Se lo studio fa delle domande o richiede un'impegnativa, dovrai prenotare sul sito",
+        en: "Reserves the slot, shows the details and asks you to confirm. If you decline, the slot is released. If the practice asks questions or requires a referral, you'll have to book on the website. If it has to approve the appointment first, this sends a request. Requests, and bookings in France and Italy, haven't been tested with real appointments yet",
+        de: "Reserviert den Termin, zeigt die Einzelheiten und fragt nach. Lehnen Sie ab, wird er wieder freigegeben. Stellt die Praxis Fragen oder verlangt sie eine Überweisung, müssen Sie auf der Website buchen. Muss sie dem Termin erst zustimmen, wird eine Anfrage gesendet. Anfragen sowie Buchungen in Frankreich und Italien wurden noch nicht mit echten Terminen getestet",
+        fr: "Réserve le créneau, affiche les détails et demande votre confirmation. Si vous refusez, le créneau est libéré. Si le cabinet pose des questions ou demande un courrier d'adressage, vous devrez passer par le site. S'il doit d'abord donner son accord, une demande lui est envoyée. Les demandes, ainsi que les réservations en France et en Italie, n'ont pas encore été testées avec de vrais rendez-vous",
+        it: "Blocca l'orario, mostra i dettagli e chiede conferma. Se rifiuti, l'orario torna libero. Se lo studio fa delle domande o richiede un'impegnativa, dovrai prenotare sul sito. Se deve prima approvare l'appuntamento, viene inviata una richiesta. Le richieste e le prenotazioni in Francia e in Italia non sono ancora state provate con appuntamenti reali",
     },
     Text {
         en: "Run your saved searches once and print new appointments",
@@ -548,10 +548,10 @@ pub(super) const TEXTS: [Text; 122] = [
         it: "Mostra le impostazioni e la loro origine (predefinito)",
     },
     Text {
-        en: "Shows the appointment and asks you to confirm",
-        de: "Zeigt den Termin an und fragt nach",
-        fr: "Affiche le rendez-vous et demande votre confirmation",
-        it: "Mostra l'appuntamento e chiede conferma",
+        en: "Shows the appointment and asks you to confirm. This hasn't been tested with real appointments in France and Italy yet",
+        de: "Zeigt den Termin an und fragt nach. In Frankreich und Italien wurde das noch nicht mit echten Terminen getestet",
+        fr: "Affiche le rendez-vous et demande votre confirmation. Cette commande n'a pas encore été testée avec de vrais rendez-vous en France et en Italie",
+        it: "Mostra l'appuntamento e chiede conferma. In Francia e in Italia non è ancora stato provato con appuntamenti reali",
     },
     Text {
         en: "Shows upcoming appointments, or past ones with `--past`",

@@ -97,6 +97,22 @@ async fn books_and_cancels() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn requests_and_cancels() {
+    let (url, state) = practice(false, false).await;
+    let session = Session::start(&url, ON).await;
+    let order = order(&json!({ "url": "/x/on-request" }));
+    let done = session.call("doctolib_book", order).await;
+    assert_eq!(done["booked"], true, "{done}");
+    assert_eq!(done["plan"]["on_request"], true);
+    assert_eq!(done["appointment"]["pending"], true);
+    assert_eq!(*state.lock().unwrap(), (1, false, true));
+    let which = json!({ "appointment": "7", "country": "de" });
+    let done = session.call("doctolib_cancel", which).await;
+    assert_eq!(done["canceled"], true, "{done}");
+    assert_eq!(*state.lock().unwrap(), (1, false, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn shows_what_it_would_book() {
     let (url, state) = practice(false, true).await;
     let session = Session::start(&url, ON).await;

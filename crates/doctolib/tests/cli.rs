@@ -766,6 +766,16 @@ async fn books_only_after_confirmation() {
         assert!(text.starts_with("Canceled: 2099-01-20 09:00"), "{text}");
         assert_eq!(*state.lock().unwrap(), (1, false, false));
     };
+    let request = async {
+        let (url, state) = practice(false, false).await;
+        let args = ["-o", "text", "book", "/x/on-request", BOOK[4]];
+        let output = answered(&url, &args, Some("y\n")).await;
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("Send this request"), "{text}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.starts_with("Requested (still to be"), "{text}");
+        assert_eq!(*state.lock().unwrap(), (1, false, true));
+    };
     // Exits even if the reservation can't be released.
     let stuck = async {
         let (url, state) = practice(true, false).await;
@@ -791,7 +801,7 @@ async fn books_only_after_confirmation() {
         assert_eq!(ended.await.unwrap().code(), Some(1));
         assert_eq!(*state.lock().unwrap(), (0, false, false));
     };
-    tokio::join!(no, interrupted, calendar, yes, stuck, early);
+    tokio::join!(no, interrupted, calendar, yes, request, stuck, early);
 }
 
 #[tokio::test(flavor = "multi_thread")]

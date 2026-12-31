@@ -2,6 +2,8 @@
 
 mod earliest;
 
+use std::collections::HashSet;
+
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -120,16 +122,19 @@ impl Day {
             let found = others.find(|(_, times)| has(times, time));
             found.map(|(name, _)| full_name(&[Some(name.clone())]))
         };
-        let mut free = Vec::new();
-        let requests = self.appointment_request_slots.unwrap_or_default();
-        for (slots, request) in [(self.slots, false), (requests, true)] {
-            free.extend(slots.into_iter().map(Slot::time).map(|time| Free {
-                substitute: substitute(&time),
-                time,
-                request,
-            }));
-        }
-        free
+        let times = |slots: Vec<Slot>| slots.into_iter().map(Slot::time).collect::<Vec<_>>();
+        let requests = times(self.appointment_request_slots.unwrap_or_default());
+        let mut all = times(self.slots);
+        // The website expects slots on request to be among the others too.
+        all.extend(requests.iter().cloned());
+        let mut seen = HashSet::new();
+        all.retain(|time| seen.insert(time.clone()));
+        let free = all.into_iter().map(|time| Free {
+            substitute: substitute(&time),
+            request: requests.contains(&time),
+            time,
+        });
+        free.collect()
     }
 }
 
@@ -260,7 +265,7 @@ pub(crate) fn insured(kind: &AppointmentType, insurance: Insurance) -> bool {
 
 impl Client {
     /// Only Germany distinguishes between insurance types.
-    fn check_insurance(&self, insurance: Option<Insurance>) -> Result<(), Error> {
+    pub(crate) fn check_insurance(&self, insurance: Option<Insurance>) -> Result<(), Error> {
         if insurance.is_some() && self.country != Country::Germany {
             let message = tr!(
                 en: "filtering by insurance is only possible in Germany",

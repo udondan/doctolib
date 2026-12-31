@@ -81,12 +81,21 @@ pub(crate) async fn book(
     // Users can't agree to something they haven't seen, so treat a display
     // error as a no and release the slot.
     let shown = show(|out| text::plan(&reservation.plan, out)).is_ok();
-    let question = tr!(
-        en: "Book this appointment?",
-        de: "Diesen Termin buchen?",
-        fr: "Prendre ce rendez-vous ?",
-        it: "Prenotare questo appuntamento?",
-    );
+    let question = if reservation.plan.on_request {
+        tr!(
+            en: "Send this request to the practice?",
+            de: "Diese Anfrage an die Praxis senden?",
+            fr: "Envoyer cette demande au cabinet ?",
+            it: "Inviare questa richiesta allo studio?",
+        )
+    } else {
+        tr!(
+            en: "Book this appointment?",
+            de: "Diesen Termin buchen?",
+            fr: "Prendre ce rendez-vous ?",
+            it: "Prenotare questo appuntamento?",
+        )
+    };
     if shown && ask(&question, yes).await.unwrap_or(false) {
         return Ok(Some(account.confirm(reservation).await?));
     }

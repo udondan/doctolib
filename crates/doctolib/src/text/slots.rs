@@ -47,7 +47,7 @@ fn when(hours: &Hours) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
-fn on_request() -> String {
+pub(super) fn on_request() -> String {
     tr!(
         en: "on request, to be confirmed by the practice",
         de: "auf Anfrage, die Praxis muss noch zustimmen",

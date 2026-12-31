@@ -342,7 +342,7 @@
   {
     "name": "doctolib_book",
     "title": "Book an appointment",
-    "description": "Books a real appointment at a practice through the user's Doctolib account (Germany only), for the user or someone else in their account. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
+    "description": "Books a real appointment at a practice through the user's Doctolib account, for the user or someone else in their account. If the practice has to approve it (`on_request`), this only sends a request; the appointment is `pending` until the practice accepts it. Requests and bookings in France and Italy are new and untested, so tell the user to check the result on the website. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
     "inputSchema": {
       "$defs": {
         "Insurance": {
@@ -476,6 +476,10 @@
               },
               "type": "array"
             },
+            "on_request": {
+              "description": "Whether this only sends a request, which the practice then accepts or\ndeclines.",
+              "type": "boolean"
+            },
             "patient": {
               "description": "The patient.",
               "type": "string"
@@ -527,6 +531,7 @@
             "new_patient",
             "insurance",
             "price",
+            "on_request",
             "substitute",
             "notices",
             "url"
@@ -689,7 +694,7 @@
           "description": "The new appointment, including the ID for canceling it."
         },
         "booked": {
-          "description": "Whether the appointment was booked. False for a preview.",
+          "description": "Whether the appointment was booked or requested. False for a preview.",
           "type": "boolean"
         },
         "plan": {
@@ -715,13 +720,46 @@
   {
     "name": "doctolib_cancel",
     "title": "Cancel an appointment",
-    "description": "Cancels an upcoming appointment in the user's Doctolib account (Germany only). This can't be undone, and the slot may be taken by someone else right away. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
+    "description": "Cancels an upcoming appointment in the user's Doctolib account. This can't be undone, and the slot may be taken by someone else right away. Untested in France and Italy. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "appointment": {
           "description": "The appointment's `id` from `doctolib_appointments`, or its start time,\ne.g. `2027-01-31 09:00`.",
           "type": "string"
+        },
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Country whose site to use: `de` (Germany), `fr` (France) or `it`\n(Italy). Defaults to the user's setting, then `de`."
         },
         "message": {
           "default": "",
