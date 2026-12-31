@@ -1,22 +1,22 @@
 codecov:
-  # The Coverage job of the Test workflow waits for the Codecov checks, so
-  # Codecov must not wait for the other checks in turn.
+  # The Test workflow's Coverage job waits for the Codecov checks, so Codecov
+  # must not wait for other checks in turn.
   require_ci_to_pass: false
   notify:
     wait_for_ci: false
 
 ignore:
-  # The keychain of the operating system: CI has none, and tests must never
-  # touch the keychain of a developer.
+  # System keychain access. CI has no keychain, and tests must never touch a
+  # developer's.
   - crates/doctolib-core/src/secrets/platform.rs
 
 coverage:
   status:
     project:
       default:
-        # Every line of the project must be tested.
+        # Tests must cover every line in the project.
         target: 100%
     patch:
       default:
-        # Every line a pull request changes must be tested.
+        # Tests must cover every line changed in a pull request.
         target: 100%

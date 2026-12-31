@@ -13,9 +13,10 @@ permissions:
   pull-requests: read
 
 jobs:
-  # Squash merges use the PR title as the commit message, which release-please
-  # reads. A crate as scope puts the change in the release notes of that crate
-  # only (.github/scripts/release-notes-scope.py).
+  # Pull requests are squash-merged with their title as the commit message,
+  # which release-please parses. If the scope is a crate, the change only
+  # appears in that crate's release notes (see
+  # .github/scripts/release-notes-scope.py).
   conventional-pr-title:
     runs-on: ubuntu-latest
     timeout-minutes: 5

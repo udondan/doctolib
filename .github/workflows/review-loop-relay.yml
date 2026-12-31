@@ -1,8 +1,9 @@
 ---
 name: review-loop relay
 
-# Passes review events on to the review-loop gate: on a fork, a review event
-# only gets a read-only token. Needs no permissions and runs nothing.
+# Forwards review events to the review-loop gate, because review events on
+# forks only get a read-only token. Needs no permissions and doesn't run any
+# code.
 
 on:
   pull_request_review:

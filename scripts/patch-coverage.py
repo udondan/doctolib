@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Checks that every changed line is covered, like the patch status of Codecov.
+"""Checks that tests cover every changed line, like Codecov's patch status.
 
 Usage: patch-coverage.py LCOV [BASE]
 
-Compares the working tree with the merge base of BASE (default
-`origin/main`) and reports every added or changed line under `crates/` that
-the LCOV report counts as executable but never ran. Lines the report does not
-list, like comments and declarations, count as covered, as on Codecov, and so
-do the files that `codecov.yml` ignores.
+Compares the working tree with the merge base of BASE (default: `origin/main`)
+and reports every added or changed line under `crates/` that is executable
+according to the LCOV report but never ran. As on Codecov, lines missing from the
+report, such as comments and declarations, count as covered. The same goes for
+files ignored in `codecov.yml`.
 """
 
 import re
@@ -18,22 +18,23 @@ from pathlib import Path
 
 GIT = shutil.which("git") or "git"
 
-# The same files as `ignore` in codecov.yml.
+# The files listed under `ignore` in codecov.yml.
 IGNORED = {"crates/doctolib-core/src/secrets/platform.rs"}
 
 
 def git(*args):
-    # GIT is an absolute path and the arguments are fixed git subcommands, no
-    # shell and no caller input.
+    # GIT is an absolute path and all arguments are fixed git subcommands. No
+    # shell or user input is involved.
     return subprocess.run(  # nosec B603
         [GIT, *args], check=True, capture_output=True, text=True
     ).stdout
 
 
 def changed_lines(base):
-    """The added and changed lines of the Rust files, by file."""
+    """Returns the added and changed lines of each Rust file."""
     merge_base = git("merge-base", base, "HEAD").strip()
-    # Fixed prefixes and unquoted names, whatever the user's git config says.
+    # Use fixed prefixes and unquoted names regardless of the user's git
+    # config.
     diff = git(
         *("-c", "core.quotePath=false", "diff", "--unified=0", "--no-color"),
         *("--src-prefix=a/", "--dst-prefix=b/", merge_base, "--", "crates/*.rs"),
@@ -50,7 +51,7 @@ def changed_lines(base):
 
 
 def missed_lines(lcov, root):
-    """The executable lines that never ran, by file relative to `root`."""
+    """Returns executable lines that never ran, by path relative to `root`."""
     missed, path = {}, None
     for line in Path(lcov).read_text().splitlines():
         if line.startswith("SF:"):
@@ -74,12 +75,12 @@ def main():
     uncovered = 0
     for path in sorted(changed):
         for number in sorted(changed[path] & missed.get(path, set())):
-            print(f"{path}:{number}: not covered by any test", file=sys.stderr)
+            print(f"{path}:{number}: not covered by tests", file=sys.stderr)
             uncovered += 1
     if uncovered:
         sys.exit(f"{uncovered} changed line(s) are not covered, Codecov needs 100%")
     total = sum(len(lines) for lines in changed.values())
-    print(f"all changed lines are covered ({total} changed lines checked)")
+    print(f"all {total} changed lines are covered")
 
 
 if __name__ == "__main__":

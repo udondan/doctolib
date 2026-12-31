@@ -1,24 +1,26 @@
 ---
 name: review-loop gate
 
-# Sets the commit status "review-loop/ready (main)", which the ruleset of main
-# requires: whether Codex and Claude are done with the head of a pull request.
-# The bots and the exceptions are in .github/review-loop.toml; the labels
-# rlp:<bot>:on and rlp:<bot>:off switch a bot for one pull request.
-# Runs on every event that can change the status, and every 15 minutes for what
-# has no event, such as a resolved review thread. Nothing is checked out.
+# Sets the commit status "review-loop/ready (main)", which main's ruleset
+# requires. It shows whether Codex and Claude have finished reviewing a pull
+# request's latest commit. The bots and exceptions are configured in
+# .github/review-loop.toml. The labels rlp:<bot>:on and rlp:<bot>:off turn a bot on
+# or off for a single pull request.
+# Runs on every event that can affect the status, and every 15 minutes to pick up
+# changes that don't trigger an event, such as resolved review threads. Doesn't
+# check out any code.
 
 on:
-  # Doesn't check out or run code from the pull request, only reads it, writes a
-  # commit status and asks the bots for a review.
+  # Never checks out or runs code from the pull request. Only reads it, sets a
+  # commit status and requests reviews from the bots.
   pull_request_target: # zizmor: ignore[dangerous-triggers]
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   issue_comment:
     types: [created, edited, deleted]
   check_run:
     types: [completed]
-  # Started by the relay for review events, which get a read-only token on
-  # forks. Runs nothing of the relay.
+  # Triggered by the relay for review events, which only get a read-only token
+  # on forks. Doesn't run anything from the relay.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [review-loop relay]
     types: [completed]
@@ -48,7 +50,8 @@ jobs:
         with:
           pull-request: ${{ inputs.pull-request }}
           all-open: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.pull-request) }}
-          # The status comes from GitHub Actions, as the ruleset requires. The
-          # bots are asked with the token of a user: Codex ignores other bots.
+          # The ruleset requires the status to come from GitHub Actions.
+          # Reviews are requested with a user's token, because Codex ignores
+          # other bots.
           request: true
           request-token: ${{ secrets.OVERRIDE_TOKEN }}

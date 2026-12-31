@@ -1,7 +1,7 @@
-# Server definition for the Docker MCP Toolkit.
-# Add it to a profile with `mise run docker-register` (see README, section Docker).
+# Server definition for the Docker MCP Toolkit. Add it to a profile with
+# `mise run docker-register` (see the Docker section of the README).
 name: doctolib
 type: server
 image: udondan/doctolib:latest
 title: Doctolib (unofficial)
-description: Finds practitioners, practices and their free appointments on Doctolib in Germany, France and Italy, without a login.
+description: Find doctors and available appointments on Doctolib in Germany, France and Italy. No account needed.

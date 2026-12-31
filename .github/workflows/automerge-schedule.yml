@@ -3,10 +3,10 @@ name: Schedule Release Automerge
 
 on:
   schedule:
-    - cron: '0 9 * * 1' # Every Monday at 9am UTC
+    - cron: '0 9 * * 1' # Mondays at 9:00 UTC
   workflow_dispatch:
 
-# Uses OVERRIDE_TOKEN, not the workflow token.
+# Uses OVERRIDE_TOKEN instead of the workflow token.
 permissions: {}
 
 jobs:
@@ -29,15 +29,16 @@ jobs:
           PR_COUNT=$(printf '%s' "$PRS" | jq 'length')
 
           if [ "$PR_COUNT" -gt 1 ]; then
-            echo "Expected at most one open release-please PR, found $PR_COUNT"
+            echo "Expected no more than one open release-please PR, found $PR_COUNT"
             exit 1
           fi
 
           PR=$(printf '%s' "$PRS" | jq -r '.[0].number // empty')
 
           if [ -n "$PR" ]; then
-            # Auto-merge waits for the branch to be up to date with main, and release-please leaves it
-            # behind when the new commits don't change the release notes.
+            # Auto-merge requires the branch to be up to date with main, but
+            # release-please doesn't update it for commits that don't affect
+            # the release notes.
             gh pr update-branch "$PR" --repo "${GITHUB_REPOSITORY}"
             gh pr merge "$PR" --auto --squash --delete-branch \
               --repo "${GITHUB_REPOSITORY}"

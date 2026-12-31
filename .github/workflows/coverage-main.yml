@@ -1,10 +1,9 @@
 ---
 name: Coverage
 
-# Codecov compares the coverage of a pull request against main, so main needs
-# a report as well. The Test workflow runs on main too, but only after all
-# waiting pull requests. This workflow runs the tests and uploads their
-# coverage right away, so pull requests have a report to compare against.
+# Codecov compares a pull request's coverage with main, so main needs a report
+# too. The Test workflow also runs on main, but only after all pending pull
+# requests. This workflow uploads main's coverage right away.
 
 on:
   push:
@@ -27,7 +26,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write # Codecov upload via OIDC
+      id-token: write # Upload to Codecov via OIDC
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -45,8 +44,8 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
-      # Restores the cache the Test workflow saves on main, but doesn't write
-      # its own entry.
+      # Uses the cache that the Test workflow saves on main, but doesn't save
+      # one itself.
       - name: Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
