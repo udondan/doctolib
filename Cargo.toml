@@ -12,7 +12,7 @@ authors = ["Daniel Schroeder"]
 # its users. The doctolib binary pins exact versions in its own manifest.
 # Cargo.lock pins every build.
 [workspace.dependencies]
-doctolib-core = { path = "crates/doctolib-core", version = "0.1.1" }
+doctolib-core = { path = "crates/doctolib-core", version = "1.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
