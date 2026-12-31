@@ -83,6 +83,18 @@ impl Client {
         client.for_country(self.country)
     }
 
+    /// Fails if Doctolib refused a request recently, so nothing may be sent.
+    /// For other programs that contact Doctolib, such as a sign-in window.
+    pub fn check_allowed(&self) -> Result<(), Error> {
+        self.doctolib.limiter().check()
+    }
+
+    /// Stops all requests for a while, because Doctolib refused one sent by
+    /// another program. Returns the error to report.
+    pub fn refused(&self) -> Error {
+        self.doctolib.limiter().block(None)
+    }
+
     /// Whether requests include the user's session. That's never the case
     /// outside Germany.
     pub fn is_signed_in(&self) -> bool {

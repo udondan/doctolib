@@ -111,6 +111,8 @@ jobs:
               - .dockerignore
               - docker-mcp.yml
               - mise.toml
+              - scripts/sign-in-server.py
+              - scripts/test-image.sh
               - .github/workflows/test.yml
             actions:
               - .github/**
@@ -153,6 +155,12 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
+      # For the sign-in window and its tests.
+      - name: Install WebKitGTK and Xvfb
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb
+
       - name: Toolchain info
         run: |
           cargo --version --verbose
@@ -170,9 +178,10 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --features doctolib/window -- -D warnings
 
       - name: Test
-        run: cargo llvm-cov --workspace --lcov --output-path lcov.info
+        run: cargo llvm-cov --workspace --features doctolib/window --lcov --output-path lcov.info
 
       # The Coverage workflow uploads main's coverage right away, without
       # waiting in the queue.
@@ -324,8 +333,9 @@ jobs:
           cat tdqs.md >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  # Builds the image and runs it like the Docker MCP Toolkit does, using a
-  # profile and the gateway. Listing the tools doesn't contact Doctolib.
+  # Builds the image, signs in to a local server with it and runs it like the
+  # Docker MCP Toolkit does, using a profile and the gateway. None of this
+  # contacts Doctolib.
   docker:
     name: Docker
     needs: [boarding-gate, changes]
@@ -354,38 +364,18 @@ jobs:
           ln -s "$(mise which docker-mcp)" ~/.docker/cli-plugins/docker-mcp
           docker mcp version
 
-      # Release images are built from the release binaries in publish.yml. This
-      # job only checks that the image starts and lists its tools, so an
-      # unoptimized musl build is enough. Building on the runner instead of in
-      # Docker allows using the dependency cache. aws-lc-rs requires musl-gcc.
-      - name: Install the toolchain
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends musl-tools
-          rustup update stable
-          rustup default stable
-          rustup target add x86_64-unknown-linux-musl
-
-      - name: Rust dependency cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: docker-musl
-          # Only main saves the cache, as in the build job.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build the binary
-        run: |
-          cargo build --locked -p doctolib --target x86_64-unknown-linux-musl
-          mkdir -p dist/amd64
-          cp target/x86_64-unknown-linux-musl/debug/doctolib dist/amd64/doctolib
-
+      # An unoptimized build is enough to check that the image works. Release
+      # images are built in publish.yml.
       - name: Build the image
-        run: docker build --build-arg BINARY=prebuilt -t udondan/doctolib .
+        run: docker build --build-arg PROFILE=dev -t udondan/doctolib .
 
       - name: Run the CLI in the image
         run: |
           docker run --rm udondan/doctolib --version
           docker run --rm udondan/doctolib --help
+
+      - name: Sign in to a local server
+        run: scripts/test-image.sh udondan/doctolib
 
       - run: mise run docker-register ci
 

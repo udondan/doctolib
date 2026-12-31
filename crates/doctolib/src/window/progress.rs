@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use doctolib_core::{Credentials, tr};
 
 use super::exchange::Exchange;
+use crate::agent::{CODES_REFUSED, PASSWORD_REFUSED, STUCK, UNFINISHED, code_refused, code_wanted};
 use crate::terminal;
 
 /// How long to wait for the page to respond to a code.
@@ -13,7 +14,9 @@ const PATIENCE: Duration = Duration::from_secs(8);
 /// Maximum number of codes to try, so that the user doesn't get locked out.
 const CODES: usize = 3;
 /// How long a step may take before the user is asked to take a look.
-const STUCK: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(20);
+/// The same on a virtual screen, where nobody can. Servers may be slow.
+const LONG_HIDDEN: Duration = Duration::from_secs(60);
 /// Time limit for a sign-in started by an agent.
 const LONGEST: Duration = Duration::from_secs(600);
 
@@ -30,14 +33,23 @@ pub(super) struct Progress {
     pub(super) refused: bool,
     /// Set if an agent started the sign-in instead of a user in a terminal.
     pub(super) agent: Option<Arc<Exchange>>,
+    /// Whether the window is on a virtual screen.
+    pub(super) hidden: bool,
+    /// Why the sign-in can't go on, if something else than the page decided.
+    pub(super) stopped: Option<&'static str>,
     /// Time of the last step.
     moved: Option<Instant>,
+    /// What the page asked for last, for the log.
+    page: String,
+    /// The step that was last reported as slow.
+    slow: Option<Instant>,
 }
 
 impl Progress {
-    pub(super) fn for_agent(agent: Arc<Exchange>) -> Self {
+    pub(super) fn for_agent(agent: Arc<Exchange>, hidden: bool) -> Self {
         Self {
             agent: Some(agent),
+            hidden,
             moved: Some(Instant::now()),
             ..Self::default()
         }
@@ -49,6 +61,10 @@ impl Progress {
         page: &str,
         with: &Credentials,
     ) -> Option<(&'static str, String)> {
+        if self.page != page {
+            tracing::info!(page, "asked for");
+            page.clone_into(&mut self.page);
+        }
         let (page, refused) = match page.strip_suffix(" refused") {
             Some(page) => (page, true),
             None => (page, false),
@@ -118,21 +134,9 @@ impl Progress {
             return agent.ask(again);
         }
         if again {
-            let text = tr!(
-                en: "That code was rejected.",
-                de: "Dieser Code wurde abgelehnt.",
-                fr: "Ce code a été refusé.",
-                it: "Questo codice è stato rifiutato.",
-            );
-            eprintln!("{text}");
+            eprintln!("{}", code_refused());
         }
-        let text = tr!(
-            en: "Enter the code Doctolib just emailed you:",
-            de: "Geben Sie den Code ein, den Doctolib Ihnen gerade per E-Mail geschickt hat:",
-            fr: "Saisissez le code que Doctolib vient de vous envoyer par e-mail :",
-            it: "Inserisci il codice che Doctolib ti ha appena inviato via email:",
-        );
-        eprint!("{text} ");
+        eprint!("{} ", code_wanted());
         // Ignore anything typed before the prompt.
         while terminal::line().is_some() {}
     }
@@ -142,21 +146,76 @@ impl Progress {
     pub(super) fn failed(&self) -> Option<&'static str> {
         self.agent.as_ref()?;
         let waited = |limit| self.moved.is_some_and(|moved| moved.elapsed() > limit);
-        if self.refused {
-            Some(
-                "Doctolib rejected the saved email or password: the user has to run \
-                 `doctolib login` in a terminal",
-            )
+        if self.stopped.is_some() {
+            self.stopped
+        } else if self.refused {
+            Some(PASSWORD_REFUSED)
         } else if self.codes >= CODES && waited(PATIENCE) {
-            Some("Doctolib rejected the codes")
+            Some(CODES_REFUSED)
+        } else if self.hidden && self.stuck() {
+            Some(STUCK)
         } else {
-            waited(LONGEST).then_some("the user didn't complete the sign-in")
+            waited(LONGEST).then_some(UNFINISHED)
         }
+    }
+
+    /// Whether the last step has taken long. Only true once per step.
+    pub(super) fn slow(&mut self) -> bool {
+        let long = self.moved.is_some_and(|moved| moved.elapsed() > LONG);
+        let new = long && !self.asked && self.slow != self.moved;
+        if new {
+            self.slow = self.moved;
+        }
+        new
     }
 
     /// Whether an agent's window needs the user's attention.
     pub(super) fn stuck(&self) -> bool {
-        let long = self.moved.is_some_and(|moved| moved.elapsed() > STUCK);
+        let limit = if self.hidden { LONG_HIDDEN } else { LONG };
+        let long = self.moved.is_some_and(|moved| moved.elapsed() > limit);
         self.agent.is_some() && !self.asked && long
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sign-in that hasn't moved for this many seconds.
+    fn waiting(hidden: bool, seconds: u64) -> Progress {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = Exchange::listen(&dir.path().join("login.sock"));
+        let mut progress = Progress::for_agent(agent.unwrap().unwrap(), hidden);
+        progress.moved = Instant::now().checked_sub(Duration::from_secs(seconds));
+        progress
+    }
+
+    #[test]
+    fn gives_up_if_nobody_can_help() {
+        for (hidden, seconds, stuck, failed) in [
+            (false, 10, false, None),
+            (false, 30, true, None),
+            (false, 601, true, Some(UNFINISHED)),
+            (true, 30, false, None),
+            (true, 70, true, Some(STUCK)),
+        ] {
+            let progress = waiting(hidden, seconds);
+            assert_eq!((progress.stuck(), progress.failed()), (stuck, failed));
+        }
+        // It isn't stuck while it's waiting for a code.
+        let mut progress = waiting(true, 70);
+        progress.asked = true;
+        assert_eq!(progress.failed(), None);
+
+        assert!(!progress.slow());
+        progress.asked = false;
+        assert!(progress.slow() && !progress.slow());
+
+        // There's nothing to fill in on other pages.
+        let with = Credentials::new(String::new(), String::new());
+        assert!(progress.next("other", &with).is_none());
+        progress.codes = CODES;
+        assert_eq!(progress.failed(), Some(CODES_REFUSED));
+        assert_eq!(Progress::default().failed(), None);
     }
 }

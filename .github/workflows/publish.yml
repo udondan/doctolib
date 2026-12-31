@@ -120,8 +120,11 @@ jobs:
               - .github/scripts/**
               - Dockerfile
               - release-please-config.json
-              # Only builds on macOS, which no other check covers.
-              - crates/doctolib/src/window.rs
+              # Partly only builds on macOS or Windows, which no other check
+              # covers.
+              - crates/doctolib/src/*window.rs
+              - crates/doctolib/src/window/**
+              - crates/doctolib/build.rs
               - crates/doctolib/Cargo.toml
 
   # crates.io trusts this workflow and the crates-io environment (Trusted
@@ -183,23 +186,23 @@ jobs:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             cross: true
-            runs: true
+            emulated: false
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
             cross: true
-            runs: false # tested in the Docker image, under emulation
+            emulated: true
           - target: x86_64-apple-darwin
             os: macos-latest
             cross: false
-            runs: true # Rosetta
+            emulated: false # macOS uses Rosetta
           - target: aarch64-apple-darwin
             os: macos-latest
             cross: false
-            runs: true
+            emulated: false
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             cross: false
-            runs: true
+            emulated: false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -235,27 +238,22 @@ jobs:
           CARGO: ${{ matrix.cross && 'cross' || 'cargo' }}
         run: $CARGO build --release --locked -p doctolib --target "$TARGET"
 
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: matrix.emulated && env.PUBLISHED != 'true'
+
       - name: Run the binary
-        if: matrix.runs && env.PUBLISHED != 'true'
+        if: env.PUBLISHED != 'true'
         run: |
           bin=target/$TARGET/release/doctolib
           [[ -f $bin.exe ]] && bin=$bin.exe
           "$bin" --version
           "$bin" --help >/dev/null
 
-      # The scripts are identical for all targets. If the binary can't run on
-      # this machine, build one that can to generate them.
       - name: Generate the completion scripts
         if: env.PUBLISHED != 'true'
-        env:
-          RUNS: ${{ matrix.runs }}
         run: |
           bin=target/$TARGET/release/doctolib
           [[ -f $bin.exe ]] && bin=$bin.exe
-          if [[ $RUNS != true ]]; then
-            cargo build --release --locked -p doctolib
-            bin=target/release/doctolib
-          fi
           dir=target/$TARGET/release/completions
           mkdir -p "$dir"
           "$bin" completion bash >"$dir/doctolib.bash"
@@ -363,14 +361,49 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/SHA256SUMS.txt dist/SHA256SUMS.txt.asc --clobber --repo "$GITHUB_REPOSITORY"
 
-  # The image uses the musl binaries built above, which avoids compiling Rust
-  # under emulation. Docker Hub doesn't support OIDC for personal accounts, so
-  # pushing requires an access token.
+  # The image has a binary of its own, which includes the sign-in window and
+  # needs shared libraries. Each architecture is compiled on its own kind of
+  # machine, because Rust takes very long under emulation.
+  image-binaries:
+    name: Image binary ${{ matrix.arch }}
+    needs: changes
+    if: needs.changes.outputs.release == 'true' || startsWith(inputs.tag || github.ref_name, 'doctolib-v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Build
+        run: docker build --target export --output "dist/$ARCH" .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-binary-${{ matrix.arch }}
+          path: dist/${{ matrix.arch }}/doctolib
+          if-no-files-found: error
+
+  # Only the packages are installed under emulation. Docker Hub doesn't support
+  # OIDC for personal accounts, so pushing requires an access token.
   docker:
     name: Docker
     needs:
       - changes
-      - binaries
+      - image-binaries
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # This environment contains the Docker Hub token and is limited to main and
@@ -389,17 +422,13 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: binary-*-linux-musl
-          path: archives
-          merge-multiple: true
+          name: image-binary-amd64
+          path: dist/amd64
 
-      - name: Unpack the binaries
-        run: |
-          for arch in amd64:x86_64 arm64:aarch64; do
-            mkdir -p "dist/${arch%%:*}"
-            tar -xzf archives/doctolib-*-"${arch#*:}"-unknown-linux-musl.tar.gz -C "dist/${arch%%:*}" doctolib
-          done
-          ls -l dist/*
+      - uses: actions/download-artifact@v8
+        with:
+          name: image-binary-arm64
+          path: dist/arm64
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: env.TAG != ''
@@ -689,6 +718,7 @@ jobs:
       - crates-check
       - binaries
       - checksums
+      - image-binaries
       - docker
       - homebrew
     runs-on: ubuntu-latest

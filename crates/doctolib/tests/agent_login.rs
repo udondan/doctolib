@@ -95,14 +95,21 @@ fn reports_why_it_cannot_sign_in() {
 
     let none = run(doctolib(home.path(), &["login", "--code", "111111"]));
     assert_eq!(none["status"], "sign_in_failed");
-    // On macOS, the window process can't find a keychain.
+    // Depending on the system, there is no keychain or no window.
     let mut french = doctolib(home.path(), &["--country", "de", "login", "--agent"]);
     french.env("DOCTOLIB_COUNTRY", "fr");
     let failed = run(french);
     assert_eq!(failed["status"], "sign_in_failed");
     let text = failed["error"].as_str().unwrap();
     assert!(
-        text.contains("DOCTOLIB_NO_KEYCHAIN") || text.contains("only works on macOS"),
+        [
+            "DOCTOLIB_NO_KEYCHAIN",
+            "only works on macOS",
+            "Xvfb",
+            "DOCTOLIB_SESSION_FILE"
+        ]
+        .iter()
+        .any(|part| text.contains(part)),
         "{text}"
     );
 

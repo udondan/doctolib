@@ -49,7 +49,15 @@ impl Server {
             since: day(params.since.as_deref())?,
             unread: params.unread,
         };
-        self.account.documents(&filter).await
+        self.all_documents(&filter).await
+    }
+
+    async fn all_documents(&self, filter: &DocumentFilter) -> Result<Documents, Error> {
+        let mut found = self.account.documents(filter).await;
+        if self.renewed(&mut found).await {
+            found = self.account.documents(filter).await;
+        }
+        found
     }
 
     async fn download(&self, params: DownloadParams) -> Result<Saved, Error> {
@@ -58,7 +66,7 @@ impl Server {
             let message = "specify document IDs and the absolute path of a directory";
             return Err(Error::InvalidInput(message.to_owned()));
         }
-        let all = self.account.documents(&DocumentFilter::default()).await?;
+        let all = self.all_documents(&DocumentFilter::default()).await?;
         documents::save(&self.account, &all.chosen(&params.ids)?, &params.directory).await
     }
 }

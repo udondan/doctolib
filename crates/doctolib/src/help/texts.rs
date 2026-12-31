@@ -572,10 +572,10 @@ pub(super) const TEXTS: [Text; 121] = [
         it: "Accedi al tuo account Doctolib (solo 🇩🇪)",
     },
     Text {
-        en: "Sign in without a terminal, for AI agents (macOS only). Uses your saved credentials. Enable it with `doctolib config set agent_login on`",
-        de: "Ohne Terminal anmelden, für KI-Agenten (nur macOS). Verwendet Ihre gespeicherten Zugangsdaten. Erlauben Sie es mit `doctolib config set agent_login on`",
-        fr: "Se connecter sans terminal, pour les agents IA (macOS uniquement). Utilise vos identifiants enregistrés. Autorisez-le avec `doctolib config set agent_login on`",
-        it: "Accedi senza terminale, per agenti IA (solo macOS). Usa le credenziali salvate. Consentilo con `doctolib config set agent_login on`",
+        en: "Sign in without a terminal, for AI agents (macOS and Docker only). Uses your saved credentials. Enable it with `doctolib config set agent_login on`",
+        de: "Ohne Terminal anmelden, für KI-Agenten (nur macOS und Docker). Verwendet Ihre gespeicherten Zugangsdaten. Erlauben Sie es mit `doctolib config set agent_login on`",
+        fr: "Se connecter sans terminal, pour les agents IA (macOS et Docker uniquement). Utilise vos identifiants enregistrés. Autorisez-le avec `doctolib config set agent_login on`",
+        it: "Accedi senza terminale, per agenti IA (solo macOS e Docker). Usa le credenziali salvate. Consentilo con `doctolib config set agent_login on`",
     },
     Text {
         en: "Sign out of doctolib. Your browser stays signed in",

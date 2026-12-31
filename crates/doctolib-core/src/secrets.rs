@@ -1,15 +1,21 @@
 //! Stores the sign-in in the system keychain (macOS Keychain, Windows
-//! Credential Manager, or Secret Service on Linux), never in a file.
+//! Credential Manager, or Secret Service on Linux). It is only kept in a file
+//! if the user sets [`ENV_SESSION_FILE`].
 
+mod file;
 mod platform;
 
 use std::fmt;
+use std::fs::File;
 use std::sync::Arc;
 
 use keyring_core::{CredentialStore, Entry};
 use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::Error;
+use file::{CredentialFiles, SessionFile};
+
+pub use file::{ENV_EMAIL_FILE, ENV_PASSWORD_FILE, ENV_SESSION_FILE};
 
 /// Environment variable that disables the keychain.
 pub const ENV_NO_KEYCHAIN: &str = "DOCTOLIB_NO_KEYCHAIN";
@@ -49,37 +55,98 @@ impl Credentials {
 /// Storage for the sign-in.
 #[derive(Clone)]
 pub struct Keychain {
-    store: Arc<CredentialStore>,
+    store: Store,
+    /// Files with the email and password. They take precedence.
+    given: Option<CredentialFiles>,
+}
+
+#[derive(Clone)]
+enum Store {
+    System(Arc<CredentialStore>),
+    File(SessionFile),
 }
 
 impl fmt::Debug for Keychain {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let store = match &self.store {
+            Store::System(store) => store.vendor(),
+            Store::File(file) => format!("{file:?}"),
+        };
         f.debug_struct("Keychain")
-            .field("store", &self.store.vendor())
-            .finish()
+            .field("store", &store)
+            .finish_non_exhaustive()
     }
+}
+
+fn entry(store: &Arc<CredentialStore>, account: &str) -> Result<Entry, Error> {
+    Ok(store.build(SERVICE, account, None)?)
 }
 
 impl Keychain {
     /// Uses the given store, e.g. a mock in tests.
     pub fn with_store(store: Arc<CredentialStore>) -> Self {
-        Self { store }
+        Self {
+            store: Store::System(store),
+            given: None,
+        }
     }
 
-    fn entry(&self, account: &str) -> Result<Entry, Error> {
-        Ok(self.store.build(SERVICE, account, None)?)
+    /// Opens the file from [`ENV_SESSION_FILE`] or, if that isn't set, the
+    /// system keychain.
+    pub fn open(env: &impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
+        let store = match SessionFile::from_env(env) {
+            Some(file) => Store::File(file),
+            None => Store::System(platform::open(env)?),
+        };
+        let given = CredentialFiles::from_env(env);
+        Ok(Self { store, given })
+    }
+
+    /// Whether this is a file, not the system keychain.
+    pub fn is_file(&self) -> bool {
+        matches!(self.store, Store::File(_))
+    }
+
+    /// Identifies the current contents of the files with the email and
+    /// password. `None` if there are no such files.
+    pub fn credentials_version(&self) -> Option<String> {
+        self.given.as_ref().map(CredentialFiles::version)
+    }
+
+    /// Keeps other processes from renewing the session until the result is
+    /// dropped. Keychains don't support that.
+    pub(crate) async fn exclusive(&self) -> Result<Option<File>, Error> {
+        match &self.store {
+            Store::System(_) => Ok(None),
+            Store::File(file) => file.exclusive().await.map(Some),
+        }
     }
 
     fn read(&self, account: &str) -> Result<Option<SecretString>, Error> {
-        match self.entry(account)?.get_password() {
+        let store = match &self.store {
+            Store::System(store) => store,
+            Store::File(file) => return file.read(account),
+        };
+        match entry(store, account)?.get_password() {
             Ok(secret) => Ok(Some(secret.into())),
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
 
+    fn write(&self, account: &str, secret: &str) -> Result<(), Error> {
+        match &self.store {
+            Store::System(store) => Ok(entry(store, account)?.set_password(secret)?),
+            Store::File(file) => file.replace(account, Some(secret)).map(drop),
+        }
+    }
+
     fn remove(&self, account: &str) -> Result<bool, Error> {
-        match self.entry(account)?.delete_credential() {
+        let store = match &self.store {
+            Store::System(store) => store,
+            Store::File(file) => return file.replace(account, None),
+        };
+        match entry(store, account)?.delete_credential() {
             Ok(()) => Ok(true),
             Err(keyring_core::Error::NoEntry) => Ok(false),
             Err(error) => Err(error.into()),
@@ -93,7 +160,7 @@ impl Keychain {
 
     /// Saves the sign-in cookie, replacing any previous one.
     pub fn set(&self, secret: &SecretString) -> Result<(), Error> {
-        Ok(self.entry(ACCOUNT)?.set_password(secret.expose_secret())?)
+        self.write(ACCOUNT, secret.expose_secret())
     }
 
     /// Deletes the sign-in cookie. Returns `false` if there was none.
@@ -104,6 +171,9 @@ impl Keychain {
     /// Returns the saved email and password. They're separated by the first
     /// line break, which an email can't contain.
     pub fn credentials(&self) -> Result<Option<Credentials>, Error> {
+        if let Some(files) = &self.given {
+            return files.read().map(Some);
+        }
         let stored = self.read(CREDENTIALS)?;
         Ok(stored.and_then(|stored| {
             let (email, password) = stored.expose_secret().split_once('\n')?;
@@ -115,9 +185,7 @@ impl Keychain {
     pub fn set_credentials(&self, credentials: &Credentials) -> Result<(), Error> {
         let text = format!("{}\n{}", credentials.email, credentials.password());
         let text = SecretString::from(text);
-        Ok(self
-            .entry(CREDENTIALS)?
-            .set_password(text.expose_secret())?)
+        self.write(CREDENTIALS, text.expose_secret())
     }
 
     /// Deletes the email and password. Returns `false` if there were none.
@@ -133,7 +201,7 @@ impl Keychain {
 
     /// Saves the window's cookies, replacing any previous ones.
     pub fn set_device(&self, cookies: &str) -> Result<(), Error> {
-        Ok(self.entry(DEVICE)?.set_password(cookies)?)
+        self.write(DEVICE, cookies)
     }
 
     /// Deletes the window's cookies. Returns `false` if there were none.
@@ -153,8 +221,8 @@ mod tests {
         format!("a b\n{}", std::process::id())
     }
 
-    fn fail_next(keychain: &Keychain) {
-        let entry = keychain.entry(ACCOUNT).unwrap();
+    fn fail_next(store: &Arc<CredentialStore>) {
+        let entry = entry(store, ACCOUNT).unwrap();
         let cred = entry.as_any().downcast_ref::<mock::Cred>().unwrap();
         cred.set_error(keyring_core::Error::PlatformFailure("broken".into()));
     }
@@ -202,12 +270,13 @@ mod tests {
 
     #[test]
     fn reports_failures() {
-        let keychain = Keychain::with_store(mock::Store::new().unwrap());
-        fail_next(&keychain);
+        let store: Arc<CredentialStore> = mock::Store::new().unwrap();
+        let keychain = Keychain::with_store(Arc::clone(&store));
+        fail_next(&store);
         assert_eq!(keychain.get().unwrap_err().status(), "keychain_error");
-        fail_next(&keychain);
+        fail_next(&store);
         assert!(keychain.set(&"secret".into()).is_err());
-        fail_next(&keychain);
+        fail_next(&store);
         assert!(keychain.delete().is_err());
     }
 }

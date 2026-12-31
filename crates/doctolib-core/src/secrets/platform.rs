@@ -7,23 +7,21 @@ use std::sync::Arc;
 
 use keyring_core::CredentialStore;
 
-use super::{ENV_NO_KEYCHAIN, Keychain};
+use super::ENV_NO_KEYCHAIN;
 use crate::{Error, tr};
 
-impl Keychain {
-    /// Opens the system keychain unless `env` disables it.
-    pub fn open(env: &impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
-        if env(ENV_NO_KEYCHAIN).is_some_and(|value| !value.is_empty()) {
-            let reason = tr!(
-                en: "{ENV_NO_KEYCHAIN} is set",
-                de: "{ENV_NO_KEYCHAIN} ist gesetzt",
-                fr: "{ENV_NO_KEYCHAIN} est définie",
-                it: "{ENV_NO_KEYCHAIN} è impostata",
-            );
-            return Err(keyring_core::Error::NoStorageAccess(reason.into()).into());
-        }
-        Ok(Self::with_store(store()?))
+/// Opens the system keychain unless `env` disables it.
+pub(super) fn open(env: &impl Fn(&str) -> Option<String>) -> Result<Arc<CredentialStore>, Error> {
+    if env(ENV_NO_KEYCHAIN).is_some_and(|value| !value.is_empty()) {
+        let reason = tr!(
+            en: "{ENV_NO_KEYCHAIN} is set",
+            de: "{ENV_NO_KEYCHAIN} ist gesetzt",
+            fr: "{ENV_NO_KEYCHAIN} est définie",
+            it: "{ENV_NO_KEYCHAIN} è impostata",
+        );
+        return Err(keyring_core::Error::NoStorageAccess(reason.into()).into());
     }
+    Ok(store()?)
 }
 
 #[cfg(target_os = "macos")]

@@ -6,6 +6,7 @@ use doctolib_core::{Account, Client, Config, Error, Keychain, tr};
 use serde::Serialize;
 
 use crate::output::{self, Format};
+use crate::pause;
 use crate::text;
 
 /// Instructions for copying the cookie, shown in the help.
@@ -17,6 +18,9 @@ sign-in page in a small window and fills them in. If Doctolib emails you a code,
 you'll be asked for that too. Save your credentials in the keychain and next
 time you'll need a code at most. To sign in manually in the window, leave the
 email empty.
+
+In the Docker image, this works without a window. Set DOCTOLIB_SESSION_FILE to
+the file that doctolib should keep your session in.
 
 With Firefox, sign in at https://www.doctolib.de, keep the browser open, wait
 30 seconds and run `doctolib login --from firefox`.
@@ -46,6 +50,9 @@ Schickt Doctolib Ihnen einen Code per E-Mail, werden Sie auch danach gefragt.
 Speichern Sie die Zugangsdaten im Schlüsselbund, dann brauchen Sie beim nächsten
 Mal höchstens einen Code. Um sich selbst im Fenster anzumelden, lassen Sie die
 E-Mail-Adresse leer.
+
+Im Docker-Image funktioniert das ohne Fenster. Setzen Sie DOCTOLIB_SESSION_FILE
+auf die Datei, in der doctolib Ihre Sitzung speichern soll.
 
 Mit Firefox: Melden Sie sich auf https://www.doctolib.de an, lassen Sie den
 Browser geöffnet, warten Sie 30 Sekunden und führen Sie
@@ -79,6 +86,9 @@ vos identifiants dans le trousseau : la prochaine fois, il vous faudra tout au
 plus un code. Pour vous connecter vous-même dans la fenêtre, laissez l'adresse
 e-mail vide.
 
+Dans l'image Docker, cela fonctionne sans fenêtre. Indiquez dans
+DOCTOLIB_SESSION_FILE le fichier où doctolib doit enregistrer votre session.
+
 Avec Firefox, connectez-vous sur https://www.doctolib.de, laissez le navigateur
 ouvert, attendez 30 secondes et lancez `doctolib login --from firefox`.
 
@@ -109,6 +119,9 @@ Doctolib in una piccola finestra e la compila. Se Doctolib ti invia un codice vi
 email, ti verrà chiesto anche quello. Salva le credenziali nel portachiavi: la
 prossima volta ti servirà al massimo un codice. Per accedere manualmente nella
 finestra, lascia vuota l'email.
+
+Nell'immagine Docker funziona senza finestra. Imposta DOCTOLIB_SESSION_FILE sul
+file in cui doctolib deve salvare la sessione.
 
 Con Firefox, accedi su https://www.doctolib.de, lascia aperto il browser, attendi
 30 secondi ed esegui `doctolib login --from firefox`.
@@ -181,6 +194,7 @@ pub(crate) async fn login(
         return Err(Error::InvalidInput(message).into());
     }
     let result = Account::login(&client, config, &keychain?, input).await?;
+    pause::clear();
     output::show(&result, format, out, text::signed_in)
 }
 

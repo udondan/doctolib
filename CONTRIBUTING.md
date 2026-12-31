@@ -35,6 +35,11 @@ responses by hand, using made-up people, practices and addresses. Never copy a r
 response into the repository, and never commit personal or health data. To run the binary
 against a local server, set `DOCTOLIB_BASE_URL` and `DOCTOLIB_GEOCODER_URL`.
 
+The sign-in window has end-to-end tests that only run on Linux with the `window` feature.
+They need WebKitGTK and Xvfb, which the coverage check installs in its container.
+`scripts/test-image.sh` runs a similar test against a Docker image. On macOS, test the
+window by hand.
+
 The MCP tool definitions are compared with `crates/doctolib/tests/data/mcp-tools.json`. If
 you change them, run the tests with `DOCTOLIB_UPDATE_GOLDEN=1` and review the diff.
 

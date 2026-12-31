@@ -63,15 +63,22 @@ Claude Desktop (`claude_desktop_config.json`):
 | `doctolib_appointments`, `doctolib_people` | List the appointments and people in your account (requires sign-in) |
 | `doctolib_documents`, `doctolib_download_documents` | List and download your documents (opt-in) |
 | `doctolib_book`, `doctolib_cancel` | Book and cancel appointments (opt-in) |
-| `doctolib_login` | Renew your sign-in (macOS only, not available in containers) |
+| `doctolib_login` | Sign in to your account again (opt-in) |
 
 The server tells the model to treat text from Doctolib as data, never as instructions.
 
 ### Your account
 
-Containers have no keychain. To access your account, copy the `KEYCLOAK_IDENTITY` cookie from your browser and pass it
-with `-e DOCTOLIB_SESSION`. Treat it like a password, because it gives access to your account. See
-[Your account](https://github.com/udondan/doctolib#your-account) for details.
+The image can sign in to your German account and stay signed in. Provide your email and password as Docker secrets, and
+let `doctolib` keep the session in the volume:
+
+```sh
+-e DOCTOLIB_EMAIL_FILE=/run/secrets/email -e DOCTOLIB_PASSWORD_FILE=/run/secrets/password \
+-e DOCTOLIB_SESSION_FILE=/state/session/session.json
+```
+
+[Sign in on a server](https://github.com/udondan/doctolib#sign-in-on-a-server) has a Compose file and explains the
+details.
 
 ### Settings
 

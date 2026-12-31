@@ -97,6 +97,11 @@ impl Http {
         })
     }
 
+    /// The limiter for all requests to this service.
+    pub fn limiter(&self) -> &Limiter {
+        &self.limiter
+    }
+
     /// The same service and rate limits, using the cookies in `jar`.
     pub fn with_cookies(
         &self,

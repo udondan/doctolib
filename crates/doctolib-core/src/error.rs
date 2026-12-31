@@ -1,5 +1,6 @@
 //! Errors, each with a stable [`Error::status`] for scripts and agents.
 
+use std::path::PathBuf;
 use std::{fmt, io};
 
 use jiff::Timestamp;
@@ -17,6 +18,11 @@ pub enum Error {
     LoginRequired,
     /// The system keychain returned an error.
     Keychain(#[from] keyring_core::Error),
+    /// A file with the user's session or credentials can't be used.
+    SecretFile {
+        path: PathBuf,
+        reason: String,
+    },
     /// Doctolib emailed the user a code that is needed to continue.
     CodeRequired {
         refused: bool,
@@ -109,6 +115,15 @@ impl Error {
                 fr: "impossible d'accéder au trousseau : {error}",
                 it: "impossibile accedere al portachiavi: {error}",
             ),
+            Self::SecretFile { path, reason } => {
+                let path = path.display();
+                tr!(
+                    en: "can't use {path}: {reason}",
+                    de: "{path} lässt sich nicht verwenden: {reason}",
+                    fr: "impossible d'utiliser {path} : {reason}",
+                    it: "impossibile usare {path}: {reason}",
+                )
+            }
             Self::CodeRequired { refused: true } => tr!(
                 en: "that code was rejected. Doctolib emailed the user a code: pass it to the doctolib_login tool or to `doctolib login --code <code>`",
                 de: "Dieser Code wurde abgelehnt. Doctolib hat einen Code per E-Mail geschickt. Übergeben Sie ihn mit `doctolib login --code <Code>`",
@@ -246,7 +261,7 @@ impl Error {
         match self {
             Self::InvalidInput(_) => "invalid_input",
             Self::LoginRequired => "login_required",
-            Self::Keychain(_) => "keychain_error",
+            Self::Keychain(_) | Self::SecretFile { .. } => "keychain_error",
             Self::CodeRequired { .. } => "code_required",
             Self::SignInFailed(_) => "sign_in_failed",
             Self::NotEnabled(_) => "not_enabled",
