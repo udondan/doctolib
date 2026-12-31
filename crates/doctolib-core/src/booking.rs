@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use self::cancel::CANCEL_REASONS;
-use self::form::{Patient, blank, complete_address, confirmation, notices, obstacle};
+use self::form::{Patient, blank, complete_address, confirmation, is_request, notices, obstacle};
 use crate::account::{Account, Session};
 use crate::http::Reply;
 use crate::model;
@@ -33,6 +33,10 @@ const PATIENTS: &str = "/account/master_patients.json";
 const SELECT: &str = "/online_booking/api/slot_selection_funnel/v1/select_slot";
 const FORM: &str = "/online_booking/api/checkout/v1/patient_form";
 const CONFIRM: &str = "/online_booking/api/checkout/v1/patient_confirm";
+/// Sends the request if the practice has to approve the appointment.
+const REQUEST: &str = "/online_booking/api/appointment_request/v1/confirm";
+/// Page where the user can add documents before sending the request.
+const REQUEST_PAGE: &str = "/online_booking/draft/appointment_request_document";
 
 /// ID for the next reservation, unique across accounts.
 static RESERVATIONS: AtomicU64 = AtomicU64::new(0);
@@ -151,6 +155,45 @@ fn choose_time(times: &[String], start: &str) -> Option<String> {
     times.iter().find(is).cloned()
 }
 
+/// Whether Doctolib only waits for the request to be sent.
+fn ready_to_request(reply: &Reply) -> bool {
+    let page = reply.body["redirection"].as_str();
+    reply.success && page.is_some_and(|page| page.contains(REQUEST_PAGE))
+}
+
+/// The insurance that decides which calendars can be booked. Outside Germany,
+/// patients don't choose one, so it's only known if the appointment type
+/// accepts a single one.
+fn insurance_for(
+    country: Country,
+    kind: &AppointmentType,
+    person: &Person,
+    order: &Order,
+) -> Result<Option<Insurance>, String> {
+    if country == Country::Germany {
+        return Ok(person.insurance(order));
+    }
+    match &kind.insurances[..] {
+        [] => Ok(None),
+        [only] => Ok(Insurance::from_name(only)),
+        _ => Err(tr!(
+            en: "you have to choose between public and private care",
+            de: "Sie müssen zwischen gesetzlicher und privater Behandlung wählen",
+            fr: "vous devez choisir entre le secteur public et le secteur privé",
+            it: "devi scegliere tra servizio sanitario nazionale e visita privata",
+        )),
+    }
+}
+
+/// A slot that matches an order.
+struct Offer {
+    time: String,
+    practice: u64,
+    substitute: Option<String>,
+    /// Whether the practice has to approve it.
+    on_request: bool,
+}
+
 /// Returns `None` if the response was lost, in which case we can't know
 /// whether the change went through. Fails if the request never reached
 /// Doctolib.
@@ -190,22 +233,33 @@ impl Client {
         query: &SlotsQuery,
         practice: Option<u64>,
         start: &str,
-    ) -> Result<(String, u64, Option<String>), Error> {
+    ) -> Result<Offer, Error> {
         let practices = practice.map_or_else(|| kind.practice_ids.clone(), |id| vec![id]);
         let (mut found, mut candidates) = (Vec::new(), Vec::new());
-        let mut requested = false;
         for practice in practices {
             let free = self.free(profile, kind, query, Some(practice));
             let free = free.await?;
-            requested |= choose_time(&free.requests, start).is_some();
-            found.extend(choose_time(&free.slots, start).map(|time| {
+            let slot = choose_time(&free.slots, start);
+            let on_request = slot.is_none();
+            let time = slot.or_else(|| choose_time(&free.requests, start));
+            found.extend(time.map(|time| {
                 let mut others = free.substitutes.iter();
                 let other = others.find(|other| other.slots.contains(&time));
-                (time, practice, other.map(|other| other.name.clone()))
+                Offer {
+                    substitute: other.map(|other| other.name.clone()),
+                    time,
+                    practice,
+                    on_request,
+                }
             }));
             candidates.extend(free.slots);
         }
-        if let [_, (_, second, _), ..] = &found[..] {
+        // Prefer a practice where the slot can be booked right away.
+        if found.iter().any(|offer| !offer.on_request) {
+            found.retain(|offer| !offer.on_request);
+        }
+        if let [_, second, ..] = &found[..] {
+            let second = second.practice;
             let message = tr!(
                 en: "this profile has that slot at several practices: add the one you want to the URL, e.g. ?pid=practice-{second}",
                 de: "Dieses Profil bietet den Termin in mehreren Praxen an. Ergänzen Sie die gewünschte in der URL, z. B. ?pid=practice-{second}",
@@ -213,9 +267,6 @@ impl Client {
                 it: "questo profilo offre l'orario in più studi: aggiungi all'URL quello che preferisci, ad es. ?pid=practice-{second}",
             );
             return Err(Error::InvalidInput(message));
-        }
-        if found.is_empty() && requested {
-            return Err(website(form::on_request(), &profile.url));
         }
         candidates.sort_unstable();
         candidates.dedup();
@@ -256,17 +307,17 @@ impl Account {
     /// until [`Self::confirm`]; [`Self::release`] gives the slot back.
     #[expect(clippy::too_many_lines, reason = "each message has four lines")]
     pub async fn reserve(&self, client: &Client, order: &Order) -> Result<Reservation, Error> {
-        if client.country != Country::Germany
-            || Country::of_url(&order.url).is_some_and(|country| country != Country::Germany)
-        {
+        let elsewhere = |country| country != self.country;
+        if elsewhere(client.country) || Country::of_url(&order.url).is_some_and(elsewhere) {
             let message = tr!(
-                en: "appointments can only be booked in Germany",
-                de: "Termine lassen sich nur in Deutschland buchen",
-                fr: "les rendez-vous ne peuvent être pris qu'en Allemagne",
-                it: "è possibile prenotare appuntamenti solo in Germania",
+                en: "this profile is on another country's Doctolib site",
+                de: "Dieses Profil gehört zur Doctolib-Website eines anderen Landes",
+                fr: "ce profil se trouve sur le site Doctolib d'un autre pays",
+                it: "questo profilo si trova sul sito Doctolib di un altro paese",
             );
             return Err(Error::InvalidInput(message));
         }
+        client.check_insurance(order.insurance)?;
         let start = iso(&order.start);
         let day = start.get(..10).and_then(|day| day.parse().ok());
         let day = day.ok_or_else(|| {
@@ -294,7 +345,12 @@ impl Account {
         let profile = client.load_profile(&order.url, true).await?;
         let kind = choose(&profile, &query, practice)?;
         let free = client.offer(&profile, kind, &query, practice, &order.start);
-        let (time, practice, substitute) = free.await?;
+        let Offer {
+            time,
+            practice,
+            substitute,
+            on_request,
+        } = free.await?;
         let start = instant(&time)?;
 
         let mut session = self.ready().await?;
@@ -320,7 +376,8 @@ impl Account {
             return Err(website(why, &profile.url));
         }
 
-        let insurance = person.insurance(order);
+        let insurance = insurance_for(self.country, kind, person, order);
+        let insurance = insurance.map_err(|why| website(why, &profile.url))?;
         // The account may list a different insurance than the search used.
         let agendas = kind.calendars(insurance, !order.existing_patient, None);
         if agendas.is_empty() || insurance.is_some_and(|own| !insured(kind, own)) {
@@ -360,7 +417,9 @@ impl Account {
         };
         let mut places = profile.practices.iter();
         let place = places.find(|place| place.ids.contains(&practice));
-        let body = confirmation(&form, !order.existing_patient);
+        let body = confirmation(&form, !order.existing_patient, self.country);
+        // If either says so, the user has to know that it's only a request.
+        let on_request = on_request || is_request(&form);
         Ok(Reservation {
             plan: BookingPlan {
                 start: time,
@@ -375,6 +434,7 @@ impl Account {
                 new_patient: body["draft"]["new_patient"] == true,
                 insurance,
                 price: kind.price,
+                on_request,
                 substitute,
                 notices,
                 url: profile.url.clone(),
@@ -411,16 +471,14 @@ impl Account {
             );
             return Err(website(why, url));
         }
-        let today = Country::Germany
-            .time_zone()
-            .to_datetime(Timestamp::now())
-            .date();
+        let zone = self.country.time_zone();
+        let today = zone.to_datetime(Timestamp::now()).date();
         let rules = notices(&reply.body["draft_rules"], patient, today);
         let rules = rules.map_err(|why| website(why, url))?;
         let query = [("master_patient_uuid", person.uuid.clone())];
         let form = self.exchange(session, Method::GET, FORM, &query, None);
         let mut form = form.await?;
-        if let Some(why) = obstacle(&form.body) {
+        if let Some(why) = obstacle(&form.body, self.country) {
             return Err(website(why, url));
         }
         // Never book for anyone other than the patient in the plan.
@@ -437,7 +495,8 @@ impl Account {
         Ok((rules, form.body, address))
     }
 
-    /// Books the appointment. The confirmation is sent exactly once.
+    /// Books the appointment, or requests it if the practice has to approve it.
+    /// Each step is sent exactly once.
     pub async fn confirm(&self, reservation: Reservation) -> Result<OwnAppointment, Error> {
         let Reservation {
             plan,
@@ -468,7 +527,12 @@ impl Account {
             return Err(Error::InvalidInput(message));
         }
         let sent = self.exchange(&mut session, Method::POST, CONFIRM, &[], Some(&body));
-        let sent = match unless_unsent(sent.await) {
+        let mut sent = sent.await;
+        if plan.on_request && sent.as_ref().is_ok_and(ready_to_request) {
+            let request = self.exchange(&mut session, Method::POST, REQUEST, &[], None);
+            sent = request.await;
+        }
+        let sent = match unless_unsent(sent) {
             Ok(sent) => sent,
             Err(error) => return Err(self.give_up(&mut session, error).await),
         };

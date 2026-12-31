@@ -104,8 +104,8 @@ whether you agreed. Agents can also be misled by text they come across elsewhere
 clear about what yours is allowed to do.
 
 To book an appointment, `doctolib` sends back the patient details that Doctolib filled
-in. They are neither stored nor logged. Slots that the practice has to approve first are
-never booked; you can only request those on the website.
+in. They are neither stored nor logged. If the practice has to approve the appointment first,
+`book` sends a request instead, and says so before you confirm.
 
 ## Health data
 

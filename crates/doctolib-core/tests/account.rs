@@ -250,12 +250,6 @@ async fn signs_in_on_another_countrys_site() {
     let error = login.await.unwrap_err();
     assert_eq!(error.status(), "invalid_input");
     assert_eq!(server.count(), before);
-
-    // Changes are only supported in Germany.
-    let before = server.count();
-    let error = account.cancel("a-1", "cannot_attend", "").await;
-    assert_eq!(error.unwrap_err().status(), "invalid_input");
-    assert_eq!(server.count(), before);
 }
 
 #[tokio::test]

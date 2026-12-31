@@ -49,7 +49,7 @@ struct BookParams {
 /// Result of `doctolib_book`.
 #[derive(Debug, Serialize, JsonSchema)]
 struct Booking {
-    /// Whether the appointment was booked. False for a preview.
+    /// Whether the appointment was booked or requested. False for a preview.
     booked: bool,
     /// The new appointment, including the ID for canceling it.
     appointment: Option<OwnAppointment>,
@@ -60,6 +60,9 @@ struct Booking {
 /// Input of `doctolib_cancel`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct CancelParams {
+    /// Country whose site to use: `de` (Germany), `fr` (France) or `it`
+    /// (Italy). Defaults to the user's setting, then `de`.
+    country: Option<Country>,
     /// The appointment's `id` from `doctolib_appointments`, or its start time,
     /// e.g. `2027-01-31 09:00`.
     appointment: String,
@@ -97,12 +100,16 @@ fn stopped(context: &RequestContext<RoleServer>) -> Result<(), Error> {
 impl Server {
     /// Renews the session if Doctolib ended it. Returns true if the caller
     /// should retry, which is safe because nothing was changed.
-    async fn reopened<T>(&self, result: &Result<T, Error>) -> Result<bool, Error> {
+    async fn reopened<T>(
+        &self,
+        country: Country,
+        result: &Result<T, Error>,
+    ) -> Result<bool, Error> {
         let ended = matches!(result, Err(Error::LoginRequired));
         if ended {
-            let mut open = self.account(Country::Germany)?.appointments(false).await;
-            if self.renewed(Country::Germany, &mut open).await {
-                open = self.account(Country::Germany)?.appointments(false).await;
+            let mut open = self.account(country)?.appointments(false).await;
+            if self.renewed(country, &mut open).await {
+                open = self.account(country)?.appointments(false).await;
             }
             open?;
         }
@@ -121,8 +128,9 @@ impl Server {
             Address::parse(text).ok_or_else(|| Error::InvalidInput(message.to_owned()))
         });
         let settings = &self.context.settings;
+        let country = self.country(Country::of_url(&params.url));
         let order = Order {
-            insurance: settings.insurance(params.insurance, Country::Germany, used),
+            insurance: settings.insurance(params.insurance, country, used),
             url: params.url,
             start: params.time,
             appointment_type: params.appointment_type,
@@ -130,32 +138,24 @@ impl Server {
             person: params.person,
             address: address.transpose()?,
         };
-        let client = self
-            .client(Country::of_url(&order.url).unwrap_or_default())
-            .await?;
+        let client = self.client(country).await?;
         // Doctolib only holds one reservation per account.
         let _alone = self.changes.lock().await;
         stopped(context)?;
-        let mut reserved = self
-            .account(Country::Germany)?
-            .reserve(&client, &order)
-            .await;
-        if self.reopened(&reserved).await? {
-            reserved = self
-                .account(Country::Germany)?
-                .reserve(&client, &order)
-                .await;
+        let mut reserved = self.account(country)?.reserve(&client, &order).await;
+        if self.reopened(country, &reserved).await? {
+            reserved = self.account(country)?.reserve(&client, &order).await;
         }
         let reservation = reserved?;
         let plan = reservation.plan.clone();
         // Once the confirmation is sent, there's no going back.
         let stop = stopped(context);
         let appointment = if params.preview || stop.is_err() {
-            self.account(Country::Germany)?.release().await?;
+            self.account(country)?.release().await?;
             stop?;
             None
         } else {
-            Some(self.account(Country::Germany)?.confirm(reservation).await?)
+            Some(self.account(country)?.confirm(reservation).await?)
         };
         Ok(Booking {
             booked: appointment.is_some(),
@@ -171,8 +171,9 @@ impl Server {
     ) -> Result<Cancellation, Error> {
         agent::allowed(&crate::env, AGENT_BOOKING)?;
         let _alone = self.changes.lock().await;
+        let country = self.country(params.country);
         let mut done = self.cancel_once(&params, context).await;
-        if self.reopened(&done).await? {
+        if self.reopened(country, &done).await? {
             done = self.cancel_once(&params, context).await;
         }
         done
@@ -183,8 +184,9 @@ impl Server {
         params: &CancelParams,
         context: &RequestContext<RoleServer>,
     ) -> Result<Cancellation, Error> {
+        let country = self.country(params.country);
         let mut own = self
-            .account(Country::Germany)?
+            .account(country)?
             .appointment(&params.appointment)
             .await?;
         if !params.preview {
@@ -193,7 +195,7 @@ impl Server {
             let id = own.id.as_deref().ok_or(missing)?;
             stopped(context)?;
             let reason = params.reason.as_deref().unwrap_or(CANCEL_REASONS[0]);
-            self.account(Country::Germany)?
+            self.account(country)?
                 .cancel(id, reason, &params.message)
                 .await?;
             own.canceled = true;
@@ -210,7 +212,7 @@ impl Server {
 impl Server {
     #[tool(
         title = "Book an appointment",
-        description = "Books a real appointment at a practice through the user's Doctolib account (Germany only), for the user or someone else in their account. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
+        description = "Books a real appointment at a practice through the user's Doctolib account, for the user or someone else in their account. If the practice has to approve it (`on_request`), this only sends a request; the appointment is `pending` until the practice accepts it. Requests and bookings in France and Italy are new and untested, so tell the user to check the result on the website. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
         annotations(
             title = "Book an appointment",
             read_only_hint = false,
@@ -228,7 +230,9 @@ impl Server {
         let mut used = Used::new();
         let result = respond(self.book(params, &mut used, &context).await, |done| {
             let start = &done.plan.start;
-            if done.booked {
+            if done.appointment.as_ref().is_some_and(|own| own.pending) {
+                format!("requested, the practice still has to approve it: {start}")
+            } else if done.booked {
                 format!("booked: {start}")
             } else {
                 format!("preview, nothing was booked: {start}")
@@ -239,7 +243,7 @@ impl Server {
 
     #[tool(
         title = "Cancel an appointment",
-        description = "Cancels an upcoming appointment in the user's Doctolib account (Germany only). This can't be undone, and the slot may be taken by someone else right away. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
+        description = "Cancels an upcoming appointment in the user's Doctolib account. This can't be undone, and the slot may be taken by someone else right away. Untested in France and Italy. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
         annotations(
             title = "Cancel an appointment",
             read_only_hint = false,

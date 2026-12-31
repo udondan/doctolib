@@ -5,6 +5,7 @@ use std::io::Write;
 use doctolib_core::model::{Appointments, BookingPlan, OwnAppointment, People};
 use doctolib_core::{Insurance, age, tr};
 
+use super::slots::on_request;
 use super::{address, clean, join, label, minute, price};
 use crate::booking::Canceled;
 
@@ -175,6 +176,10 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
             insurance.unwrap_or_default(),
         ),
         (String::new(), price(plan.price).unwrap_or_default()),
+        (
+            String::new(),
+            plan.on_request.then(on_request).unwrap_or_default(),
+        ),
     ] {
         if !value.is_empty() {
             writeln!(out, "    {label}{value}")?;
@@ -195,10 +200,10 @@ pub(crate) fn plan(plan: &BookingPlan, out: &mut impl Write) -> anyhow::Result<(
 pub(crate) fn booked(result: &OwnAppointment, out: &mut impl Write) -> anyhow::Result<()> {
     let title = if result.pending {
         tr!(
-            en: "Booked (still to be confirmed by the practice):",
-            de: "Gebucht (die Praxis muss noch bestätigen):",
-            fr: "Rendez-vous pris (à confirmer par le cabinet) :",
-            it: "Prenotato (in attesa di conferma dello studio):",
+            en: "Requested (still to be confirmed by the practice):",
+            de: "Angefragt (die Praxis muss noch zustimmen):",
+            fr: "Demande envoyée (à confirmer par le cabinet) :",
+            it: "Richiesta inviata (in attesa di conferma dello studio):",
         )
     } else {
         tr!(en: "Booked:", de: "Gebucht:", fr: "Rendez-vous pris :", it: "Prenotato:")
@@ -248,6 +253,7 @@ mod tests {
             new_patient: true,
             insurance: Some(doctolib_core::Insurance::Public),
             price: None,
+            on_request: false,
             substitute: Some("Dr. Max Beispiel".into()),
             notices: vec!["Bitte\u{1b} nüchtern kommen".into()],
             url: "https://www.doctolib.de/x".into(),
@@ -262,11 +268,11 @@ mod tests {
         appointment.insurance = None;
         appointment.substitute = None;
         appointment.notices.clear();
+        appointment.on_request = true;
         let text = printed(|out| plan(&appointment, out));
-        assert!(
-            text.ends_with("for Mia Muster, existing patient\n"),
-            "{text}"
-        );
+        let end =
+            "for Mia Muster, existing patient\n    on request, to be confirmed by the practice\n";
+        assert!(text.ends_with(end), "{text}");
     }
 
     #[test]
@@ -284,6 +290,7 @@ mod tests {
             new_patient: true,
             insurance: Some(Insurance::Public),
             price: None,
+            on_request: false,
             substitute: Some("Dr. Max Beispiel".into()),
             notices: vec!["Bitte nüchtern kommen".into()],
             url: "https://www.doctolib.de/x".into(),

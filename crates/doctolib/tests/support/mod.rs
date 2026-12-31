@@ -7,8 +7,12 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse as _;
 use serde_json::json;
 
+/// Page Doctolib sends the user to before it sends a request.
+const REQUEST_PAGE: &str = "/online_booking/draft/appointment_request_document";
+
 /// A server with one available slot that can be booked and canceled. Tracks
-/// the number of confirmations and whether a reservation is still open.
+/// the number of confirmations and whether a reservation is still open. The
+/// practice `/x/on-request` has to approve appointments.
 pub async fn practice(
     stuck: bool,
     wants_address: bool,
@@ -26,11 +30,13 @@ pub async fn practice_that_ends(
     let state = Arc::new(Mutex::new((0, false, false)));
     let shared = Arc::clone(&state);
     let refused = AtomicBool::new(false);
-    let ended = Arc::new((ends, refused));
+    let ended = Arc::new((ends, refused, AtomicBool::new(false)));
     let app = axum::Router::new().fallback(move |request: axum::extract::Request| async move {
-        let (ends, refused) = &*ended;
+        let (ends, refused, on_request) = &*ended;
         let (confirmed, held, booked) = &mut *shared.lock().unwrap();
         let path = request.uri().path().to_owned();
+        let asked = request.uri().to_string().contains("on-request");
+        on_request.fetch_or(asked, Ordering::Relaxed);
         let discard = request.method() == axum::http::Method::DELETE;
         let own = json!({ "id": 7, "start_date": "2099-01-20T09:00:00.000+01:00" });
         let body = match &*path {
@@ -45,7 +51,8 @@ pub async fn practice_that_ends(
             }
             "/account/appointments.json" => {
                 let list = if *booked { vec![own] } else { vec![] };
-                json!({ "data": { "confirmed": list } })
+                let pending = on_request.load(Ordering::Relaxed);
+                json!({ "data": { if pending { "pending" } else { "confirmed" }: list } })
             }
             "/account/appointments/7" => {
                 *booked = false;
@@ -71,7 +78,11 @@ pub async fn practice_that_ends(
                 json!({ "draft": held.then_some(1) })
             }
             "/availabilities.json" => {
-                json!({ "availabilities": [{ "slots": ["2099-01-20T09:00:00.000+01:00"] }] })
+                let slots = ["2099-01-20T09:00:00.000+01:00"];
+                let requests = on_request.load(Ordering::Relaxed).then_some(slots);
+                json!({ "availabilities": [{
+                    "slots": slots, "appointment_request_slots": requests,
+                }] })
             }
             path if path.ends_with("select_slot") => {
                 *held = true;
@@ -89,8 +100,16 @@ pub async fn practice_that_ends(
             }),
             path if path.ends_with("patient_confirm") => {
                 *confirmed += 1;
+                if on_request.load(Ordering::Relaxed) {
+                    json!({ "redirection": REQUEST_PAGE })
+                } else {
+                    (*held, *booked) = (false, true);
+                    json!({ "final_step": true })
+                }
+            }
+            path if path.ends_with("appointment_request/v1/confirm") => {
                 (*held, *booked) = (false, true);
-                json!({ "final_step": true })
+                json!({})
             }
             _ => json!({ "data": {
                 "profile": { "id": 9, "name_with_title": "Praxis Muster" }, "places": [],

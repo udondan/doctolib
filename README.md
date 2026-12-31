@@ -25,7 +25,7 @@ terminal, or let an AI agent do it for you via MCP.
   appointment type and the times that suit you.
 - **No account needed.** Search in Germany, France and Italy without signing in.
 - **Get in on cancellations.** Save a search and see only what's new since your last check.
-- **Manage your own appointments.** View, book 🇩🇪 and cancel 🇩🇪 them for yourself and your family,
+- **Manage your own appointments.** View, book and cancel them for yourself and your family,
   and export them to your calendar.
 - **Download your documents**, such as prescriptions and invoices.
 - **Made for agents and scripts.** The MCP server has 19 tools, and every command can print
@@ -137,7 +137,7 @@ site you search. The examples are in English; to get the same output, run `docto
 | [`config`](#settings) | Save defaults such as your location and insurance |
 | [`login`, `logout`](#sign-in) | Sign in to your account |
 | [`appointments`](#appointments), [`people`](#people) | List your appointments, and the people in your account |
-| [`book`, `cancel`](#book-and-cancel) | Book and cancel appointments 🇩🇪 |
+| [`book`, `cancel`](#book-and-cancel) | Book and cancel appointments |
 | [`documents`](#documents) | List and download your documents |
 | [`mcp`](#mcp-server) | Start the MCP server |
 | [`completion`](#shell-completion) | Set up shell completion |
@@ -311,8 +311,8 @@ Dr. Max Beispiel, Kontrolluntersuchung
   https://www.doctolib.de/zahnmedizin/musterstadt/max-beispiel
 ```
 
-Some practices offer slots on request, which they accept or decline later. `doctolib` marks them, but
-you can only request them on the website.
+Some practices offer slots on request, which they accept or decline later. `doctolib` marks them, and
+[`book`](#book-and-cancel) sends the request.
 
 ### Look up names
 
@@ -493,7 +493,7 @@ Your sign-in is stored in the system keychain. It's only kept in a file if you
 
 ## Your account
 
-These commands require a Doctolib account. Booking and canceling only work in Germany 🇩🇪.
+These commands require a Doctolib account.
 
 Your account works on all three sites, but you sign in to each one separately. By default, `doctolib`
 uses the site of your `country` setting. For another one, add e.g. `--country it` to `login` and the
@@ -636,7 +636,7 @@ confirm. If you decline, the slot is released.
 | Option | Description |
 | --- | --- |
 | `--type` | Appointment type, if the profile offers several |
-| `--insurance` | `public` or `private` |
+| `--insurance` | `public` or `private` 🇩🇪 |
 | `--existing-patient` | The patient has been to this practice before |
 | `--for Mia` | Book for someone else in your account |
 | `--address "Musterweg 1, 12345 Musterstadt"` | Patient's address, if the practice requires one and your account doesn't have it |
@@ -647,10 +647,19 @@ appointment is less than 48 hours away. You can give a `--reason` and add a `--m
 practice.
 
 `doctolib` never answers a practice's questions for you. If the practice has questions, requires a
-referral or payment, or needs to approve the appointment first, nothing is booked and you get a link
-to the website. Bookings are never sent twice. If the response gets lost and your list of
-appointments doesn't settle it, `book` fails with `outcome_unknown`. Check your appointments before
-you try again.
+referral or payment, nothing is booked and you get a link to the website. The same goes for details
+missing from your account, such as your place of birth in France or your codice fiscale in Italy.
+Bookings are never sent twice. If the response gets lost and your list of appointments doesn't
+settle it, `book` fails with `outcome_unknown`. Check your appointments before you try again.
+
+If the practice has to approve the appointment first, `book` says so and sends a request once you
+confirm. The appointment is then listed as pending in `appointments` until the practice accepts it.
+
+> [!WARNING]
+> Requests, and booking or canceling in France and Italy, are untested. They follow what Doctolib's
+> website does, but nobody has tried them with a real appointment yet. Check the result on the
+> website, and please [report](https://github.com/udondan/doctolib/issues) whether it worked. Leave
+> out personal data.
 
 ### Documents
 

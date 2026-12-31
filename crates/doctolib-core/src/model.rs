@@ -285,8 +285,8 @@ pub struct Slots {
     pub slots: Vec<String>,
     /// Substitutes who cover for the practitioner at some of these times.
     pub substitutes: Vec<Substitute>,
-    /// Start times that can only be requested on the website. The practice
-    /// then accepts or declines the request.
+    /// Start times that can only be requested. The practice then accepts or
+    /// declines the request.
     pub requests: Vec<String>,
     /// The requested hours and weekdays. Other times are left out.
     pub hours: Option<Hours>,
@@ -372,8 +372,8 @@ pub struct Appointment {
     /// Substitute covering for the practitioner. `None` if there is none or
     /// it's unknown, which is usually the case for later dates.
     pub substitute: Option<String>,
-    /// True if the appointment can only be requested on the website. The
-    /// practice then accepts or declines the request.
+    /// True if the appointment can only be requested. The practice then
+    /// accepts or declines the request.
     pub on_request: bool,
     pub practitioner: SearchResult,
 }
@@ -510,6 +510,9 @@ pub struct BookingPlan {
     pub new_patient: bool,
     pub insurance: Option<Insurance>,
     pub price: Option<Price>,
+    /// Whether this only sends a request, which the practice then accepts or
+    /// declines.
+    pub on_request: bool,
     /// Substitute covering for the practitioner.
     pub substitute: Option<String>,
     /// Notices from the practice.
