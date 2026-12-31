@@ -105,6 +105,14 @@ jobs:
         with:
           languages: rust
           build-mode: none
+          # This rule can't see that the HTTP client only accepts HTTPS and
+          # loopback addresses when it uses cookies (`Http::with_cookies`, which
+          # has a test). It reports the same false positive whenever that code
+          # changes.
+          config: |
+            query-filters:
+              - exclude:
+                  id: rust/cleartext-transmission
 
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         id: analyze
