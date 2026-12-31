@@ -118,7 +118,7 @@ jobs:
             release:
               - .github/workflows/publish.yml
               - .github/scripts/**
-              - Dockerfile
+              - Dockerfile*
               - release-please-config.json
               # Partly only builds on macOS or Windows, which no other check
               # covers.
@@ -191,6 +191,13 @@ jobs:
             os: ubuntu-latest
             cross: true
             emulated: true
+          # With the sign-in window, for desktops. Needs WebKitGTK.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            desktop: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            desktop: true
           - target: x86_64-apple-darwin
             os: macos-latest
             cross: false
@@ -232,8 +239,16 @@ jobs:
         with:
           tool: cross
 
+      - name: Build for desktops
+        if: matrix.desktop && env.PUBLISHED != 'true'
+        run: |
+          docker build -f Dockerfile.desktop --output "target/$TARGET/release" .
+          # To run it below.
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0
+
       - name: Build
-        if: env.PUBLISHED != 'true'
+        if: ${{ !matrix.desktop && env.PUBLISHED != 'true' }}
         env:
           CARGO: ${{ matrix.cross && 'cross' || 'cargo' }}
         run: $CARGO build --release --locked -p doctolib --target "$TARGET"
@@ -330,7 +345,7 @@ jobs:
           cd dist
           sha256sum doctolib-* | sort -k2 >SHA256SUMS.txt
           cat SHA256SUMS.txt
-          [[ $(wc -l <SHA256SUMS.txt) == 5 ]]
+          [[ $(wc -l <SHA256SUMS.txt) == 7 ]]
 
       # The archives were downloaded from the release, so they must match its
       # signed checksums.

@@ -219,10 +219,10 @@ enum Command {
     Cancel(CancelArgs),
     /// Sign in to your Doctolib account (🇩🇪 only).
     ///
-    /// On macOS and Windows, this opens Doctolib's sign-in page in a small
-    /// window. With `--from firefox`, it uses your Firefox session. On other
-    /// systems, or if you pipe something in, it reads a browser cookie from
-    /// stdin. Your sign-in is stored in the system keychain.
+    /// This opens Doctolib's sign-in page in a small window. With `--from
+    /// firefox`, it uses your Firefox session. If you pipe something in, or if
+    /// no window can be opened, it reads a browser cookie from stdin. Your
+    /// sign-in is stored in the system keychain.
     ///
     /// While you're signed in, searches in Germany use your session too, so
     /// Doctolib can link them to your account.
@@ -350,9 +350,8 @@ struct LoginArgs {
     /// Use the session from this browser, which must be running.
     #[arg(long, value_enum, value_name = "BROWSER")]
     from: Option<Browser>,
-    /// Sign in without a terminal, for AI agents (macOS, Windows and Docker
-    /// only). Uses your saved credentials. Enable it with `doctolib config set
-    /// agent_login on`.
+    /// Sign in without a terminal, for AI agents. Uses your saved credentials.
+    /// Enable it with `doctolib config set agent_login on`.
     #[arg(long, conflicts_with = "from")]
     agent: bool,
     /// Continue a sign-in started with `--agent`, using the code Doctolib

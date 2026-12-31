@@ -101,9 +101,16 @@ cargo install doctolib                   # build from source
 docker pull udondan/doctolib             # see Docker below
 ```
 
-You can also download binaries for Linux (x86_64 and aarch64, statically linked), macOS and
-Windows from the [releases page](https://github.com/udondan/doctolib/releases). To verify a
-download, check the signed `SHA256SUMS.txt` (GPG key `F111A9BDD62F384A`):
+You can also download binaries for macOS, Windows and Linux from the
+[releases page](https://github.com/udondan/doctolib/releases). For Linux, there are two kinds, each for
+x86_64 and aarch64:
+
+- `linux-gnu` is for desktops. It can open a window to [sign in](#sign-in). It requires WebKitGTK 4.1 (the
+  package `libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch)
+  and at least Ubuntu 22.04, Debian 12 or a similarly recent system.
+- `linux-musl` is statically linked and runs anywhere, but has no window. Homebrew installs this one.
+
+To verify a download, check the signed `SHA256SUMS.txt` (GPG key `F111A9BDD62F384A`):
 
 ```sh
 gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
@@ -445,7 +452,7 @@ Zahnarztpraxis am Markt, Zahnarzt
 | `weekdays` | days such as `mon,fri` | `earliest`, `slots` |
 | `lang` | `en`, `de`, `fr`, `it` | all commands, see [Language](#language) |
 | `output` | `text`, `json`, `yaml` | all commands |
-| `agent_login` | `on`, `off` | lets agents [sign in](#let-agents-sign-in) (macOS, Windows, Docker) |
+| `agent_login` | `on`, `off` | lets agents [sign in](#let-agents-sign-in) |
 | `agent_booking` | `on`, `off` | lets agents [book and cancel](#let-agents-book-and-cancel) |
 | `agent_documents` | `on`, `off` | lets agents [access documents](#let-agents-access-documents) |
 
@@ -494,20 +501,23 @@ Your sign-in is stored in the system keychain. It's only kept in a file if you
 doctolib login
 ```
 
-**macOS and Windows:** Enter your email and password in the terminal. A small window opens with Doctolib's
-sign-in page, fills in your credentials and closes when you're done. If Doctolib emails you a code,
-you'll be asked for it. You can save your credentials in the keychain, so that next time you'll need
-a code at most. If you'd rather sign in manually in the window, leave the email empty. On Windows, this
-requires Microsoft Edge WebView2, which comes with Windows 11 and most Windows 10 computers.
+Enter your email and password in the terminal. A small window opens with Doctolib's sign-in page, fills
+in your credentials and closes when you're done. If Doctolib emails you a code, you'll be asked for it.
+You can save your credentials in the keychain, so that next time you'll need a code at most. If you'd
+rather sign in manually in the window, leave the email empty.
 
-**Docker:** `doctolib` can sign in by itself in a container, see [Sign in on a server](#sign-in-on-a-server).
+- **Windows** requires Microsoft Edge WebView2, which comes with Windows 11 and most Windows 10 computers.
+- **Linux** requires the [download for desktops](#installation).
 
-**Linux, and Windows without WebView2:** Sign in to Doctolib in Firefox, keep it open, wait 30 seconds and run
+- **Docker:** `doctolib` can sign in by itself in a container, see
+  [Sign in on a server](#sign-in-on-a-server).
+
+Without a window, sign in to Doctolib in Firefox, keep it open, wait 30 seconds and run
 `doctolib login --from firefox`. With any other browser, or over SSH, copy the session cookie from
 your browser's developer tools. `doctolib login --help` walks you through it.
 
-Doctolib often ends sessions after less than an hour of inactivity. On macOS and Windows,
-commands you run in a terminal then sign in again automatically. In a container, `doctolib` can always do that if you
+Doctolib often ends sessions after less than an hour of inactivity. If `doctolib`
+can open a window, commands you run in a terminal then sign in again automatically. In a container, `doctolib` can always do that if you
 [provide your credentials](#sign-in-on-a-server). Otherwise, commands fail with `login_required` and
 you need to sign in again.
 
@@ -705,8 +715,8 @@ If your agent uses the CLI instead of MCP, give it the
 
 ### Let agents sign in
 
-On macOS, on Windows and in Docker, agents can renew an expired sign-in on their own. On macOS and
-Windows, run `doctolib login` once and save your credentials. In Docker,
+If `doctolib` can [open a window](#sign-in), agents can renew an expired sign-in on their own. Run
+`doctolib login` once and save your credentials. In Docker,
 [provide them in files](#sign-in-on-a-server). Then enable it:
 
 ```sh
@@ -829,9 +839,8 @@ docker exec -i doctolib doctolib mcp
 - **If Doctolib refuses the browser** or wants to check it, `doctolib` sends nothing for an hour. It
   doesn't try to get around such checks.
 
-Without a container, the same works on Linux if you install Xvfb and build `doctolib` with
-`cargo install doctolib --features window`, which requires the development files of WebKitGTK 4.1. If the
-computer has a screen, the window opens there.
+Without a container, the same works with the [download for Linux desktops](#installation) if you also
+install Xvfb.
 
 ### Signatures
 
