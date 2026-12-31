@@ -1,19 +1,18 @@
-"""Keeps entries with a crate as scope in the notes of that crate only.
+"""Limits release note entries whose scope is a crate to that crate's notes.
 
-Release Please lists a commit in the notes of every crate whose files it
-changes and shows the scope only as a prefix, like "* **doctolib-core:** add a
-filter". This removes such an entry from the notes of every other crate,
-drops the prefix where it stays, and removes headings left without entries.
-Entries without a scope, or with a scope that is no crate (like "deps"), stay
-as they are.
+Release Please lists a commit in the notes of every crate it touches and only
+adds the scope as a prefix, e.g. "* **doctolib-core:** add a filter". This script
+removes such entries from the notes of all other crates, strips the prefix from
+the remaining one and deletes headings that no longer have any entries. Entries
+without a scope, or with one that isn't a crate (e.g. "deps"), don't change.
 
     release-notes-scope.py body < body.md > filtered.md
-        The body of the release pull request, with one <details> section per
-        crate.
+        Filters the body of the release pull request, which has one <details>
+        section per crate.
     release-notes-scope.py changelog <component> <CHANGELOG.md>
-        The changelog of one crate, rewritten in place.
+        Filters one crate's changelog in place.
 
-The crates are the components of release-please-config.json.
+Crate names come from the components in release-please-config.json.
 """
 
 import json
@@ -32,12 +31,12 @@ def components():
 
 
 def filter_entries(lines, component, crates):
-    """Drops or unprefixes the scoped entries of one crate's notes."""
+    """Removes or unprefixes scoped entries in one crate's notes."""
     out = []
     dropping = False
     for line in lines:
         if dropping and line.startswith((" ", "\t")) and line.strip():
-            continue  # continuation of a dropped entry
+            continue  # continuation line of a removed entry
         dropping = False
         match = ENTRY.match(line)
         if match and match.group(1) in crates:
@@ -50,7 +49,7 @@ def filter_entries(lines, component, crates):
 
 
 def drop_empty_headings(lines):
-    """Removes "### Heading" lines whose entries were all dropped."""
+    """Removes "### Heading" lines that no longer have any entries."""
     out = []
     i = 0
     while i < len(lines):

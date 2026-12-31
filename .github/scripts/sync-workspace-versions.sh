@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Copies the version of the library crate into the requirement of the root
-# [workspace.dependencies] and refreshes Cargo.lock. Release Please bumps the
-# versions in the crate manifests only, and a requirement that no longer
-# matches the crate breaks the build.
+# Copies the library crate's version to its requirement in the root
+# [workspace.dependencies] and updates Cargo.lock. Release Please only bumps
+# the versions in the crate manifests, and the build fails if the requirement
+# no longer matches.
 set -euo pipefail
 
 crate=doctolib-core

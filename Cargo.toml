@@ -8,9 +8,9 @@ license = "Apache-2.0"
 repository = "https://github.com/udondan/doctolib"
 authors = ["Daniel Schroeder"]
 
-# The library crate uses regular version requirements, so its users don't run
-# into version conflicts. The doctolib binary declares its own dependencies
-# with exact versions. Cargo.lock pins every build.
+# The library crate uses regular version requirements to avoid conflicts for
+# its users. The doctolib binary pins exact versions in its own manifest.
+# Cargo.lock pins every build.
 [workspace.dependencies]
 doctolib-core = { path = "crates/doctolib-core", version = "0.1.1" }
 

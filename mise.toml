@@ -1,14 +1,16 @@
 [tools]
-# The PR test workflow lints the workflows with these.
+# Used by the Test workflow to check the workflows.
 actionlint = "1.7.12"
-# The runner's own shellcheck is older and reports differently. actionlint runs it over every `run:` block.
+# actionlint runs this on every `run:` block. The version on GitHub's runners
+# is older and reports different findings.
 shellcheck = "0.12.0"
 zizmor = "1.33.1"
-# The `docker mcp` plugin for the Docker CI job. Docker Desktop ships its own.
+# The `docker mcp` plugin for the Docker CI job. Docker Desktop includes its
+# own.
 "github:docker/mcp-gateway" = "0.44.1"
-# The tdqs job of the PR test workflow lints the MCP tool descriptions with
-# these. mcp-tdqs is published by Glama, which scores the server. It has few
-# downloads so far, which mise only installs when allowed.
+# Used by the Test workflow's tdqs job to check the MCP tool descriptions.
+# mcp-tdqs is published by Glama, which rates the server. It has few downloads
+# so far, so mise only installs it if explicitly allowed.
 node = "26"
 "npm:mcp-tdqs" = { version = "0.2.0", allow_low_downloads = true }
 
@@ -17,7 +19,7 @@ description = "Build the Docker image"
 run = "docker build -t udondan/doctolib ."
 
 [tasks.docker-register]
-description = "Add the server to a Docker MCP Toolkit profile (created if missing)"
+description = "Add the server to a Docker MCP Toolkit profile, creating it if necessary"
 usage = 'arg "[profile]" default="doctolib" help="Profile ID"'
 # docker mcp only reads server files from its catalogs directory.
 run = """
@@ -36,8 +38,8 @@ fi
 description = "Build the image and add it to a Docker MCP Toolkit profile"
 depends = ["docker-build", "docker-register"]
 
-# The cargo tasks run with the latest stable Rust of rustup first in PATH, like
-# CI; see scripts/stable-toolchain.sh.
+# Cargo tasks prefer rustup's latest stable toolchain, like CI. See
+# scripts/stable-toolchain.sh.
 [tasks.build]
 description = "Build the workspace"
 run = "scripts/stable-toolchain.sh cargo build --workspace"
@@ -47,7 +49,7 @@ description = "Build the doctolib binary in release mode"
 run = "scripts/stable-toolchain.sh cargo build --release -p doctolib"
 
 [tasks.run]
-description = "Run the doctolib binary, with the arguments after --"
+description = "Run the doctolib binary with the arguments after --"
 run = "scripts/stable-toolchain.sh cargo run -p doctolib --"
 
 [tasks.test]
@@ -55,17 +57,17 @@ description = "Run all workspace tests"
 run = "scripts/stable-toolchain.sh cargo test --workspace"
 
 [tasks.lint]
-description = "Check the formatting and run clippy with warnings as errors"
+description = "Check formatting and run clippy, treating warnings as errors"
 run = [
   "scripts/stable-toolchain.sh cargo fmt --all -- --check",
   "scripts/stable-toolchain.sh cargo clippy --workspace --all-targets -- -D warnings",
 ]
 
-# Like the patch status of Codecov.
+# Equivalent to Codecov's patch status.
 [tasks.coverage]
-description = "Check that the tests cover every line changed against origin/main"
+description = "Check that tests cover every line changed since origin/main"
 run = ".githooks/pre-push"
 
 [tasks.hooks]
-description = "Install the git hooks that run the checks of CI"
+description = "Install the git hooks, which run the same checks as CI"
 run = "scripts/install-hooks.sh"

@@ -1,2 +1,2 @@
-# Names that clippy::doc_markdown would otherwise want in backticks.
+# Names that clippy::doc_markdown shouldn't require backticks for.
 doc-valid-idents = ["OpenStreetMap", ".."]

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Runs a command with the latest stable Rust of rustup first in PATH, like CI,
-# where there is rustup. A packaged toolchain, like Homebrew's, can be older
-# and miss new lints. `rustup run` does not put the toolchain first in PATH,
-# so cargo would still run clippy and rustfmt of such a toolchain. Hence the
-# PATH.
+# If rustup is available, runs a command with its latest stable toolchain first
+# in PATH, like CI. Packaged toolchains such as Homebrew's may be older and
+# lack new lints. `rustup run` alone doesn't change PATH, so cargo would still
+# use the packaged versions of clippy and rustfmt.
 set -euo pipefail
 
 if command -v rustup >/dev/null; then

@@ -1,16 +1,16 @@
 ---
 name: Test
 
-# All tests run against made-up answers on loopback. Nothing in CI talks to
+# All tests use made-up responses from a local server. CI never contacts
 # Doctolib.
 #
-# The boarding-gate job queues the runs of pull requests and main, pull requests
-# first, and rebases branches that are behind main. A workflow-wide concurrency
-# group is not used for this because GitHub keeps only one pending run per group
-# and cancels the others.
+# The boarding-gate job queues the runs for pull requests and main, giving
+# priority to pull requests, and rebases branches that are behind main. A
+# workflow-wide concurrency group wouldn't work, because GitHub only keeps one
+# pending run per group and cancels the rest.
 #
-# Pull requests from forks get no secrets. They skip the wait and run the jobs
-# right away.
+# Pull requests from forks have no access to secrets. They skip the queue and
+# run immediately.
 
 on:
   pull_request:
@@ -26,10 +26,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Every job waits for its turn, so the waiting runs of all open pull requests
-  # don't take the runners at once; most of them are tested again after a
-  # rebase anyway. A skipped job fails the required job, so the jobs run even
-  # if boarding-gate failed and fail in their first step.
+  # Every job waits for its turn, so that pending pull requests don't occupy
+  # all runners at once. Most of them will be tested again after a rebase
+  # anyway. A skipped job would fail the required job, so jobs still run if
+  # boarding-gate failed, and then fail in their first step.
   boarding-gate:
     name: Queue
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -38,18 +38,19 @@ jobs:
       contents: write # lock refs under refs/boarding-gate/
       pull-requests: read # labels for label-weights
       statuses: write # queue position as commit status
-    # Queue order, the concurrency group that cancels outdated waiting runs and
-    # the rebase of branches that are behind main: see
-    # https://github.com/udondan/boarding-gate#reusable-workflow
-    # The rebase needs OVERRIDE_TOKEN: pushes with github.token don't start new runs.
+    # For the queue order, the concurrency group that cancels outdated runs,
+    # and the rebase of branches that are behind main, see
+    # https://github.com/udondan/boarding-gate#reusable-workflow. Rebasing
+    # requires OVERRIDE_TOKEN, because pushes with github.token don't trigger
+    # new runs.
     uses: udondan/boarding-gate/.github/workflows/boarding-gate.yml@v1
     secrets:
       update-token: ${{ secrets.OVERRIDE_TOKEN }}
 
-  # Pull requests run the build, the image and the workflow checks only if
-  # files changed that they use. Pushes to main skip this job and always run
-  # everything. The tests only read files under crates/. qlty always runs: it
-  # lints every file, the docs as well.
+  # Pull requests only run the build, image and workflow checks if relevant
+  # files have changed. On main, this job is skipped and everything runs. Tests
+  # only read files in crates/. qlty always runs, because it checks all files,
+  # including the docs.
   changes:
     needs: boarding-gate
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -124,13 +125,13 @@ jobs:
 
   build:
     needs: [boarding-gate, changes]
-    # Skipped if no code changed. The wait is skipped for forks.
+    # Skipped if no code has changed. Forks don't wait for their turn.
     if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.code == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write # Codecov upload via OIDC
+      id-token: write # Upload to Codecov via OIDC
     steps:
       - name: Check turn
         if: needs.boarding-gate.result == 'failure' || needs.boarding-gate.result == 'cancelled'
@@ -161,8 +162,8 @@ jobs:
       - name: Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Only main writes the cache. Pull requests restore it but don't add
-          # their own entries, which keeps the cache storage small.
+          # Only main saves the cache. Pull requests use it but don't add their
+          # own entries, which saves storage.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint
@@ -173,8 +174,8 @@ jobs:
       - name: Test
         run: cargo llvm-cov --workspace --lcov --output-path lcov.info
 
-      # Coverage of main is uploaded by the Coverage workflow, without waiting
-      # in the queue.
+      # The Coverage workflow uploads main's coverage right away, without
+      # waiting in the queue.
       - name: Upload coverage to Codecov
         if: github.event_name == 'pull_request'
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
@@ -183,8 +184,8 @@ jobs:
           fail_ci_if_error: false
           files: lcov.info
 
-  # Codecov reports its checks asynchronously. This job waits for them, so the
-  # required job can depend on the coverage result.
+  # Codecov reports its results asynchronously. This job waits for them, so
+  # that the required job can depend on coverage.
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
@@ -208,14 +209,14 @@ jobs:
               jq -r '.[] | "\(.name): \(.conclusion) (\(.output.title))"' <<<"$checks"
               failed=$(jq -r '.[] | select(.conclusion != "success" and .conclusion != "neutral") | .name' <<<"$checks")
               if [[ -n "$failed" ]]; then
-                echo "::error::Coverage check failed: ${failed//$'\n'/, }. Details are linked in the checks of this pull request."
+                echo "::error::Coverage check failed: ${failed//$'\n'/, }. See the pull request's checks for details."
                 exit 1
               fi
               exit 0
             fi
             sleep 10
           done
-          echo "::warning::Codecov didn't report within 5 minutes, coverage is not checked."
+          echo "::warning::Codecov didn't report within 5 minutes, skipping the coverage check."
 
   qlty:
     needs: boarding-gate
@@ -254,13 +255,13 @@ jobs:
         run: |
           count=$(qlty smells --upstream origin/main --json --quiet 2>/dev/null | jq length)
           if [ "$count" -gt 0 ]; then
-            echo "::error::qlty found $count new code smell(s) compared to main"
+            echo "::error::qlty found $count code smell(s) that aren't on main"
             exit 1
           fi
 
   actions:
     needs: [boarding-gate, changes]
-    # Skipped if no workflow or tool version changed.
+    # Skipped if no workflows or tool versions have changed.
     if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.actions == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -279,7 +280,7 @@ jobs:
         with:
           install_args: actionlint shellcheck zizmor
 
-      # Also runs shellcheck over every `run:` block.
+      # Also runs shellcheck on every `run:` block.
       - name: actionlint
         run: actionlint
 
@@ -288,14 +289,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }} # zizmor checks the actions online
 
-  # Lints the MCP tool descriptions with the deterministic checks of Glama's
-  # Tool Definition Quality Score (TDQS). It reads the tool list of the golden
-  # file, which the tests keep equal to what the server sends. Warnings fail
-  # the job, notes only go into the summary.
+  # Checks the MCP tool descriptions with the deterministic rules of Glama's
+  # Tool Definition Quality Score (TDQS). Uses the tool list from the golden
+  # file, which the tests keep in sync with the server. Warnings fail the job,
+  # notes only appear in the summary.
   tdqs:
     name: TDQS
     needs: [boarding-gate, changes]
-    # Skipped if neither the tool list nor the linter changed.
+    # Skipped if neither the tool list nor the linter has changed.
     if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.tools == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -323,12 +324,12 @@ jobs:
           cat tdqs.md >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  # Builds the image and runs it the way the Docker MCP Toolkit does, through
-  # a profile and the gateway. Listing the tools doesn't contact Doctolib.
+  # Builds the image and runs it like the Docker MCP Toolkit does, using a
+  # profile and the gateway. Listing the tools doesn't contact Doctolib.
   docker:
     name: Docker
     needs: [boarding-gate, changes]
-    # Skipped if nothing changed that goes into the image.
+    # Skipped if nothing that affects the image has changed.
     if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.docker == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -353,11 +354,10 @@ jobs:
           ln -s "$(mise which docker-mcp)" ~/.docker/cli-plugins/docker-mcp
           docker mcp version
 
-      # The image of a release is built from its binaries in publish.yml. This
+      # Release images are built from the release binaries in publish.yml. This
       # job only checks that the image starts and lists its tools, so an
-      # unoptimized musl build on the runner is enough. Built here and not in
-      # the Docker build, the dependencies come from the cache. aws-lc-rs needs
-      # musl-gcc.
+      # unoptimized musl build is enough. Building on the runner instead of in
+      # Docker allows using the dependency cache. aws-lc-rs requires musl-gcc.
       - name: Install the toolchain
         run: |
           sudo apt-get update -q
@@ -370,7 +370,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: docker-musl
-          # Only main writes the cache, as in the build job.
+          # Only main saves the cache, as in the build job.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build the binary
@@ -389,21 +389,21 @@ jobs:
 
       - run: mise run docker-register ci
 
-      # The gateway only verifies signatures of images under mcp/, and finds
-      # the locally built image without pulling it.
+      # The gateway only verifies signatures of images in mcp/, and uses the
+      # locally built image without pulling it.
       - name: List tools through the gateway
         run: |
           docker mcp gateway run --profile ci --dry-run --verbose 2>&1 | tee gateway.log
           grep -E "doctolib: \([1-9][0-9]* tools\)" gateway.log
 
-  # Checks crates/doctolib/server.json, which a release publishes to the MCP
-  # Registry, against the schema it names. `mcp-publisher validate` would send
-  # the file to the registry; an outage of the registry must not fail pull
+  # Validates crates/doctolib/server.json, which releases publish to the MCP
+  # Registry, against its schema. Doesn't use `mcp-publisher validate`, because
+  # that contacts the registry, and an outage there shouldn't fail pull
   # requests.
   mcp-registry:
     name: MCP Registry
     needs: [boarding-gate, changes]
-    # Skipped if server.json didn't change.
+    # Skipped if server.json hasn't changed.
     if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.registry == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -424,8 +424,9 @@ jobs:
           pipx run --spec check-jsonschema==0.39.0 check-jsonschema \
             --schemafile "$schema" crates/doctolib/server.json
 
-  # Each analysis only runs if its files changed. Skipped if boarding-gate or changes failed or was
-  # cancelled; the required job fails on those anyway.
+  # Each analysis only runs if relevant files have changed. All are skipped if
+  # boarding-gate or changes failed or was canceled, which fails the required
+  # job anyway.
   codeql:
     needs: [boarding-gate, changes]
     if: >-
@@ -441,17 +442,16 @@ jobs:
       contents: read
       security-events: write # upload the results
 
-  # The only required status check. Every job must have run and succeeded: a
-  # skipped job must never let a PR become mergeable, least of all through
-  # automerge. Only these may be skipped:
-  # - coverage: on main and when build didn't succeed, which fails this job
-  #   anyway, or when build was skipped for lack of changes;
-  # - boarding-gate: for pull requests from forks;
-  # - changes: outside of pull requests;
-  # - build, docker, actions, tdqs and mcp-registry: when changes found
-  #   nothing they use.
-  # - codeql: only when boarding-gate or changes failed, which fails this job
-  #   anyway; its analyses skip themselves when their files didn't change.
+  # The only required status check. Every job must have run and succeeded, because a
+  # skipped job must never make a pull request mergeable, especially with
+  # auto-merge. Exceptions:
+  # - coverage: on main, if build failed (which fails this job anyway), or if build
+  #   was skipped because nothing relevant changed
+  # - boarding-gate: for pull requests from forks
+  # - changes: outside of pull requests
+  # - build, docker, actions, tdqs and mcp-registry: if nothing relevant changed
+  # - codeql: if boarding-gate or changes failed, which fails this job anyway;
+  #   otherwise its analyses decide for themselves whether to run
   required:
     if: always()
     runs-on: ubuntu-latest

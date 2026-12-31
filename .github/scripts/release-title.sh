@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Prints the title of the release pull request with the planned versions,
-# like "chore: release doctolib 0.2.0, doctolib-core 0.1.2". Reads the body of the pull
-# request on stdin, which has a summary "<component>: <version>" for every
-# release, doctolib first.
+# Prints a title for the release pull request that includes the planned
+# versions, e.g. "chore: release doctolib 0.2.0, doctolib-core 0.1.2". Expects
+# the pull request's body on stdin, which contains a "<component>: <version>"
+# summary for each release, starting with doctolib.
 #
-# Release Please parses the title again when the pull request is merged: it
-# must start with "chore: release <component> <version>". With more than one
-# release, it takes the versions from the body.
+# Release Please parses the title again when the pull request is merged. It
+# must start with "chore: release <component> <version>". If there is more than
+# one release, Release Please takes the versions from the body.
 set -euo pipefail
 
 first=()

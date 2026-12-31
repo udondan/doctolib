@@ -7,7 +7,7 @@ version=$1
 dir=$2
 base="https://github.com/udondan/doctolib/releases/download/doctolib-v$version"
 
-# Prints the url and sha256 lines of the archive for a target.
+# Prints the url and sha256 lines for a target's archive.
 archive() {
 	local file="doctolib-$version-$1.tar.gz"
 	local sum

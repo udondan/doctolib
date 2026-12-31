@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Publishes every crate of the workspace whose version is not on crates.io
-# yet, dependencies first. A release can push several tags at once, and each
-# runs this script, so it skips versions that are published already and
-# accepts a version that another run published at the same time.
+# Publishes all workspace crates whose versions aren't on crates.io yet,
+# starting with dependencies. A release may push several tags at once, each of
+# which runs this script. It therefore skips versions that are already
+# published, including those published by another run in the meantime.
 set -euo pipefail
 
 CRATES=(doctolib-core doctolib)
@@ -28,13 +28,13 @@ metadata=$(cargo metadata --no-deps --format-version 1)
 for crate in "${CRATES[@]}"; do
 	version=$(jq -r --arg c "$crate" '.packages[] | select(.name == $c) | .version' <<<"$metadata")
 	if published "$crate" "$version"; then
-		echo "$crate $version is on crates.io already"
+		echo "$crate $version is already on crates.io"
 		continue
 	fi
 	if cargo publish --locked -p "$crate"; then
 		continue
 	fi
-	# Another run may have published it a moment ago.
+	# Another run may have just published it.
 	for _ in $(seq 18); do
 		if published "$crate" "$version"; then
 			echo "$crate $version was published by another run"

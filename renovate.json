@@ -3,7 +3,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Pin of the release-please-dedupe-changelog checkout in the Release Please workflow",
+      "description": "Updates the pinned release-please-dedupe-changelog version in the Release Please workflow",
       "managerFilePatterns": ["/^\\.github/workflows/release-please\\.yml$/"],
       "matchStrings": [
         "repository: (?<depName>udondan/release-please-dedupe-changelog)\\s+ref: (?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\S+)"

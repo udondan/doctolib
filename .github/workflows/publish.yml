@@ -1,28 +1,27 @@
 ---
 name: Publish
 
-# Started by the tags that release-please creates for its draft releases.
-# Releases in this repository are immutable once published, so everything is
-# attached while the release is still a draft and the release is published
-# last.
+# Triggered by the tags that release-please creates for its draft releases.
+# Published releases in this repository are immutable, so all files are attached
+# while the release is still a draft, and publishing it is the last step.
 #
-# - Every tag publishes the crates whose versions are not on crates.io yet.
-# - doctolib-v* also builds the binaries, signs their checksums, pushes the
-#   Docker image, lists it in the MCP Registry and updates the Homebrew
-#   formula.
+# - Every tag publishes the crates whose versions aren't on crates.io yet. -
+# Tags starting with doctolib-v also build the binaries, sign their checksums,
+# push the Docker image, add it to the MCP Registry and update the Homebrew
+# formula.
 #
-# A run can be started by hand for an existing tag (input "tag"), with the
-# workflow of main: it finishes a release whose run failed. Every step skips
-# what is published already: crates on crates.io, the image on Docker Hub,
-# the version in the MCP Registry and an unchanged Homebrew formula. For a
-# release that is published already, the binaries are taken from the release
-# instead of being built again, nothing is attached or signed, and only the
-# Docker Hub description is set again, from DOCKERHUB.md of main.
+# If a run fails, start the workflow manually on main with the existing tag as
+# the "tag" input to complete the release. Each step skips whatever has already
+# been published: crates on crates.io, the image on Docker Hub, the version in
+# the MCP Registry and an unchanged Homebrew formula. If the release itself has
+# already been published, its binaries are downloaded instead of being rebuilt,
+# and nothing is attached or signed. Only the Docker Hub description is always
+# updated, using DOCKERHUB.md from main.
 #
-# Pull requests that change the release build everything without uploading,
-# publishing or signing anything. The workflow runs on every pull request, so
-# its job "release build" always reports and can be a required check; without
-# changes to the release, the other jobs skip themselves.
+# Pull requests that affect the release build everything but don't upload,
+# publish or sign anything. The workflow runs on every pull request, so that
+# its "release build" job can be a required check. If nothing affects the
+# release, all other jobs are skipped.
 
 on:
   push:
@@ -43,7 +42,7 @@ permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
-  # Empty for pull requests: nothing is uploaded or published then.
+  # Empty for pull requests, which don't upload or publish anything.
   TAG: ${{ github.event_name != 'pull_request' && (inputs.tag || github.ref_name) || '' }}
 
 defaults:
@@ -51,9 +50,9 @@ defaults:
     shell: bash
 
 jobs:
-  # Whether a pull request changes the release. It runs for tags too, with no
-  # output: a skipped job would also skip the jobs that need its dependents,
-  # like checksums and docker.
+  # Checks whether a pull request affects the release. Also runs for tags, but
+  # without any output, because skipping it would also skip indirect dependents
+  # such as checksums and docker.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -75,8 +74,8 @@ jobs:
           fi
           gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent
 
-      # A published release is immutable: its assets are final. A draft, or a
-      # release that isn't there, still takes them.
+      # Published releases are immutable, so files can only be attached to a
+      # draft or to a release that doesn't exist yet.
       - name: Check whether the release is published
         id: release
         if: env.TAG != ''
@@ -85,14 +84,14 @@ jobs:
         run: |
           draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo true)
           if [[ $draft == false ]]; then
-            echo "::notice::Release $TAG is published already; its assets are used as they are."
+            echo "::notice::Release $TAG has already been published, using its existing assets."
             echo "published=true" >>"$GITHUB_OUTPUT"
           fi
 
-      # Release Please pushes the new versions, and release-please.yml pushes
-      # Cargo.lock right after. The first state can't be packaged, so its run
-      # would always fail. If a newer commit replaces it, only that one is
-      # built.
+      # Release Please pushes the new versions first, then release-please.yml
+      # pushes an updated Cargo.lock. The crates can't be packaged in between,
+      # so that run would always fail. If there is a newer commit, only that
+      # one is built.
       - name: Wait for the commits that complete the release pull request
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')
         id: replaced
@@ -104,7 +103,7 @@ jobs:
           for _ in {1..12}; do
             head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
             if [[ $head != "$HEAD" ]]; then
-              echo "::notice::$head replaced $HEAD, which is not built."
+              echo "::notice::Skipping $HEAD, because $head is newer."
               echo "replaced=true" >>"$GITHUB_OUTPUT"
               exit 0
             fi
@@ -121,12 +120,12 @@ jobs:
               - .github/scripts/**
               - Dockerfile
               - release-please-config.json
-              # Only built on macOS, which no other check does.
+              # Only builds on macOS, which no other check covers.
               - crates/doctolib/src/window.rs
               - crates/doctolib/Cargo.toml
 
-  # crates.io accepts the crates from this workflow in the environment
-  # crates-io (Trusted Publishing), so no token is stored in the repository.
+  # crates.io trusts this workflow and the crates-io environment (Trusted
+  # Publishing), so there is no need to store a token in the repository.
   crates:
     name: crates.io
     needs: changes
@@ -154,7 +153,7 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
-  # Checks on pull requests that all crates can be packaged together.
+  # For pull requests, checks that all crates can be packaged together.
   crates-check:
     name: crates.io (check)
     needs: changes
@@ -207,7 +206,7 @@ jobs:
       contents: write # attach the archive to the draft release
     env:
       TARGET: ${{ matrix.target }}
-      # The archives of a published release are final and taken from it.
+      # Published releases can't be changed, so use their existing archives.
       PUBLISHED: ${{ needs.changes.outputs.published == 'true' }}
     steps:
       - uses: actions/checkout@v7
@@ -222,7 +221,8 @@ jobs:
           rustup default stable
           rustup target add "$TARGET"
 
-      # Builds the musl binaries in a container with the C toolchain aws-lc-rs needs.
+      # Builds the musl binaries in a container that has the C toolchain
+      # required by aws-lc-rs.
       - name: Install cross
         if: matrix.cross && env.PUBLISHED != 'true'
         uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
@@ -243,8 +243,8 @@ jobs:
           "$bin" --version
           "$bin" --help >/dev/null
 
-      # The scripts are the same for every target. Binaries that cannot run
-      # here leave them to a build for the runner.
+      # The scripts are identical for all targets. If the binary can't run on
+      # this machine, build one that can to generate them.
       - name: Generate the completion scripts
         if: env.PUBLISHED != 'true'
         env:
@@ -304,7 +304,7 @@ jobs:
           ARCHIVE: ${{ steps.pack.outputs.archive }}
         run: |
           if [[ $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) != true ]]; then
-            echo "::error::Release $TAG is published already; immutable releases take no more assets."
+            echo "::error::Release $TAG has already been published and is immutable, so assets can't be added."
             exit 1
           fi
           gh release upload "$TAG" "$ARCHIVE" --clobber --repo "$GITHUB_REPOSITORY"
@@ -334,7 +334,8 @@ jobs:
           cat SHA256SUMS.txt
           [[ $(wc -l <SHA256SUMS.txt) == 5 ]]
 
-      # The archives came from the release, so its signed checksums must match.
+      # The archives were downloaded from the release, so they must match its
+      # signed checksums.
       - name: Compare with the published checksums
         if: env.PUBLISHED == 'true'
         env:
@@ -362,9 +363,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/SHA256SUMS.txt dist/SHA256SUMS.txt.asc --clobber --repo "$GITHUB_REPOSITORY"
 
-  # The image copies the musl binaries built above, so no Rust is compiled
-  # under emulation. Docker Hub has no OIDC for personal accounts, so the push
-  # uses an access token.
+  # The image uses the musl binaries built above, which avoids compiling Rust
+  # under emulation. Docker Hub doesn't support OIDC for personal accounts, so
+  # pushing requires an access token.
   docker:
     name: Docker
     needs:
@@ -372,8 +373,8 @@ jobs:
       - binaries
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Holds the token of Docker Hub. Only main and release tags may use it, so
-    # pull requests, which push nothing, run without it.
+    # This environment contains the Docker Hub token and is limited to main and
+    # release tags. Pull requests don't push anything and run without it.
     environment: ${{ github.event_name != 'pull_request' && 'docker-hub' || '' }}
     permissions:
       contents: read
@@ -411,7 +412,7 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Tag doctolib-v1.2.3 → 1.2.3, 1.2 and latest.
+      # doctolib-v1.2.3 is tagged as 1.2.3, 1.2 and latest.
       - name: Version of the image
         id: version
         if: env.TAG != ''
@@ -420,8 +421,9 @@ jobs:
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "minor=${version%.*}" >>"$GITHUB_OUTPUT"
 
-      # Version tags on Docker Hub are immutable. When a run is repeated after
-      # the push, the image is taken as it is and only signed and run again.
+      # Version tags on Docker Hub are immutable. If a run is repeated after
+      # pushing the image, the existing one is kept and only signed and tested
+      # again.
       - name: Look for the image on Docker Hub
         id: existing
         if: env.TAG != ''
@@ -430,7 +432,7 @@ jobs:
         run: |
           if manifest=$(docker buildx imagetools inspect "udondan/doctolib:$VERSION" --format '{{json .Manifest}}' 2>/dev/null); then
             digest=$(jq -r .digest <<<"$manifest")
-            echo "::notice::udondan/doctolib:$VERSION exists already ($digest), the push is skipped."
+            echo "::notice::udondan/doctolib:$VERSION already exists ($digest), skipping the push."
             echo "digest=$digest" >>"$GITHUB_OUTPUT"
           fi
 
@@ -438,7 +440,8 @@ jobs:
         if: steps.existing.outputs.digest == ''
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          # Labels from the checkout, which is the tag when started by hand.
+          # Use the labels from the checked-out commit, which is the tag for
+          # manual runs.
           context: git
           images: udondan/doctolib
           flavor: latest=false
@@ -460,9 +463,9 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      # Keyless: the signature names this workflow as signer, via GitHub OIDC
-      # and the public Sigstore log. Signing the digest covers all tags. The
-      # image of a published release was signed before it was published.
+      # Keyless signing via GitHub OIDC and Sigstore's public log identifies
+      # this workflow as the signer. Signing the digest covers all tags. If the
+      # release has already been published, its image has been signed too.
       - name: Sign the image
         if: env.TAG != '' && (env.PUBLISHED != 'true' || steps.existing.outputs.digest == '')
         env:
@@ -478,8 +481,8 @@ jobs:
             docker run --rm --platform "$platform" "udondan/doctolib@${DIGEST}" --version
           done
 
-  # The README is larger than the 25,000 bytes Docker Hub allows, so the page
-  # has its own file. Needs a token with the Read, Write, Delete scope.
+  # The README exceeds Docker Hub's limit of 25,000 bytes, so there is a
+  # separate file. Requires a token with the Read, Write, Delete scope.
   docker-description:
     name: Docker Hub description
     needs: docker
@@ -490,8 +493,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The page comes from the workflow's own revision, not from the tag: the
-      # tag on a tag push, main on a run started by hand.
+      # Uses the file from the workflow's revision: the tag if triggered by a
+      # tag, or main for manual runs.
       - uses: actions/checkout@v7
         with:
           sparse-checkout: DOCKERHUB.md
@@ -506,10 +509,10 @@ jobs:
           short-description: "Unofficial CLI and MCP server that finds practitioners and free appointments on Doctolib."
           readme-filepath: ./DOCKERHUB.md
 
-  # Lists the image of a doctolib release in the MCP Registry as
-  # io.github.udondan/doctolib. The registry checks the label
-  # io.modelcontextprotocol.server.name of the image, so this runs after the
-  # push. The login uses GitHub OIDC, so no token is stored.
+  # Adds the release's image to the MCP Registry as io.github.udondan/doctolib.
+  # The registry checks the image's io.modelcontextprotocol.server.name label,
+  # so the image must be pushed first. Signing in uses GitHub OIDC, so there is
+  # no need to store a token.
   mcp-registry:
     name: MCP Registry
     needs: docker
@@ -547,21 +550,21 @@ jobs:
           tar xzf "$archive" mcp-publisher
           rm -f "$archive" "$archive.sigstore.json"
 
-      # Release Please keeps the version of server.json in step with the
-      # crate; the tag of the image follows it here.
+      # Release Please keeps the version in server.json in sync with the crate.
+      # This step sets the matching image tag.
       - name: Set the image of the release
         run: |
           version=${TAG#doctolib-v}
           listed=$(jq -r .version crates/doctolib/server.json)
           if [[ $listed != "$version" ]]; then
-            echo "::error::server.json lists version $listed, the release is $version."
+            echo "::error::server.json has version $listed, but the release is $version."
             exit 1
           fi
           jq --arg image "docker.io/udondan/doctolib:$version" '.packages[0].identifier = $image' \
             crates/doctolib/server.json >server.json
           cat server.json
 
-      # Versions in the MCP Registry can't be published twice.
+      # The MCP Registry doesn't allow publishing the same version twice.
       - name: Look for the version in the MCP Registry
         id: listed
         run: |
@@ -571,12 +574,12 @@ jobs:
             "https://registry.modelcontextprotocol.io/v0.1/servers/${name/\//%2F}/versions/$version")
           case $status in
             200)
-              echo "::notice::$name $version is listed already, publishing is skipped."
+              echo "::notice::$name $version is already listed, skipping."
               echo "listed=true" >>"$GITHUB_OUTPUT"
               ;;
             404) ;;
             *)
-              echo "::error::The MCP Registry answered $status."
+              echo "::error::The MCP Registry returned $status."
               exit 1
               ;;
           esac
@@ -589,8 +592,8 @@ jobs:
         if: steps.listed.outputs.listed != 'true'
         run: ./mcp-publisher publish server.json
 
-  # Publishes the draft release once everything is attached. Only doctolib
-  # releases become the latest release of the repository.
+  # Publishes the draft release once all files are attached. Only doctolib
+  # releases are marked as the repository's latest release.
   release:
     name: Release
     needs:
@@ -616,13 +619,13 @@ jobs:
           LATEST: ${{ startsWith(inputs.tag || github.ref_name, 'doctolib-v') }}
         run: |
           if [[ $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) != true ]]; then
-            echo "::notice::Release $TAG is published already."
+            echo "::notice::Release $TAG has already been published."
             exit 0
           fi
           gh release edit "$TAG" --draft=false --latest="$LATEST" --repo "$GITHUB_REPOSITORY"
 
-  # The formula points to the archives of the published release. Pull
-  # requests print the formula without pushing it.
+  # The formula refers to archives in the published release. For pull requests,
+  # it is printed but not pushed.
   homebrew:
     name: Homebrew
     needs:
@@ -635,15 +638,16 @@ jobs:
     timeout-minutes: 10
     permissions: {}
     steps:
-      # The doctolib scripts, from this commit.
+      # Use the doctolib scripts from this commit.
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
           path: doctolib
 
-      # Only releases push, with the personal token. Pull requests, also from
-      # forks without secrets, read the public tap with the GITHUB_TOKEN.
+      # Pushing requires a personal token and only happens for releases. Pull
+      # requests, including those from forks without secrets, read the public
+      # tap with GITHUB_TOKEN.
       - uses: actions/checkout@v7
         with: # zizmor: ignore[artipacked] pushes the formula to the tap repository
           repository: udondan/homebrew-software
@@ -664,7 +668,7 @@ jobs:
           cd tap
           git add doctolib.rb
           if git diff --cached --quiet; then
-            echo "::notice::The formula of doctolib ${version:-0.0.0} is unchanged."
+            echo "::notice::The formula for doctolib ${version:-0.0.0} is unchanged."
             exit 0
           fi
           git -c user.name=udondan -c user.email=6443408+udondan@users.noreply.github.com \
@@ -673,9 +677,10 @@ jobs:
             git push
           fi
 
-  # The required check of pull requests. Without changes to the release, every
-  # other job must be skipped; with them, every job must have succeeded, so a
-  # pull request can't be merged while the release build still runs.
+  # Required check for pull requests. If nothing affects the release, all other
+  # jobs must have been skipped. Otherwise, they must all have succeeded, so
+  # that a pull request can't be merged while the release build is still
+  # running.
   release-build:
     name: release build
     if: always() && github.event_name == 'pull_request'

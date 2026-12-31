@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Checks before a push that the tests cover every changed line, like the patch
-# status of Codecov on the pull request. Install with `mise run hooks`, skip once
-# with `git push --no-verify`.
+# Checks that tests cover every changed line before you push, like Codecov's
+# patch status on the pull request. Install it with `mise run hooks`. Use `git
+# push --no-verify` to skip it once.
 #
-# CI measures on Linux, where llvm-cov counts lines that macOS does not, like
-# error paths after `?` or in `map_err` closures. So the check runs in a Linux
-# container with the current stable toolchain, like CI. Set
-# DOCTOLIB_COVERAGE=native to measure with the local toolchain instead.
+# CI measures coverage on Linux, where llvm-cov counts some lines that macOS
+# doesn't, such as error paths after `?` or in `map_err` closures. This check
+# therefore runs in a Linux container with the current stable toolchain. Set
+# DOCTOLIB_COVERAGE=native to use your local toolchain instead.
 set -euo pipefail
 
 base=origin/main
@@ -15,37 +15,36 @@ if git diff --quiet "$merge_base" -- 'crates/*.rs'; then
 	exit 0
 fi
 
-# The report goes to target/lcov.info, with the paths of the working tree.
+# Writes the report to target/lcov.info, using paths from the working tree.
 root=$(git rev-parse --show-toplevel)
 mkdir -p "$root/target"
 
 if [[ ${DOCTOLIB_COVERAGE:-docker} == native ]]; then
 	if ! cargo llvm-cov --version >/dev/null 2>&1; then
-		echo "cargo-llvm-cov is not installed, see https://github.com/taiki-e/cargo-llvm-cov" >&2
+		echo "cargo-llvm-cov isn't installed, see https://github.com/taiki-e/cargo-llvm-cov" >&2
 		exit 1
 	fi
-	# Coverage needs the component llvm-tools, which rustup provides and some
-	# packaged toolchains lack.
+	# Coverage requires the llvm-tools component, which rustup provides but
+	# some packaged toolchains don't.
 	cargo=(cargo)
 	if command -v rustup >/dev/null; then
 		cargo=(rustup run stable cargo)
 	fi
-	echo "measuring the coverage of the changes against $base" >&2
-	# Test binaries of earlier builds would add their stale line counts to the
-	# report, so measure from a clean build directory.
+	echo "measuring coverage of the changes since $base" >&2
+	# Test binaries from earlier builds would add outdated line counts to the
+	# report, so start with a clean build directory.
 	rm -rf target/llvm-cov-target
 	"${cargo[@]}" llvm-cov --workspace --lcov --output-path target/lcov.info --quiet
 else
 	if ! docker info >/dev/null 2>&1; then
-		echo "Docker is not running; start it, or set DOCTOLIB_COVERAGE=native" >&2
+		echo "Docker isn't running: start it or set DOCTOLIB_COVERAGE=native" >&2
 		exit 1
 	fi
-	echo "measuring the coverage of the changes against $base on Linux" >&2
-	# The volumes keep the toolchain, cargo-llvm-cov and the build between
-	# runs. Every working tree has its own build volume, named after its
-	# directory, so runs in two worktrees at once do not remove each other's
-	# test binaries. Four jobs keep the linker within the memory of the
-	# Docker VM.
+	echo "measuring coverage of the changes since $base on Linux" >&2
+	# The volumes preserve the toolchain, cargo-llvm-cov and the build between
+	# runs. Each worktree has its own build volume, named after its directory,
+	# so that simultaneous runs don't delete each other's test binaries. Four
+	# jobs keep the linker within the Docker VM's memory.
 	tree=$(basename "$root" | tr -c 'A-Za-z0-9_.\n-' '-')
 	docker run --rm \
 		-v "$root:$root" -w "$root" \

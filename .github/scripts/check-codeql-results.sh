@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# Fails when a CodeQL analysis found an alert that has to block the merge: an
-# alert of severity "error", or a security alert of severity high or critical
-# (security-severity 7.0 or more). The analysis job itself succeeds whatever it
-# finds, so the required job only sees findings through this check.
+# Fails if a CodeQL analysis found an alert that must block the merge: any
+# alert with severity "error", and security alerts with severity high or
+# critical (security-severity 7.0 or higher). The analysis job itself always
+# succeeds, so the required job depends on this check to see any findings.
 #
-# With the ID of the uploaded results (SARIF_ID), it checks the open code
-# scanning alerts of the analysis on GitHub, so an alert dismissed there (for
-# example as "used in tests") no longer blocks. It only trusts the alerts once
-# GitHub has finished processing that upload, since the analyze step goes on
-# when processing takes too long. Without an upload, when the processing does
-# not complete, or when the alerts can't be read, it checks the SARIF files of
-# the analysis, where no alert is dismissed.
+# If SARIF_ID contains the ID of the uploaded results, the script checks the
+# open code scanning alerts on GitHub, so that alerts dismissed there (e.g. as
+# "used in tests") don't block the merge. It waits until GitHub has finished
+# processing the upload, because the analyze step continues if that takes too
+# long. If there is no upload, processing doesn't finish or the alerts can't be
+# read, it checks the SARIF files instead, which don't contain any dismissals.
 #
 # Usage: check-codeql-results.sh <directory with the SARIF files> <category>
 # Environment: SARIF_ID, GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF.
@@ -19,8 +18,8 @@ set -euo pipefail
 dir="${1:?usage: check-codeql-results.sh <sarif-directory> <category>}"
 category="${2:?usage: check-codeql-results.sh <sarif-directory> <category>}"
 
-# Waits until GitHub has processed the upload SARIF_ID; fails when the
-# processing fails or does not complete within five minutes.
+# Waits until GitHub has processed the upload SARIF_ID. Fails if processing
+# fails or takes longer than five minutes.
 upload_processed() {
 	local status
 	for _ in $(seq 30); do
@@ -34,11 +33,12 @@ upload_processed() {
 	return 1
 }
 
-# Prints the blocking open alerts of the category on the ref; fails when the
-# alerts can't be read.
+# Prints open alerts in this category that block the ref. Fails if the alerts
+# can't be read.
 blocking_alerts() {
 	local alerts
-	# The parameters go through -f, so gh encodes a ref like refs/heads/a&b.
+	# Pass the parameters with -f, so that gh encodes refs such as
+	# refs/heads/a&b.
 	alerts=$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/code-scanning/alerts" \
 		-f ref="$GITHUB_REF" -f state=open -f tool_name=CodeQL -F per_page=100) || return 1
 	jq -rs --arg category "$category" '
@@ -52,7 +52,7 @@ blocking_alerts() {
   ' <<<"$alerts"
 }
 
-# Prints the blocking results of the SARIF files.
+# Prints the blocking results from the SARIF files.
 blocking_results() {
 	shopt -s nullglob
 	local files=("$dir"/*.sarif)
@@ -60,8 +60,8 @@ blocking_results() {
 		echo "No SARIF file in $dir" >&2
 		return 1
 	fi
-	# A result has its own level or takes the default level of its rule. The
-	# rules are in the driver and in the extensions (query packs) of each run.
+	# Results without their own level use their rule's default level. Rules are
+	# defined in each run's driver and extensions (query packs).
 	jq -r '
     .runs[]
     | ([.tool.driver.rules[]?, .tool.extensions[]?.rules[]?]
@@ -79,7 +79,7 @@ blocking_results() {
 if [[ -n ${SARIF_ID:-} ]] && upload_processed && blocking=$(blocking_alerts); then
 	source="open alerts on GitHub"
 else
-	echo "Checking the SARIF files: the alerts of this analysis on GitHub can't be read."
+	echo "Can't read this analysis's alerts from GitHub, checking the SARIF files instead."
 	blocking=$(blocking_results)
 	source="results of the analysis"
 fi
@@ -87,7 +87,7 @@ fi
 if [[ -n $blocking ]]; then
 	echo "CodeQL found alerts that block the merge ($source):"
 	echo "$blocking"
-	echo "Fix them, or dismiss a false positive on GitHub with its reason."
+	echo "Fix them, or dismiss false positives on GitHub and give a reason."
 	exit 1
 fi
-echo "CodeQL found no alert that blocks the merge ($source)."
+echo "CodeQL found no alerts that block the merge ($source)."

@@ -1,7 +1,7 @@
 ---
-# First-party actions keep their version tags, everything else is pinned to a commit SHA.
-# The reusable workflow of boarding-gate is used by its major tag, so every
-# release reaches this repo without update PRs.
+# First-party actions use version tags, everything else is pinned to a commit
+# SHA. The boarding-gate workflow uses its major version tag, so that this
+# repository gets new releases without update pull requests.
 rules:
   unpinned-uses:
     config:

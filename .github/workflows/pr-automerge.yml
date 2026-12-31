@@ -2,7 +2,8 @@
 name: Automerge
 
 on:
-  # Doesn't check out or run code from the pull request, only waits for its checks and merges it.
+  # Never checks out or runs code from the pull request. Only waits for its
+  # checks and merges it.
   pull_request_target: # zizmor: ignore[dangerous-triggers]
     types: [labeled, synchronize]
 

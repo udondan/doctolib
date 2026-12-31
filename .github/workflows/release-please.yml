@@ -1,10 +1,10 @@
 ---
 name: Release Please
 
-# Opens the release pull request and, once it is merged, creates the tags and
-# draft releases. Releases in this repository are immutable once published, so
-# they start as drafts; the tags start the Publish workflow, which attaches
-# the binaries and publishes the releases.
+# Opens the release pull request. Once that is merged, creates the tags and
+# draft releases. Published releases in this repository are immutable, so they
+# start as drafts. The tags trigger the Publish workflow, which attaches the
+# binaries and publishes the releases.
 
 on:
   workflow_dispatch:
@@ -19,18 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # Runs with a personal token: tags created with the GITHUB_TOKEN would
-      # not start the Publish workflow, and commits pushed with it would not
-      # start the checks of the release pull request.
+      # Uses a personal token, because tags created with GITHUB_TOKEN don't
+      # trigger the Publish workflow and commits pushed with it don't trigger
+      # the checks on the release pull request.
       - id: release
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           token: ${{ secrets.OVERRIDE_TOKEN }}
 
-      # Release Please bumps the versions in the crate manifests only. The
-      # requirements in the root [workspace.dependencies] and Cargo.lock
-      # follow in a commit on the release pull request. Without a changed
-      # release pull request, the checkout of main provides the scripts.
+      # Release Please only bumps the versions in the crate manifests. The
+      # requirements in the root [workspace.dependencies] and Cargo.lock are
+      # updated in a separate commit on the release pull request. If that pull
+      # request hasn't changed, the scripts come from main.
       - uses: actions/checkout@v7
         with: # zizmor: ignore[artipacked] pushes to the release pull request
           ref: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName || github.ref_name }}
@@ -50,10 +50,10 @@ jobs:
             commit -m "chore: sync the workspace versions"
           git push
 
-      # Renovate updates the same dependency again and again between two
-      # releases, and Release Please lists every update. The notes and the
-      # changelogs below merge them into one entry with all pull requests.
-      # renovate.json keeps this pin up to date.
+      # Renovate may update the same dependency several times between releases,
+      # and Release Please lists each update. The following steps combine them
+      # into a single entry that links to all pull requests. renovate.json
+      # keeps this version up to date.
       - uses: actions/checkout@v7
         with:
           repository: udondan/release-please-dedupe-changelog
@@ -61,9 +61,9 @@ jobs:
           path: .release-please-dedupe-changelog
           persist-credentials: false
 
-      # Release Please lists a commit under every crate whose files it
-      # changes. A commit with a crate as scope, like "feat(doctolib-core): …",
-      # belongs to the notes of that crate only.
+      # Release Please lists a commit for every crate it touches. If the scope
+      # is a crate, as in "feat(doctolib-core): ...", keep it in that crate's
+      # notes only.
       - if: steps.release.outputs.pr
         name: Keep scoped entries in the changelog of their crate
         run: |
@@ -83,11 +83,11 @@ jobs:
             commit -m "chore: keep scoped entries in the changelog of their crate"
           git push
 
-      # The same for the body of the release pull request, which becomes the
-      # notes of the releases. With several components, Release Please also
-      # titles the pull request "chore: release main"; name the planned
-      # versions instead. The pull request is found by its label, because
-      # Release Please reports it in its outputs only when it changed it.
+      # Do the same for the body of the release pull request, which becomes the
+      # release notes. With several components, Release Please uses the title
+      # "chore: release main", so replace it with one that includes the planned
+      # versions. The pull request is found by its label, because Release
+      # Please only includes it in its outputs if it changed.
       - name: Name the versions in the title and scope the notes
         env:
           GH_TOKEN: ${{ secrets.OVERRIDE_TOKEN }}
