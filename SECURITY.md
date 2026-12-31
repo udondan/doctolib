@@ -9,10 +9,10 @@ instead of opening a public issue.
 ## Signing in
 
 You can search without an account, in which case no cookies are sent. Once you're signed
-in, all requests to doctolib.de use your session, so Doctolib can link your searches to
+in to a country's site, all requests to it use your session, so Doctolib can link your searches to
 your account. To avoid that, sign out or set `DOCTOLIB_NO_KEYCHAIN=1`, and unset
-`DOCTOLIB_SESSION` and `DOCTOLIB_SESSION_FILE` if you use them. Your sign-in is never used for doctolib.fr or
-doctolib.it, even if you search there.
+`DOCTOLIB_SESSION` and `DOCTOLIB_SESSION_FILE` if you use them. Each site has its own sign-in,
+which is never sent to the others.
 
 `doctolib login` stores a single cookie, `KEYCLOAK_IDENTITY`. Treat it like a password,
 because it gives access to your Doctolib account.
@@ -34,7 +34,7 @@ How `doctolib` gets this cookie depends on your system:
 
 - With `doctolib login`, you sign in on Doctolib's own page, in a window based on the system's web
   engine. `doctolib` fills in the email, password and code you entered in the terminal,
-  and only does so on doctolib.de's sign-in page. It doesn't read what you type into the
+  and only does so on the sign-in page of the Doctolib site you chose. It doesn't read what you type into the
   window. The window is private, like a private tab in a browser. On Windows, its web
   engine still needs a temporary directory, which `doctolib` deletes when the window
   closes.

@@ -6,7 +6,7 @@
 
 use super::Text;
 
-pub(super) const TEXTS: [Text; 121] = [
+pub(super) const TEXTS: [Text; 122] = [
     Text {
         en: "A note to remind you why",
         de: "Eine Notiz, damit Sie sich an den Grund erinnern",
@@ -506,10 +506,10 @@ pub(super) const TEXTS: [Text; 121] = [
         it: "Cerca professionisti e studi",
     },
     Text {
-        en: "Searches Doctolib in Germany, France and Italy without an account. To manage your own appointments, sign in with your German account. All running instances share a limit of 1 request per second, 600 per hour and 2,000 per day",
-        de: "Durchsucht Doctolib in Deutschland, Frankreich und Italien ohne Konto. Um eigene Termine zu verwalten, melden Sie sich mit Ihrem deutschen Konto an. Für alle laufenden Instanzen zusammen gilt ein Limit von 1 Anfrage pro Sekunde, 600 pro Stunde und 2.000 pro Tag",
-        fr: "Recherche sur Doctolib en Allemagne, en France et en Italie, sans compte. Pour gérer vos propres rendez-vous, connectez-vous avec votre compte allemand. Toutes les instances en cours partagent une limite de 1 requête par seconde, 600 par heure et 2 000 par jour",
-        it: "Cerca su Doctolib in Germania, Francia e Italia senza un account. Per gestire i tuoi appuntamenti, accedi con il tuo account tedesco. Tutte le istanze in esecuzione condividono un limite di 1 richiesta al secondo, 600 all'ora e 2.000 al giorno",
+        en: "Searches Doctolib in Germany, France and Italy without an account. To manage your own appointments, sign in to your account. All running instances share a limit of 1 request per second, 600 per hour and 2,000 per day",
+        de: "Durchsucht Doctolib in Deutschland, Frankreich und Italien ohne Konto. Um eigene Termine zu verwalten, melden Sie sich bei Ihrem Konto an. Für alle laufenden Instanzen zusammen gilt ein Limit von 1 Anfrage pro Sekunde, 600 pro Stunde und 2.000 pro Tag",
+        fr: "Recherche sur Doctolib en Allemagne, en France et en Italie, sans compte. Pour gérer vos propres rendez-vous, connectez-vous à votre compte. Toutes les instances en cours partagent une limite de 1 requête par seconde, 600 par heure et 2 000 par jour",
+        it: "Cerca su Doctolib in Germania, Francia e Italia senza un account. Per gestire i tuoi appuntamenti, accedi al tuo account. Tutte le istanze in esecuzione condividono un limite di 1 richiesta al secondo, 600 all'ora e 2.000 al giorno",
     },
     Text {
         en: "Settings are defaults for all commands and the MCP server: country, insurance (public or private), languages (e.g. en,tr), location, radius (in km), after and before (e.g. 17:00), weekdays (e.g. mon,fri), sectors (🇫🇷 only), lang (en, de, fr or it) and output (text, json or yaml)",
@@ -566,10 +566,10 @@ pub(super) const TEXTS: [Text; 121] = [
         it: "Senza un URL, mostra la tua lista dei bloccati. È salvata sul tuo computer, accanto alle impostazioni",
     },
     Text {
-        en: "Sign in to your Doctolib account (🇩🇪 only)",
-        de: "Bei Ihrem Doctolib-Konto anmelden (nur 🇩🇪)",
-        fr: "Se connecter à votre compte Doctolib (🇩🇪 uniquement)",
-        it: "Accedi al tuo account Doctolib (solo 🇩🇪)",
+        en: "Sign in to your Doctolib account",
+        de: "Bei Ihrem Doctolib-Konto anmelden",
+        fr: "Se connecter à votre compte Doctolib",
+        it: "Accedi al tuo account Doctolib",
     },
     Text {
         en: "Sign in without a terminal, for AI agents. Uses your saved credentials. Enable it with `doctolib config set agent_login on`",
@@ -704,10 +704,16 @@ pub(super) const TEXTS: [Text; 121] = [
         it: "Usa i loro nomi con `book --for` e `appointments --for`",
     },
     Text {
-        en: "While you're signed in, searches in Germany use your session too, so Doctolib can link them to your account",
-        de: "Solange Sie angemeldet sind, laufen auch Suchen in Deutschland über Ihre Sitzung. Doctolib kann sie daher Ihrem Konto zuordnen",
-        fr: "Tant que vous êtes connecté, les recherches en Allemagne utilisent aussi votre session. Doctolib peut donc les associer à votre compte",
-        it: "Finché hai effettuato l'accesso, anche le ricerche in Germania usano la tua sessione. Doctolib può quindi collegarle al tuo account",
+        en: "Each country's site has its own sign-in, for the same account. Use `--country fr` or `--country it` for the others",
+        de: "Die Website jedes Landes hat eine eigene Anmeldung für dasselbe Konto. Für die anderen verwenden Sie `--country fr` oder `--country it`",
+        fr: "Le site de chaque pays a sa propre connexion, pour le même compte. Pour les autres, utilisez `--country fr` ou `--country it`",
+        it: "Il sito di ogni paese ha un accesso separato per lo stesso account. Per gli altri usa `--country fr` o `--country it`",
+    },
+    Text {
+        en: "While you're signed in, searches on that site use your session too, so Doctolib can link them to your account",
+        de: "Solange Sie angemeldet sind, laufen auch Suchen auf dieser Website über Ihre Sitzung. Doctolib kann sie daher Ihrem Konto zuordnen",
+        fr: "Tant que vous êtes connecté, les recherches sur ce site utilisent aussi votre session. Doctolib peut donc les associer à votre compte",
+        it: "Finché hai effettuato l'accesso, anche le ricerche su quel sito usano la tua sessione. Doctolib può quindi collegarle al tuo account",
     },
     Text {
         en: "With `-o ics`, export only the times, for calendars other people can see",

@@ -14,7 +14,7 @@
   // Pick this button, because the other one creates a new account.
   const choice = [...document.querySelectorAll("button")]
     .filter(usable)
-    .filter((e) => /^(einloggen|anmelden|log ?in|sign in)$/i.test(e.textContent.trim()))
+    .filter((e) => /^(einloggen|anmelden|log ?in|sign in|accedi|entra|se connecter|connexion)$/i.test(e.textContent.trim()))
     .pop();
 
   if (step === "choice") {

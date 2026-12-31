@@ -70,7 +70,9 @@ async fn respond(state: Shared, request: Request) -> Response {
         "/account/master_patients.json"
         | "/account/documents.json"
         | "/account/appointments.json" => StatusCode::UNAUTHORIZED.into_response(),
-        "/auth/patient_de" => Redirect::to(&format!("{REALM}renew")).into_response(),
+        "/auth/patient_de" | "/auth/patient_it" => {
+            Redirect::to(&format!("{REALM}renew")).into_response()
+        }
         "/authn/start" if state.puzzles => {
             Html("<input value='made up'><button>Are you sure?</button>").into_response()
         }

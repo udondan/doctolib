@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::Context as _;
-use doctolib_core::{Credentials, Lang};
+use doctolib_core::{Country, Credentials, Lang};
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -113,9 +113,14 @@ impl Drop for Screen {
 }
 
 /// Starts the process that opens the window on the screen.
-fn open(screen: &Screen, scratch: &Path, with: Option<&Credentials>) -> anyhow::Result<Child> {
+fn open(
+    country: Country,
+    screen: &Screen,
+    scratch: &Path,
+    with: Option<&Credentials>,
+) -> anyhow::Result<Child> {
     let window = Command::new(std::env::current_exe()?)
-        .args(["--country", "de", "login", "--window"])
+        .args(["--country", country.code(), "login", "--window"])
         .env("DISPLAY", &screen.display)
         .env("XAUTHORITY", scratch.join("key"))
         .env(ENV_HIDDEN, "1")
@@ -142,7 +147,7 @@ fn open(screen: &Screen, scratch: &Path, with: Option<&Credentials>) -> anyhow::
 
 /// Opens the window on a virtual screen and waits until it's done. Stops both
 /// if this process is asked to quit.
-pub(super) async fn run(with: Option<&Credentials>) -> anyhow::Result<()> {
+pub(super) async fn run(country: Country, with: Option<&Credentials>) -> anyhow::Result<()> {
     let mut random = [0; 32];
     File::open("/dev/urandom")?.read_exact(&mut random)?;
     let (key_bytes, name) = random.split_at(16);
@@ -160,7 +165,7 @@ pub(super) async fn run(with: Option<&Credentials>) -> anyhow::Result<()> {
         signal(SignalKind::interrupt())?,
     );
     let screen = Screen::start(&key).with_context(|| format!("can't start {SERVER}"))?;
-    let mut window = open(&screen, &scratch.0, with)?;
+    let mut window = open(country, &screen, &scratch.0, with)?;
     tokio::select! {
         done = window.wait() => anyhow::ensure!(done?.success(), "the window quit unexpectedly"),
         _ = end.recv() => window.kill().await?,

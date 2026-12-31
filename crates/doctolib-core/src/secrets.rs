@@ -12,7 +12,7 @@ use std::sync::Arc;
 use keyring_core::{CredentialStore, Entry};
 use secrecy::{ExposeSecret as _, SecretString};
 
-use crate::Error;
+use crate::{Country, Error};
 use file::{CredentialFiles, SessionFile};
 
 pub use file::{ENV_EMAIL_FILE, ENV_PASSWORD_FILE, ENV_SESSION_FILE};
@@ -58,6 +58,8 @@ pub struct Keychain {
     store: Store,
     /// Files with the email and password. They take precedence.
     given: Option<CredentialFiles>,
+    /// Each country's site has its own sign-in.
+    country: Country,
 }
 
 #[derive(Clone)]
@@ -88,6 +90,7 @@ impl Keychain {
         Self {
             store: Store::System(store),
             given: None,
+            country: Country::default(),
         }
     }
 
@@ -99,7 +102,28 @@ impl Keychain {
             None => Store::System(platform::open(env)?),
         };
         let given = CredentialFiles::from_env(env);
-        Ok(Self { store, given })
+        Ok(Self {
+            store,
+            given,
+            country: Country::default(),
+        })
+    }
+
+    /// The same keychain for the sign-in on another country's site. The email
+    /// and password are the same everywhere.
+    #[must_use]
+    pub fn for_country(mut self, country: Country) -> Self {
+        self.country = country;
+        self
+    }
+
+    /// Name of an entry. Those for Germany have no suffix, because they came
+    /// first.
+    fn name(&self, account: &str) -> String {
+        if account == CREDENTIALS || self.country == Country::Germany {
+            return account.to_owned();
+        }
+        format!("{account}-{}", self.country.code())
     }
 
     /// Whether this is a file, not the system keychain.
@@ -125,9 +149,9 @@ impl Keychain {
     fn read(&self, account: &str) -> Result<Option<SecretString>, Error> {
         let store = match &self.store {
             Store::System(store) => store,
-            Store::File(file) => return file.read(account),
+            Store::File(file) => return file.read(&self.name(account)),
         };
-        let entry = entry(store, account)?;
+        let entry = entry(store, &self.name(account))?;
         let found = if account == DEVICE {
             let text = |bytes| {
                 let text = String::from_utf8(bytes);
@@ -149,19 +173,19 @@ impl Keychain {
             // Windows stores passwords as UTF-16 and limits entries to 2560
             // bytes, which the many cookies would exceed.
             Store::System(store) if account == DEVICE => {
-                Ok(entry(store, account)?.set_secret(secret.as_bytes())?)
+                Ok(entry(store, &self.name(account))?.set_secret(secret.as_bytes())?)
             }
-            Store::System(store) => Ok(entry(store, account)?.set_password(secret)?),
-            Store::File(file) => file.replace(account, Some(secret)).map(drop),
+            Store::System(store) => Ok(entry(store, &self.name(account))?.set_password(secret)?),
+            Store::File(file) => file.replace(&self.name(account), Some(secret)).map(drop),
         }
     }
 
     fn remove(&self, account: &str) -> Result<bool, Error> {
         let store = match &self.store {
             Store::System(store) => store,
-            Store::File(file) => return file.replace(account, None),
+            Store::File(file) => return file.replace(&self.name(account), None),
         };
-        match entry(store, account)?.delete_credential() {
+        match entry(store, &self.name(account))?.delete_credential() {
             Ok(()) => Ok(true),
             Err(keyring_core::Error::NoEntry) => Ok(false),
             Err(error) => Err(error.into()),
@@ -258,6 +282,26 @@ mod tests {
         assert!(!keychain.delete().unwrap());
         assert!(keychain.delete_credentials().unwrap());
         assert!(!keychain.delete_credentials().unwrap());
+    }
+
+    #[test]
+    fn stores_a_sign_in_for_each_country() {
+        let store: Arc<CredentialStore> = mock::Store::new().unwrap();
+        let german = Keychain::with_store(store);
+        let italian = german.clone().for_country(Country::Italy);
+        german.set(&"de".into()).unwrap();
+        assert!(italian.get().unwrap().is_none());
+        italian.set(&"it".into()).unwrap();
+        italian.set_device("a=b").unwrap();
+        assert_eq!(german.get().unwrap().unwrap().expose_secret(), "de");
+        assert!(german.device().unwrap().is_none());
+        assert_eq!(italian.device().unwrap().unwrap(), "a=b");
+        // The account itself is the same.
+        let with = Credentials::new("a@example.org".to_owned(), String::new());
+        german.set_credentials(&with).unwrap();
+        assert!(italian.credentials().unwrap().is_some());
+        assert!(italian.delete().unwrap());
+        assert!(german.get().unwrap().is_some());
     }
 
     #[test]

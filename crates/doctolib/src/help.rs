@@ -25,6 +25,47 @@ struct Text {
     it: &'static str,
 }
 
+/// The arguments as text. Paths don't have to be valid UTF-8.
+pub(crate) fn arguments() -> impl Iterator<Item = String> {
+    let args = std::env::args_os().skip(1);
+    args.map(|arg| arg.to_string_lossy().into_owned())
+}
+
+/// The value of an option, before the options are parsed.
+fn option(args: &[String], name: &str) -> Option<String> {
+    let pairs = args.iter().zip(args.iter().skip(1));
+    let mut separate = pairs.filter(|(arg, _)| *arg == name);
+    let joined = |arg: &String| Some(arg.strip_prefix(name)?.strip_prefix('=')?.to_owned());
+    let value = separate.next().map(|(_, value)| value.clone());
+    value.or_else(|| args.iter().find_map(joined))
+}
+
+fn settings(args: &[String], env: &impl Fn(&str) -> Option<String>) -> Settings {
+    if args.iter().any(|arg| arg == "--no-config") {
+        return Settings::default();
+    }
+    Settings::load(env).unwrap_or_default()
+}
+
+/// The country that the arguments select.
+fn chosen_country(
+    args: &[String],
+    env: &impl Fn(&str) -> Option<String>,
+    settings: &Settings,
+) -> Country {
+    let country = option(args, "--country").or_else(|| env("DOCTOLIB_COUNTRY"));
+    let country = country.and_then(|code| Country::from_code(&code));
+    let own = args.iter().find_map(|arg| Country::of_url(arg));
+    settings.country(own.or(country))
+}
+
+/// The country to use in the help, which is created before the options are
+/// parsed.
+pub(crate) fn country(env: &impl Fn(&str) -> Option<String>) -> Country {
+    let args: Vec<String> = arguments().collect();
+    chosen_country(&args, env, &settings(&args, env))
+}
+
 /// Finds out which language to use before the options are parsed, because
 /// parsing them may already print something.
 pub(crate) fn language(
@@ -32,27 +73,13 @@ pub(crate) fn language(
     env: &impl Fn(&str) -> Option<String>,
 ) -> Lang {
     let args: Vec<String> = args.take_while(|arg| arg != "--").collect();
-    let option = |name: &str| {
-        let pairs = args.iter().zip(args.iter().skip(1));
-        let mut separate = pairs.filter(|(arg, _)| *arg == name);
-        let joined = |arg: &String| Some(arg.strip_prefix(name)?.strip_prefix('=')?.to_owned());
-        let value = separate.next().map(|(_, value)| value.clone());
-        value.or_else(|| args.iter().find_map(joined))
-    };
-    let settings = if args.iter().any(|arg| arg == "--no-config") {
-        Settings::default()
-    } else {
-        Settings::load(env).unwrap_or_default()
-    };
-    let lang = option("--lang").or_else(|| env(ENV_LANG));
+    let settings = settings(&args, env);
+    let lang = option(&args, "--lang").or_else(|| env(ENV_LANG));
     let lang = lang.and_then(|code| Lang::from_code(&code));
     if let Some(lang) = lang.or(settings.lang) {
         return lang;
     }
-    let country = option("--country").or_else(|| env("DOCTOLIB_COUNTRY"));
-    let country = country.and_then(|code| Country::from_code(&code));
-    let own = args.iter().find_map(|arg| Country::of_url(arg));
-    settings.country(own.or(country)).into()
+    chosen_country(&args, env, &settings).into()
 }
 
 /// Translates a help text paragraph by paragraph.

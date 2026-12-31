@@ -85,7 +85,9 @@ pub(super) fn report_refusals(view: &WebView, base_url: &str, events: &EventLoop
             resource.connect_finished(move |resource| {
                 let status = resource.response().map(|response| response.status_code());
                 let url = resource.uri().unwrap_or_default();
-                tracing::debug!(status, url = place(&url), "response");
+                // Leave out images that are part of the page.
+                let url_shown = Some(place(&url)).filter(|url| url.starts_with("http"));
+                tracing::debug!(status, url = url_shown, "response");
                 if matches!(status, Some(403 | 429))
                     && ours.iter().any(|ours| url.starts_with(ours))
                 {

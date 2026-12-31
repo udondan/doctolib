@@ -25,9 +25,9 @@ terminal, or let an AI agent do it for you via MCP.
   appointment type and the times that suit you.
 - **No account needed.** Search in Germany, France and Italy without signing in.
 - **Get in on cancellations.** Save a search and see only what's new since your last check.
-- **Manage your own appointments** 🇩🇪. View, book and cancel them for yourself and your family,
+- **Manage your own appointments.** View, book 🇩🇪 and cancel 🇩🇪 them for yourself and your family,
   and export them to your calendar.
-- **Download your documents** 🇩🇪, such as prescriptions and invoices.
+- **Download your documents**, such as prescriptions and invoices.
 - **Made for agents and scripts.** The MCP server has 19 tools, and every command can print
   JSON. Agents can only book appointments or read documents if you allow it.
 
@@ -135,10 +135,10 @@ site you search. The examples are in English; to get the same output, run `docto
 | [`watch`](#saved-searches) | Save searches and check them for new appointments |
 | [`block`, `unblock`](#blocklist) | Hide profiles from search results |
 | [`config`](#settings) | Save defaults such as your location and insurance |
-| [`login`, `logout`](#sign-in) | Sign in to your account 🇩🇪 |
-| [`appointments`](#appointments), [`people`](#people) | List your appointments, and the people in your account 🇩🇪 |
+| [`login`, `logout`](#sign-in) | Sign in to your account |
+| [`appointments`](#appointments), [`people`](#people) | List your appointments, and the people in your account |
 | [`book`, `cancel`](#book-and-cancel) | Book and cancel appointments 🇩🇪 |
-| [`documents`](#documents) | List and download your documents 🇩🇪 |
+| [`documents`](#documents) | List and download your documents |
 | [`mcp`](#mcp-server) | Start the MCP server |
 | [`completion`](#shell-completion) | Set up shell completion |
 
@@ -493,7 +493,11 @@ Your sign-in is stored in the system keychain. It's only kept in a file if you
 
 ## Your account
 
-🇩🇪 These commands require a German Doctolib account.
+These commands require a Doctolib account. Booking and canceling only work in Germany 🇩🇪.
+
+Your account works on all three sites, but you sign in to each one separately. By default, `doctolib`
+uses the site of your `country` setting. For another one, add e.g. `--country it` to `login` and the
+commands below. Upcoming appointments are the same on every site, so to list them, one sign-in is enough.
 
 ### Sign in
 
@@ -531,9 +535,9 @@ sign-in is protected.
 
 #### Searching while signed in
 
-Once you're signed in, all requests to doctolib.de use your session, including searches. Practices may
-offer more to patients they know. It also means that Doctolib can link your searches to your account.
-Searches in France and Italy are always anonymous.
+Once you're signed in to a country's site, all requests to it use your session, including searches.
+Practices may offer more to patients they know. It also means that Doctolib can link your searches to
+your account. Searches on sites you haven't signed in to are anonymous.
 
 If your session has expired, searches still work, but anonymously. To search anonymously without signing
 out, set `DOCTOLIB_NO_KEYCHAIN=1`. If you use `DOCTOLIB_SESSION` or `DOCTOLIB_SESSION_FILE`, unset it.

@@ -45,7 +45,7 @@ use crate::watch::What;
 /// Unofficial CLI and MCP server for Doctolib.
 ///
 /// Searches Doctolib in Germany, France and Italy without an account. To
-/// manage your own appointments, sign in with your German account. All running
+/// manage your own appointments, sign in to your account. All running
 /// instances share a limit of 1 request per second, 600 per hour and 2,000 per
 /// day.
 #[derive(Debug, Parser)]
@@ -217,16 +217,19 @@ enum Command {
     ///
     /// Shows the appointment and asks you to confirm.
     Cancel(CancelArgs),
-    /// Sign in to your Doctolib account (🇩🇪 only).
+    /// Sign in to your Doctolib account.
     ///
     /// This opens Doctolib's sign-in page in a small window. With `--from
     /// firefox`, it uses your Firefox session. If you pipe something in, or if
     /// no window can be opened, it reads a browser cookie from stdin. Your
     /// sign-in is stored in the system keychain.
     ///
-    /// While you're signed in, searches in Germany use your session too, so
+    /// Each country's site has its own sign-in, for the same account. Use
+    /// `--country fr` or `--country it` for the others.
+    ///
+    /// While you're signed in, searches on that site use your session too, so
     /// Doctolib can link them to your account.
-    #[command(after_help = account::how())]
+    #[command(after_help = account::how(help::country(&env)))]
     Login(LoginArgs),
     /// Sign out of doctolib. Your browser stays signed in.
     Logout {
@@ -798,10 +801,7 @@ impl From<Insurance> for doctolib_core::Insurance {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    // Paths don't have to be valid UTF-8.
-    let args = std::env::args_os().skip(1);
-    let args = args.map(|arg| arg.to_string_lossy().into_owned());
-    help::language(args, &env).set();
+    help::language(help::arguments(), &env).set();
     completion::complete(|| help::texts(Cli::command()));
     let cli: Cli = help::parse();
     if let Some(lang) = cli.global.lang {
@@ -850,15 +850,11 @@ fn config(country: Country) -> Config {
     Config::new(country, &env)
 }
 
-/// Client for a country. In Germany, it uses the user's session if they are
-/// signed in.
+/// Client for a country. Uses the user's session if they are signed in there.
 async fn client(country: Country) -> anyhow::Result<Client> {
     let config = config(country);
     let client = Client::new(&config)?;
-    if country != Country::Germany {
-        return Ok(client);
-    }
-    let account = Account::new(&client, &config, Login::from_env(&env))?;
+    let account = Account::new(&client, &config, Login::from_env(&env, country))?;
     let reader = account.reader(&client).await?;
     // Keep quiet in cron jobs, which would send an email.
     let expired = matches!(reader, Reader::Expired(_)) && io::stderr().is_terminal();
@@ -878,33 +874,24 @@ async fn client_of(url: &str, country: Country) -> anyhow::Result<Client> {
     client(Country::of_url(url).unwrap_or(country)).await
 }
 
-/// Configuration for the user's account, which only exists in Germany.
-fn account_config(country: Country) -> anyhow::Result<Config> {
-    if country != Country::Germany {
-        let message = tr!(
-            en: "signing in is only supported for Germany (`--country de`)",
-            de: "Anmelden können Sie sich nur für Deutschland (`--country de`)",
-            fr: "la connexion n'est possible que pour l'Allemagne (`--country de`)",
-            it: "l'accesso è possibile solo per la Germania (`--country de`)",
-        );
-        return Err(Error::InvalidInput(message).into());
-    }
-    Ok(config(country))
+/// The keychain with the sign-in for a country's site.
+fn keychain(country: Country) -> Result<Keychain, Error> {
+    Keychain::open(&env).map(|keychain| keychain.for_country(country))
 }
 
 /// The user's account and a matching client.
 fn account(country: Country) -> anyhow::Result<(Client, Account)> {
-    let config = account_config(country)?;
+    let config = config(country);
     let client = Client::new(&config)?;
-    let account = Account::new(&client, &config, Login::from_env(&env))?;
+    let account = Account::new(&client, &config, Login::from_env(&env, country))?;
     Ok((client, account))
 }
 
 async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Result<()> {
     let out = &mut io::stdout();
-    let config = account_config(country)?;
+    let config = config(country);
     if args.agent || args.code.is_some() {
-        let result = agent::sign_in(&env, args.code, Some(Lang::current())).await?;
+        let result = agent::sign_in(&env, country, args.code, Some(Lang::current())).await?;
         return output::show(&result, format, out, text::signed_in);
     }
     if args.window {
@@ -914,16 +901,16 @@ async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Res
         if with.is_none() {
             agent::allowed(&env, settings::AGENT_LOGIN)?;
         }
-        return window::serve(&config, Keychain::open(&env), with).await;
+        return window::serve(&config, keychain(country), with).await;
     }
     if let Some(Browser::Firefox) = args.from {
-        let cookie = firefox::sign_in(&env)?;
-        return account::login(&config, Keychain::open(&env), &cookie, format, out).await;
+        let cookie = firefox::sign_in(&env, country)?;
+        return account::login(&config, keychain(country), &cookie, format, out).await;
     }
-    let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
+    let (keychain, terminal) = (keychain(country), io::stdin().is_terminal());
     let window = terminal && window::check(&env).is_ok();
     if window && window::screenless(&env) {
-        let result = agent::from_terminal().await?;
+        let result = agent::from_terminal(country).await?;
         return output::show(&result, format, out, text::signed_in);
     }
     if let Ok(keychain) = &keychain
@@ -932,7 +919,7 @@ async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Res
         let cookie = window::sign_in(&config.base_url, keychain).await?;
         return account::login(&config, Ok(keychain.clone()), &cookie, format, out).await;
     }
-    let text = account::input(terminal, io::stdin())?;
+    let text = account::input(country, terminal, io::stdin())?;
     account::login(&config, keychain, &text, format, out).await
 }
 
@@ -942,7 +929,7 @@ async fn appointments(
     country: Country,
 ) -> anyhow::Result<Appointments> {
     let run = async || Ok(account(country)?.1.appointments(past).await?);
-    let mut result = signed_in(run).await?;
+    let mut result = signed_in(country, run).await?;
     if let Some(person) = person {
         result = result.only_for(person)?;
     }
@@ -952,7 +939,7 @@ async fn appointments(
 /// Lists the people in the account.
 async fn people(country: Country, format: Format) -> anyhow::Result<()> {
     let run = async || Ok(account(country)?.1.people().await?);
-    let found = signed_in(run).await?;
+    let found = signed_in(country, run).await?;
     output::show(&found, format, &mut io::stdout(), text::people)
 }
 
@@ -968,7 +955,12 @@ async fn documents(args: DocumentsArgs, country: Country, format: Format) -> any
     else {
         let filter = args.filter.into();
         let run = async || Ok(account(country)?.1.documents(&filter).await?);
-        return output::show(&signed_in(run).await?, format, out, text::documents);
+        return output::show(
+            &signed_in(country, run).await?,
+            format,
+            out,
+            text::documents,
+        );
     };
     let filter = DocumentFilter::from(filter);
     if ids.is_empty() && filter.is_empty() && !all {
@@ -988,7 +980,12 @@ async fn documents(args: DocumentsArgs, country: Country, format: Format) -> any
         }
         Ok(documents::save(&account, &found, &to).await?)
     };
-    output::show(&signed_in(run).await?, format, out, text::saved_files)
+    output::show(
+        &signed_in(country, run).await?,
+        format,
+        out,
+        text::saved_files,
+    )
 }
 
 /// Prints appointments in any format, including iCalendar.
@@ -1010,7 +1007,10 @@ fn show_own(list: &Appointments, times_only: bool, format: Format) -> anyhow::Re
 /// signs in and runs the command again. That's safe, because nothing can have
 /// changed without a session. `run` must open the account itself, since an
 /// account that's already open keeps the expired session.
-async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+async fn signed_in<T>(
+    country: Country,
+    run: impl AsyncFn() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let error = match run().await {
         Err(error) => error,
         done => return done,
@@ -1021,7 +1021,7 @@ async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Resul
     let there = io::stdin().is_terminal() && io::stderr().is_terminal();
     let given = env(doctolib_core::account::ENV_SESSION).is_some_and(|given| !given.is_empty());
     if !there || given || window::check(&env).is_err() {
-        agent::renew(&env).await?;
+        agent::renew(&env, country).await?;
         return run().await;
     }
     let text = tr!(
@@ -1032,12 +1032,12 @@ async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Resul
     );
     if window::screenless(&env) {
         eprintln!("\n{text}");
-        agent::from_terminal().await?;
+        agent::from_terminal(country).await?;
         return run().await;
     }
-    let keychain = Keychain::open(&env).map_err(|_| error)?;
+    let keychain = keychain(country).map_err(|_| error)?;
     eprintln!("\n{text}");
-    let config = account_config(Country::Germany)?;
+    let config = config(country);
     let cookie = window::sign_in(&config.base_url, &keychain).await?;
     Account::login(&Client::new(&config)?, &config, &keychain, &cookie).await?;
     pause::clear();
@@ -1064,7 +1064,7 @@ async fn book(args: BookArgs, context: &Context, format: Format) -> anyhow::Resu
         let (client, account) = account(country)?;
         booking::book(&account, &client, &order, args.yes).await
     };
-    let booked = signed_in(run).await?;
+    let booked = signed_in(country, run).await?;
     let Some(booked) = booked else {
         // A pending prompt may still be waiting for input.
         std::process::exit(1);
@@ -1082,7 +1082,7 @@ async fn cancel(args: CancelArgs, country: Country, format: Format) -> anyhow::R
         let (_, account) = account(country)?;
         booking::cancel(&account, which, reason, message, args.yes).await
     };
-    let canceled = signed_in(run).await?;
+    let canceled = signed_in(country, run).await?;
     let Some(canceled) = canceled else {
         std::process::exit(1);
     };
@@ -1106,11 +1106,14 @@ fn showable(command: &Command, format: Format) -> Result<(), Error> {
 
 /// Runs the MCP server.
 async fn serve(context: Context) -> anyhow::Result<()> {
-    // Accounts are always German, regardless of the country being searched.
-    let config = config(Country::Germany);
-    let german = Client::new(&config)?;
-    let account = Account::new(&german, &config, Login::from_env(&env))?;
-    mcp::serve(german, account, context).await
+    let client = Client::new(&config(Country::default()))?;
+    let accounts = Country::ALL.map(|country| {
+        let client = client.for_country(country)?;
+        let login = Login::from_env(&env, country);
+        Ok((country, Account::new(&client, &config(country), login)?))
+    });
+    let accounts = accounts.into_iter().collect::<Result<_, Error>>()?;
+    mcp::serve(client, accounts, context).await
 }
 
 /// Finds the earliest appointments near a location.
@@ -1208,7 +1211,7 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         Command::Documents(args) => documents(args, country, format).await,
         Command::Login(args) => login(args, country, format).await,
         Command::Logout { all } => {
-            account::logout(&config(country), Keychain::open(&env), all, format, out)
+            account::logout(&config(country), keychain(country), all, format, out)
         }
         Command::Book(args) => book(args, &context, format).await,
         Command::Cancel(args) => cancel(args, country, format).await,

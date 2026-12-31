@@ -46,7 +46,7 @@ fn redirect(to: &str, cookies: &[&str]) -> Response {
 fn doctolib(parts: &Parts, _: &str) -> Response {
     let sent = cookies(parts);
     match parts.uri.path() {
-        "/auth/patient_de" => redirect(
+        "/auth/patient_de" | "/auth/patient_it" => redirect(
             &format!("{REALM}?state=1"),
             &["_doctolib_session=a; Path=/"],
         ),
@@ -223,6 +223,39 @@ async fn starts_a_new_session_when_doctolib_ends_it() {
     let starts = paths(&server);
     let starts = starts.iter().filter(|path| *path == "/auth/patient_de");
     assert_eq!(starts.count(), 2);
+}
+
+#[tokio::test]
+async fn signs_in_on_another_countrys_site() {
+    let mut server = Server::start(doctolib).await;
+    server.config.country = Country::Italy;
+    let account = account(&server, Login::Given(token("good", LATER).into()));
+    let found = account.appointments(false).await.unwrap();
+    assert_ne!(found.confirmed.len(), 0);
+    assert!(paths(&server).contains(&"/auth/patient_it".to_owned()));
+    let reader = account.reader(&server.client()).await.unwrap().client();
+    assert!(reader.is_signed_in());
+    let german = reader.for_country(Country::Germany).unwrap();
+    assert!(!german.is_signed_in());
+
+    // It never gets a cookie from another site.
+    let before = server.count();
+    let claims = r#"{"iss":"https://www.doctolib.de/authn/x"}"#;
+    let foreign = format!("eyJ.{}.good", BASE64_URL_SAFE_NO_PAD.encode(claims));
+    let given = self::account(&server, Login::Given(foreign.clone().into()));
+    let error = given.appointments(false).await.unwrap_err();
+    assert_eq!(error.status(), "login_required");
+    let (client, keychain) = (server.client(), mock_keychain());
+    let login = Account::login(&client, &server.config, &keychain, &foreign);
+    let error = login.await.unwrap_err();
+    assert_eq!(error.status(), "invalid_input");
+    assert_eq!(server.count(), before);
+
+    // Changes are only supported in Germany.
+    let before = server.count();
+    let error = account.cancel("a-1", "cannot_attend", "").await;
+    assert_eq!(error.unwrap_err().status(), "invalid_input");
+    assert_eq!(server.count(), before);
 }
 
 #[tokio::test]

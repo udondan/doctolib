@@ -6,7 +6,7 @@ use serde_json::json;
 use super::{LOOKS, choose_time, coming, unless_unsent};
 use crate::http::Reply;
 use crate::model::OwnAppointment;
-use crate::{Account, Error, tr};
+use crate::{Account, Country, Error, tr};
 
 /// The cancellation reasons Doctolib offers.
 pub const CANCEL_REASONS: [&str; 5] = [
@@ -65,6 +65,15 @@ impl Account {
     /// Cancels an appointment returned by [`Self::appointment`]. `reason` must
     /// be one of [`CANCEL_REASONS`]. The practice sees `message`.
     pub async fn cancel(&self, id: &str, reason: &str, message: &str) -> Result<(), Error> {
+        if self.country != Country::Germany {
+            let message = tr!(
+                en: "appointments can only be canceled in Germany: please use the website",
+                de: "Termine lassen sich nur in Deutschland absagen. Bitte verwenden Sie die Website",
+                fr: "les rendez-vous ne peuvent être annulés qu'en Allemagne : veuillez utiliser le site",
+                it: "è possibile disdire appuntamenti solo in Germania: usa il sito",
+            );
+            return Err(Error::InvalidInput(message));
+        }
         let plain = !id.is_empty()
             && id
                 .chars()

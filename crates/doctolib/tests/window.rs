@@ -165,6 +165,34 @@ fn signs_in_on_a_server_and_stays_signed_in() {
 }
 
 #[test]
+fn signs_in_separately_for_each_country() {
+    fn italy<'a>(args: &[&'a str]) -> Vec<&'a str> {
+        [&["--country", "it"], args].concat()
+    }
+
+    let setup = Setup::new();
+    let asked = setup.error(&italy(&["login", "--agent"]));
+    assert_eq!(status(&asked), "code_required", "{asked:?}");
+    // The window for Germany is another one.
+    let none = setup.error(&["login", "--code", "123456"]);
+    assert_eq!(status(&none), "sign_in_failed", "{none:?}");
+    setup.succeeds(&italy(&["login", "--code", "123456"]));
+    setup.succeeds(&italy(&["appointments"]));
+    let state = setup.state.lock().unwrap().requests.clone();
+    assert!(state.contains(&"/auth/patient_it".to_owned()));
+    assert!(!state.contains(&"/auth/patient_de".to_owned()));
+    let file = setup.home.path().join("secret/session.json");
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(
+        text.contains("session-it") && !text.contains("\"session\""),
+        "{text}"
+    );
+    setup.succeeds(&["logout", "--all"]);
+    let file = setup.home.path().join("secret/session.json");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "{}");
+}
+
+#[test]
 fn stops_when_doctolib_refuses_the_window() {
     let setup = Setup::new();
     setup.state.lock().unwrap().refuses = true;

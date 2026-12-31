@@ -53,11 +53,17 @@ pub enum Login {
 
 impl Login {
     /// Uses the cookie from [`ENV_SESSION`], or the keychain if it isn't set.
-    pub fn from_env(env: &impl Fn(&str) -> Option<String>) -> Self {
+    /// A cookie from another country's site doesn't count. Nobody has said
+    /// where this one is from, so if it doesn't say so either, it only counts
+    /// for the default country.
+    pub fn from_env(env: &impl Fn(&str) -> Option<String>, country: Country) -> Self {
         if let Some(text) = env(ENV_SESSION).filter(|text| !text.is_empty()) {
-            return cookie(&text).map_or(Self::None, Self::Given);
+            let found =
+                cookie(&text).filter(|cookie| issuer(cookie).unwrap_or_default() == country);
+            return found.map_or(Self::None, Self::Given);
         }
-        Keychain::open(env).map_or(Self::None, Self::Keychain)
+        let keychain = Keychain::open(env).map(|keychain| keychain.for_country(country));
+        keychain.map_or(Self::None, Self::Keychain)
     }
 }
 
@@ -81,18 +87,34 @@ fn cookie(text: &str) -> Option<SecretString> {
     tokens.next().map(|(_, token)| token.into())
 }
 
-/// Expiry time of a token, if it has one.
-fn end(token: &SecretString) -> Option<Timestamp> {
-    #[derive(Deserialize)]
-    struct Claims {
-        exp: i64,
-    }
+/// What a token says about itself.
+#[derive(Deserialize)]
+struct Claims {
+    exp: Option<i64>,
+    /// URL of the site that issued it.
+    iss: Option<String>,
+}
+
+fn claims(token: &SecretString) -> Option<Claims> {
     let claims = token.expose_secret().split('.').nth(1)?;
     let claims = BASE64_URL_SAFE_NO_PAD.decode(claims).ok()?;
-    let claims: Claims = serde_json::from_slice(&claims).ok()?;
-    Timestamp::from_second(claims.exp)
-        .ok()
-        .filter(|end| *end > Timestamp::UNIX_EPOCH)
+    serde_json::from_slice(&claims).ok()
+}
+
+/// Expiry time of a token, if it has one.
+fn end(token: &SecretString) -> Option<Timestamp> {
+    let end = Timestamp::from_second(claims(token)?.exp?).ok();
+    end.filter(|end| *end > Timestamp::UNIX_EPOCH)
+}
+
+/// The country whose site issued a token, if it says so.
+fn issuer(token: &SecretString) -> Option<Country> {
+    Country::of_url(&claims(token)?.iss?)
+}
+
+/// Whether a token may be from this country's site. Unknown ones may be.
+fn is_from(token: &SecretString, country: Country) -> bool {
+    issuer(token).is_none_or(|issuer| issuer == country)
 }
 
 #[derive(Deserialize)]
@@ -214,6 +236,7 @@ impl Reader {
 /// The user's Doctolib account.
 pub struct Account {
     pub(crate) http: Http,
+    pub(crate) country: Country,
     jar: Arc<Jar>,
     login: Login,
     pub(crate) session: Mutex<Session>,
@@ -256,6 +279,7 @@ impl Account {
             .with_cookies(config, USER_AGENT, Arc::clone(&jar))?;
         Ok(Self {
             http,
+            country: config.country,
             jar,
             login,
             session: Mutex::default(),
@@ -280,6 +304,16 @@ impl Account {
             );
             return Err(Error::InvalidInput(message));
         };
+        if !is_from(&given, config.country) {
+            let site = config.country.base_url();
+            let message = tr!(
+                en: "this cookie isn't from {site}: choose the country it belongs to with --country",
+                de: "Dieses Cookie stammt nicht von {site}. Wählen Sie mit --country das Land, zu dem es gehört",
+                fr: "ce cookie ne vient pas de {site} : choisissez son pays avec --country",
+                it: "questo cookie non proviene da {site}: scegli il suo paese con --country",
+            );
+            return Err(Error::InvalidInput(message));
+        }
         let account = Self::new(client, config, Login::Given(given.clone()))?;
         let _alone = keychain.exclusive().await?;
         let mut newest = None;
@@ -305,13 +339,16 @@ impl Account {
     async fn renew(&self, newest: &mut Option<SecretString>) -> Result<(), Error> {
         let identity = self.identity(newest.as_ref())?;
         let identity = identity.ok_or(Error::LoginRequired)?;
-        if end(&identity).is_some_and(|end| end <= Timestamp::now()) {
+        let expired = end(&identity).is_some_and(|end| end <= Timestamp::now());
+        // Never send it to another country's site.
+        if expired || !is_from(&identity, self.country) {
             return Err(Error::LoginRequired);
         }
         let set = format!("{IDENTITY}={}; Path={REALM}", identity.expose_secret());
         self.jar.add_cookie_str(&set, &self.http.url("/"));
 
-        let mut url = self.http.url("/auth/patient_de");
+        let path = format!("/auth/patient_{}", self.country.code());
+        let mut url = self.http.url(&path);
         url.set_query(Some("origin=%2Faccount%2Fappointments"));
         for _ in 0..STEPS {
             let step = self.http.step(url.clone()).await?;
@@ -328,7 +365,10 @@ impl Account {
             }
             // No redirect means we've landed on the sign-in page.
             let next = step.next.ok_or(Error::LoginRequired)?;
-            url = self.http.page(next.as_str()).ok_or_else(elsewhere)?;
+            url = self
+                .http
+                .page(next.as_str())
+                .ok_or_else(|| elsewhere(&path))?;
         }
         Err(Error::LoginRequired)
     }
@@ -364,7 +404,7 @@ impl Account {
     /// Adds the session to a client. A fixed cookie may belong to a different
     /// account each time, so profiles loaded with it aren't cached.
     fn signed_in(&self, client: &Client) -> Result<Client, Error> {
-        let mut client = client.with_session(self.http.clone())?;
+        let mut client = client.with_session(self.country, self.http.clone())?;
         client.profiles = client
             .profiles
             .filter(|_| !matches!(self.login, Login::Given(_)));
@@ -434,7 +474,7 @@ impl Account {
             }
             people => people?,
         };
-        let zone = Country::Germany.time_zone();
+        let zone = self.country.time_zone();
         let today = zone.to_datetime(Timestamp::now()).date();
         let people = people.iter().map(|person| person.shown(today));
         Ok(People {
@@ -492,9 +532,9 @@ impl Account {
     }
 }
 
-fn elsewhere() -> Error {
+fn elsewhere(path: &str) -> Error {
     Error::UnexpectedAnswer {
-        path: "/auth/patient_de".to_owned(),
+        path: path.to_owned(),
         reason: tr!(
             en: "the sign-in redirected to another site",
             de: "Die Anmeldung hat auf eine andere Website weitergeleitet",
@@ -546,8 +586,8 @@ mod tests {
 
     #[test]
     fn prefers_the_cookie_from_the_environment() {
-        let from = |session: &str, file: &str| {
-            Login::from_env(&|name| {
+        let from_in = |country: Country, session: &str, file: &str| {
+            let env = |name: &str| {
                 let value = match name {
                     ENV_SESSION => session,
                     ENV_SESSION_FILE => file,
@@ -556,8 +596,10 @@ mod tests {
                     _ => "",
                 };
                 Some(value.to_owned())
-            })
+            };
+            Login::from_env(&env, country)
         };
+        let from = |session: &str, file: &str| from_in(Country::Germany, session, file);
         let login = |session: &str| from(session, "");
         assert!(matches!(login(VALUE), Login::Given(_)));
         assert!(!format!("{:?}", login(VALUE)).contains("eyJ"));
@@ -568,5 +610,15 @@ mod tests {
         assert!(matches!(from(VALUE, "/nowhere/x"), Login::Given(_)));
         #[cfg(unix)]
         assert!(matches!(from("", "/nowhere/x"), Login::Keychain(_)));
+
+        // A cookie is only sent to the site that issued it.
+        for (site, issuer) in [("it", "it"), ("de", "de"), ("example", "de")] {
+            let claims = format!(r#"{{"iss":"https://www.doctolib.{site}/authn/x"}}"#);
+            let token = format!("eyJ.{}.x", BASE64_URL_SAFE_NO_PAD.encode(claims));
+            for country in Country::ALL {
+                let given = matches!(from_in(country, &token, ""), Login::Given(_));
+                assert_eq!(given, country.code() == issuer, "{site}");
+            }
+        }
     }
 }
