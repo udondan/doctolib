@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::{Duration, SystemTime};
+
 use axum::Json;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
@@ -503,4 +505,49 @@ async fn reads_a_profile() {
         assert_eq!(error.status(), "invalid_input", "{url}");
     }
     assert_eq!(server.count(), 1);
+}
+
+#[tokio::test]
+async fn caches_profiles() {
+    let mut server = Server::start(answer).await;
+    let state = tempfile::tempdir().unwrap();
+    server.config.state_dir = Some(state.path().to_owned());
+    let path = "/x/y/erika-muster";
+    let requests = async |client: Client| {
+        let before = server.count();
+        let found = client.profile_page(path).await.unwrap();
+        assert_eq!(found.languages, ["de", "en"]);
+        server.count() - before
+    };
+    assert_eq!(requests(server.client()).await, 2);
+    assert_eq!(requests(server.client()).await, 0);
+    assert_eq!(requests(server.client().refresh(true)).await, 2);
+    // Each country has its own profiles.
+    let french = server.client().for_country(Country::France).unwrap();
+    assert_eq!(requests(french).await, 2);
+
+    let directory = state.path().join("profiles");
+    let old = SystemTime::now() - Duration::from_hours(25);
+    for file in std::fs::read_dir(&directory).unwrap() {
+        let file = std::fs::File::open(file.unwrap().path()).unwrap();
+        file.set_modified(old).unwrap();
+    }
+    assert_eq!(requests(server.client()).await, 2);
+    // The outdated French ones have been deleted.
+    let files = || std::fs::read_dir(&directory).unwrap().count();
+    assert_eq!(files(), 2);
+
+    // Broken files are loaded again, and a slug can't leave the directory.
+    for file in std::fs::read_dir(&directory).unwrap() {
+        std::fs::write(file.unwrap().path(), "{}").unwrap();
+    }
+    assert_eq!(requests(server.client()).await, 2);
+    server.client().profile("/x/y/%2e%2e%2fz").await.unwrap();
+    assert_eq!(files(), 2);
+
+    // Without a usable directory, everything is loaded from Doctolib.
+    std::fs::remove_dir_all(&directory).unwrap();
+    std::fs::write(&directory, "a file").unwrap();
+    assert_eq!(requests(server.client()).await, 2);
+    assert_eq!(requests(server.client()).await, 2);
 }

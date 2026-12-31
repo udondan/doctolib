@@ -6,6 +6,7 @@
 pub mod account;
 pub mod age;
 mod booking;
+mod cache;
 pub mod client;
 pub mod config;
 mod country;

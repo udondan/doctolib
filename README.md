@@ -82,6 +82,7 @@ Dr. Max Beispiel, Zahnarzt
   - [Output formats](#output-formats)
   - [Errors](#errors)
   - [Rate limits](#rate-limits)
+  - [Cached profiles](#cached-profiles)
   - [Environment variables](#environment-variables)
   - [Shell completion](#shell-completion)
 - [Security](#security)
@@ -452,7 +453,7 @@ to remove one, and `doctolib config path` to find the file.
 | | Linux and macOS | Windows |
 | --- | --- | --- |
 | Settings, blocklist | `~/.config/doctolib` or `$XDG_CONFIG_HOME/doctolib` | `%APPDATA%\doctolib\config` |
-| Saved searches, request history | `~/.local/state/doctolib` or `$XDG_STATE_HOME/doctolib` | `%LOCALAPPDATA%\doctolib\data` |
+| Saved searches, request history, cached profiles | `~/.local/state/doctolib` or `$XDG_STATE_HOME/doctolib` | `%LOCALAPPDATA%\doctolib\data` |
 
 Your sign-in is never stored in a file, only in the system keychain.
 
@@ -818,6 +819,15 @@ account.
 Locations are looked up on [Nominatim](https://nominatim.openstreetmap.org), which only receives the
 location itself. Each one is looked up once and then cached. Map data ©
 [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+### Cached profiles
+
+Profiles rarely change, so `doctolib` keeps them on your computer for 24 hours. This roughly halves the
+number of requests when you repeat a search that filters by insurance, age, appointment type or new
+patients. Available appointments are always up to date, and `book` always loads the current profile.
+
+If a practice has just changed something, use `--refresh` with `profile`, `slots` or `earliest` to load
+it again.
 
 ### Environment variables
 
