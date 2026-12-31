@@ -529,8 +529,11 @@ async fn caches_profiles() {
     let directory = state.path().join("profiles");
     let old = SystemTime::now() - Duration::from_hours(25);
     for file in std::fs::read_dir(&directory).unwrap() {
-        let file = std::fs::File::open(file.unwrap().path()).unwrap();
-        file.set_modified(old).unwrap();
+        // Windows requires write access for this.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(file.unwrap().path());
+        file.unwrap().set_modified(old).unwrap();
     }
     assert_eq!(requests(server.client()).await, 2);
     // The outdated French ones have been deleted.

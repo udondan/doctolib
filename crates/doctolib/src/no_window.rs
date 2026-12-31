@@ -5,10 +5,10 @@ use doctolib_core::{Config, Credentials, Error, Keychain, tr};
 /// Explains why there is no window.
 pub(crate) fn check(_: &impl Fn(&str) -> Option<String>) -> Result<(), String> {
     Err(tr!(
-        en: "this only works on macOS and in the Docker image: the user has to run `doctolib login` in a terminal",
-        de: "Das funktioniert nur unter macOS und im Docker-Image. Der Nutzer muss `doctolib login` in einem Terminal ausführen",
-        fr: "cela ne fonctionne que sous macOS et dans l'image Docker : l'utilisateur doit lancer `doctolib login` dans un terminal",
-        it: "funziona solo su macOS e nell'immagine Docker: l'utente deve eseguire `doctolib login` in un terminale",
+        en: "this only works on macOS, on Windows and in Docker: the user has to run `doctolib login` in a terminal",
+        de: "Das funktioniert nur unter macOS, unter Windows und in Docker. Der Nutzer muss `doctolib login` in einem Terminal ausführen",
+        fr: "cela ne fonctionne que sous macOS, sous Windows et dans Docker : l'utilisateur doit lancer `doctolib login` dans un terminal",
+        it: "funziona solo su macOS, su Windows e in Docker: l'utente deve eseguire `doctolib login` in un terminale",
     ))
 }
 

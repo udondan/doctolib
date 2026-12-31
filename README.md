@@ -445,7 +445,7 @@ Zahnarztpraxis am Markt, Zahnarzt
 | `weekdays` | days such as `mon,fri` | `earliest`, `slots` |
 | `lang` | `en`, `de`, `fr`, `it` | all commands, see [Language](#language) |
 | `output` | `text`, `json`, `yaml` | all commands |
-| `agent_login` | `on`, `off` | lets agents [sign in](#let-agents-sign-in) (macOS, Docker) |
+| `agent_login` | `on`, `off` | lets agents [sign in](#let-agents-sign-in) (macOS, Windows, Docker) |
 | `agent_booking` | `on`, `off` | lets agents [book and cancel](#let-agents-book-and-cancel) |
 | `agent_documents` | `on`, `off` | lets agents [access documents](#let-agents-access-documents) |
 
@@ -494,19 +494,20 @@ Your sign-in is stored in the system keychain. It's only kept in a file if you
 doctolib login
 ```
 
-**macOS:** Enter your email and password in the terminal. A small window opens with Doctolib's
+**macOS and Windows:** Enter your email and password in the terminal. A small window opens with Doctolib's
 sign-in page, fills in your credentials and closes when you're done. If Doctolib emails you a code,
 you'll be asked for it. You can save your credentials in the keychain, so that next time you'll need
-a code at most. If you'd rather sign in manually in the window, leave the email empty.
+a code at most. If you'd rather sign in manually in the window, leave the email empty. On Windows, this
+requires Microsoft Edge WebView2, which comes with Windows 11 and most Windows 10 computers.
 
 **Docker:** `doctolib` can sign in by itself in a container, see [Sign in on a server](#sign-in-on-a-server).
 
-**Linux and Windows:** Sign in to Doctolib in Firefox, keep it open, wait 30 seconds and run
+**Linux, and Windows without WebView2:** Sign in to Doctolib in Firefox, keep it open, wait 30 seconds and run
 `doctolib login --from firefox`. With any other browser, or over SSH, copy the session cookie from
 your browser's developer tools. `doctolib login --help` walks you through it.
 
-Doctolib often ends sessions after less than an hour of inactivity. On macOS, commands you run in a
-terminal then sign in again automatically. In a container, `doctolib` can always do that if you
+Doctolib often ends sessions after less than an hour of inactivity. On macOS and Windows,
+commands you run in a terminal then sign in again automatically. In a container, `doctolib` can always do that if you
 [provide your credentials](#sign-in-on-a-server). Otherwise, commands fail with `login_required` and
 you need to sign in again.
 
@@ -704,8 +705,8 @@ If your agent uses the CLI instead of MCP, give it the
 
 ### Let agents sign in
 
-On macOS and in Docker, agents can renew an expired sign-in on their own. On macOS, run
-`doctolib login` once and save your credentials. In Docker,
+On macOS, on Windows and in Docker, agents can renew an expired sign-in on their own. On macOS and
+Windows, run `doctolib login` once and save your credentials. In Docker,
 [provide them in files](#sign-in-on-a-server). Then enable it:
 
 ```sh

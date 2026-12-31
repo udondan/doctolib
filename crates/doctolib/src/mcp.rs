@@ -720,7 +720,7 @@ impl Server {
 
     #[tool(
         title = "Sign in to Doctolib",
-        description = "Signs in to the user's German Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own. Only works on macOS and in Docker.",
+        description = "Signs in to the user's German Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own. Only works on macOS, on Windows and in Docker.",
         annotations(
             title = "Sign in to Doctolib",
             read_only_hint = false,

@@ -1,2 +1,2 @@
 # Names that clippy::doc_markdown shouldn't require backticks for.
-doc-valid-idents = ["OpenStreetMap", "WebKit", "WebKitGTK", ".."]
+doc-valid-idents = ["OpenStreetMap", "WebKit", "WebKitGTK", "WebView2", ".."]

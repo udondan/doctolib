@@ -32,10 +32,12 @@ because it gives access to your Doctolib account.
 
 How `doctolib` gets this cookie depends on your system:
 
-- On macOS, you sign in on Doctolib's own page, in a window based on the system's web
+- On macOS and Windows, you sign in on Doctolib's own page, in a window based on the system's web
   engine. `doctolib` fills in the email, password and code you entered in the terminal,
   and only does so on doctolib.de's sign-in page. It doesn't read what you type into the
-  window, and the window writes nothing to disk.
+  window. The window is private, like a private tab in a browser. On Windows, its web
+  engine still needs a temporary directory, which `doctolib` deletes when the window
+  closes.
 - In the Docker image, the same window opens on a virtual screen that only `doctolib` can
   access.
 - With `--from firefox`, `doctolib` reads the file that Firefox uses to restore its

@@ -49,6 +49,11 @@ enum Who {
     Nobody,
 }
 
+/// Starts a process without a console, which would close along with it:
+/// `DETACHED_PROCESS` and `CREATE_NEW_PROCESS_GROUP`.
+#[cfg(windows)]
+const DETACHED: u32 = 0x8 | 0x200;
+
 /// Name of the socket in the state directory.
 pub(crate) const SOCKET: &str = "login.sock";
 
@@ -320,9 +325,12 @@ fn client() -> Result<Client, Error> {
 }
 
 /// Sends a line and returns the reply, or `None` if nothing is listening.
-#[cfg(unix)]
 fn talk(socket: &Path, line: &str) -> Option<String> {
-    let mut stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
+    #[cfg(unix)]
+    let stream = std::os::unix::net::UnixStream::connect(socket);
+    #[cfg(windows)]
+    let stream = uds_windows::UnixStream::connect(socket);
+    let mut stream = stream.ok()?;
     let mut reply = String::new();
     // The window replies within a minute.
     let _ = stream
@@ -330,11 +338,6 @@ fn talk(socket: &Path, line: &str) -> Option<String> {
         .and_then(|()| writeln!(stream, "{line}"))
         .and_then(|()| stream.read_to_string(&mut reply));
     Some(reply)
-}
-
-#[cfg(not(unix))]
-fn talk(_: &Path, _: &str) -> Option<String> {
-    None
 }
 
 /// Starts the window process if that's all right, and returns its first reply.
@@ -373,6 +376,13 @@ fn start(socket: &Path, who: &Who) -> Result<String, Error> {
         // The process has to outlive the command that started it.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut window, 0);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            // Otherwise, whoever reads this command's output would have to wait
+            // until the window closes.
+            window.creation_flags(DETACHED).inherit_handles(false);
+        }
         if window::screenless(&crate::env) {
             window.env(settings::ENV_LANG, Lang::current().code());
         }

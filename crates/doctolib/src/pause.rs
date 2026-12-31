@@ -9,7 +9,7 @@ use doctolib_core::{Error, dirs, tr};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-#[cfg(window)]
+#[cfg(sign_in_window)]
 use crate::{agent, settings};
 
 /// How long to wait if trying again might help.
@@ -29,7 +29,7 @@ pub(crate) enum Reason {
     Unfinished,
 }
 
-#[cfg(window)]
+#[cfg(sign_in_window)]
 impl Reason {
     /// Why not to repeat a sign-in that ended with this reply.
     pub(crate) fn of(reply: &str) -> Option<Self> {
@@ -95,7 +95,7 @@ fn path() -> Option<PathBuf> {
 }
 
 /// Remembers why a sign-in failed.
-#[cfg(window)]
+#[cfg(sign_in_window)]
 pub(crate) fn record(reason: Reason, files: Option<String>) -> anyhow::Result<()> {
     let pause = Pause {
         reason,
@@ -127,7 +127,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(window)]
+    #[cfg(sign_in_window)]
     fn pauses_after_failures_only() {
         for (reply, expected) in [
             (agent::PASSWORD_REFUSED, Some(Reason::Password)),

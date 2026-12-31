@@ -13,11 +13,11 @@ use crate::text;
 #[expect(clippy::too_many_lines, reason = "the instructions in four languages")]
 pub(crate) fn how() -> String {
     tr!(
-        en: "On macOS, `doctolib login` asks for your email and password, opens Doctolib's
-sign-in page in a small window and fills them in. If Doctolib emails you a code,
-you'll be asked for that too. Save your credentials in the keychain and next
-time you'll need a code at most. To sign in manually in the window, leave the
-email empty.
+        en: "On macOS and Windows, `doctolib login` asks for your email and password, opens
+Doctolib's sign-in page in a small window and fills them in. If Doctolib emails
+you a code, you'll be asked for that too. Save your credentials in the keychain
+and next time you'll need a code at most. To sign in manually in the window,
+leave the email empty.
 
 In the Docker image, this works without a window. Set DOCTOLIB_SESSION_FILE to
 the file that doctolib should keep your session in.
@@ -44,12 +44,12 @@ On other systems, or over SSH, copy the session cookie from your browser:
 Treat this cookie like a password, because it gives access to your account.
 doctolib stores it in the keychain and sends it to Doctolib only. Clear your
 clipboard when you're done.",
-        de: "Unter macOS fragt `doctolib login` nach Ihrer E-Mail-Adresse und Ihrem Passwort,
-öffnet die Anmeldeseite von Doctolib in einem kleinen Fenster und füllt sie aus.
-Schickt Doctolib Ihnen einen Code per E-Mail, werden Sie auch danach gefragt.
-Speichern Sie die Zugangsdaten im Schlüsselbund, dann brauchen Sie beim nächsten
-Mal höchstens einen Code. Um sich selbst im Fenster anzumelden, lassen Sie die
-E-Mail-Adresse leer.
+        de: "Unter macOS und Windows fragt `doctolib login` nach Ihrer E-Mail-Adresse und
+Ihrem Passwort, öffnet die Anmeldeseite von Doctolib in einem kleinen Fenster
+und füllt sie aus. Schickt Doctolib Ihnen einen Code per E-Mail, werden Sie auch
+danach gefragt. Speichern Sie die Zugangsdaten im Schlüsselbund, dann brauchen
+Sie beim nächsten Mal höchstens einen Code. Um sich selbst im Fenster
+anzumelden, lassen Sie die E-Mail-Adresse leer.
 
 Im Docker-Image funktioniert das ohne Fenster. Setzen Sie DOCTOLIB_SESSION_FILE
 auf die Datei, in der doctolib Ihre Sitzung speichern soll.
@@ -79,12 +79,12 @@ Browser:
 Behandeln Sie dieses Cookie wie ein Passwort, denn es gibt Zugriff auf Ihr Konto.
 doctolib speichert es im Schlüsselbund und sendet es nur an Doctolib. Leeren Sie
 danach die Zwischenablage.",
-        fr: "Sous macOS, `doctolib login` demande votre adresse e-mail et votre mot de passe,
-ouvre la page de connexion de Doctolib dans une petite fenêtre et la remplit. Si
-Doctolib vous envoie un code par e-mail, il vous sera aussi demandé. Enregistrez
-vos identifiants dans le trousseau : la prochaine fois, il vous faudra tout au
-plus un code. Pour vous connecter vous-même dans la fenêtre, laissez l'adresse
-e-mail vide.
+        fr: "Sous macOS et Windows, `doctolib login` demande votre adresse e-mail et votre
+mot de passe, ouvre la page de connexion de Doctolib dans une petite fenêtre et
+la remplit. Si Doctolib vous envoie un code par e-mail, il vous sera aussi
+demandé. Enregistrez vos identifiants dans le trousseau : la prochaine fois, il
+vous faudra tout au plus un code. Pour vous connecter vous-même dans la fenêtre,
+laissez l'adresse e-mail vide.
 
 Dans l'image Docker, cela fonctionne sans fenêtre. Indiquez dans
 DOCTOLIB_SESSION_FILE le fichier où doctolib doit enregistrer votre session.
@@ -114,11 +114,11 @@ navigateur :
 Traitez ce cookie comme un mot de passe, car il donne accès à votre compte.
 doctolib l'enregistre dans le trousseau et ne l'envoie qu'à Doctolib. Videz
 ensuite le presse-papiers.",
-        it: "Su macOS, `doctolib login` chiede email e password, apre la pagina di accesso di
-Doctolib in una piccola finestra e la compila. Se Doctolib ti invia un codice via
-email, ti verrà chiesto anche quello. Salva le credenziali nel portachiavi: la
-prossima volta ti servirà al massimo un codice. Per accedere manualmente nella
-finestra, lascia vuota l'email.
+        it: "Su macOS e Windows, `doctolib login` chiede email e password, apre la pagina di
+accesso di Doctolib in una piccola finestra e la compila. Se Doctolib ti invia
+un codice via email, ti verrà chiesto anche quello. Salva le credenziali nel
+portachiavi: la prossima volta ti servirà al massimo un codice. Per accedere
+manualmente nella finestra, lascia vuota l'email.
 
 Nell'immagine Docker funziona senza finestra. Imposta DOCTOLIB_SESSION_FILE sul
 file in cui doctolib deve salvare la sessione.

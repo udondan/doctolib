@@ -1,5 +1,6 @@
-//! Sign-in window based on the system's web engine: WebKit on macOS, WebKitGTK
-//! on Linux. Without a screen, the window opens on a virtual one.
+//! Sign-in window based on the system's web engine: WebKit on macOS, WebView2 on
+//! Windows, WebKitGTK on Linux. Without a screen, the window opens on a virtual
+//! one.
 //!
 //! The window shows Doctolib's own sign-in page. Like a password manager,
 //! `window.js` fills in the email, password and code, each only once. Anything
@@ -8,6 +9,8 @@
 //! signed in. Nothing is written to disk. The cookies that let Doctolib
 //! recognize the device are kept with the session.
 
+#[cfg(windows)]
+mod data;
 mod device;
 mod exchange;
 mod page;
@@ -52,7 +55,7 @@ const TOKEN: &str = "_doctolib_idp_access_token";
 
 /// Explains why no window can be opened, if so.
 pub(crate) fn check(env: &impl Fn(&str) -> Option<String>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     let problem = env("SSH_CONNECTION").map(|_| {
         tr!(
             en: "can't open a window in a remote shell",
@@ -70,6 +73,19 @@ pub(crate) fn check(env: &impl Fn(&str) -> Option<String>) -> Result<(), String>
             it: "non c'è uno schermo e Xvfb non è installato",
         )
     });
+    // Windows 10 may lack it.
+    #[cfg(windows)]
+    let problem = problem.or_else(|| {
+        let missing = wry::webview_version().is_err();
+        missing.then(|| {
+            tr!(
+                en: "Microsoft Edge WebView2 isn't installed",
+                de: "Microsoft Edge WebView2 ist nicht installiert",
+                fr: "Microsoft Edge WebView2 n'est pas installé",
+                it: "Microsoft Edge WebView2 non è installato",
+            )
+        })
+    });
     problem.map_or(Ok(()), Err)
 }
 
@@ -79,7 +95,7 @@ pub(crate) fn screenless(env: &impl Fn(&str) -> Option<String>) -> bool {
     screen::needed(env) || screen::hidden(env)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn screenless(_: &impl Fn(&str) -> Option<String>) -> bool {
     false
 }
@@ -201,7 +217,7 @@ pub(crate) async fn serve(
     } else {
         None
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     let done = None;
     if let Some(Ok(())) = done {
         return Ok(());
@@ -302,18 +318,24 @@ fn window(
         .with_context(agent::no_window)?;
     let sign_in = format!("{base_url}/authn/");
     let (pages, from) = (events.create_proxy(), sign_in.clone());
-    let view = WebViewBuilder::new()
-        .with_incognito(true)
-        .with_ipc_handler(move |request| {
-            // Only accept messages from the sign-in page.
-            let ours = request.uri().to_string().starts_with(&from);
-            let _ = ours.then(|| pages.send_event(Message::Page(request.body().clone())));
-        });
+    #[cfg(windows)]
+    let data = data::Data::new()?;
+    #[cfg(windows)]
+    let mut context = wry::WebContext::new(Some(data.path().to_owned()));
+    #[cfg(windows)]
+    let view = WebViewBuilder::new_with_web_context(&mut context);
+    #[cfg(not(windows))]
+    let view = WebViewBuilder::new();
+    let view = view.with_incognito(true).with_ipc_handler(move |request| {
+        // Only accept messages from the sign-in page.
+        let ours = request.uri().to_string().starts_with(&from);
+        let _ = ours.then(|| pages.send_event(Message::Page(request.body().clone())));
+    });
     let view = view.with_on_page_load_handler(|event, url| {
         let loaded = matches!(event, PageLoadEvent::Finished);
         tracing::info!(page = page::place(&url), loaded, "page");
     });
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     let view = view.build(&window).with_context(agent::no_window)?;
     #[cfg(target_os = "linux")]
     let view = view
@@ -334,6 +356,8 @@ fn window(
         view,
         sign_in,
         host,
+        #[cfg(windows)]
+        _data: data,
     };
     Ok((window, page))
 }

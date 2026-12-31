@@ -5,12 +5,15 @@
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
+
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 
 use crate::agent::{CODE_REFUSED, CODE_REQUIRED, WORKING};
 
@@ -44,7 +47,9 @@ impl Exchange {
         }
         let _ = fs::remove_file(socket);
         let listener = UnixListener::bind(socket)?;
-        fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+        // On Windows, the directory belongs to the user.
+        #[cfg(unix)]
+        fs::set_permissions(socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         let exchange = Arc::new(Self {
             state: Mutex::default(),
             changed: Condvar::new(),
