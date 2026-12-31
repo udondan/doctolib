@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use doctolib_core::model::{Address, Earliest, ErrorBody, Slots};
 use doctolib_core::{
-    Client, Country, Error, MAX_DAYS, MAX_WITHIN, SearchQuery, SlotsQuery, Wanted, dirs,
+    Client, Country, Error, MAX_DAYS, MAX_WITHIN, SearchQuery, SlotsQuery, Wanted, dirs, tr,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -142,7 +142,7 @@ pub(crate) struct Results {
 }
 
 fn path() -> anyhow::Result<PathBuf> {
-    let dir = dirs::state().context("the home directory is unknown")?;
+    let dir = dirs::state().context(settings::homeless())?;
     Ok(dir.join("watches.json"))
 }
 
@@ -151,9 +151,9 @@ impl Stored {
         let path = path()?;
         let text = match fs::read_to_string(&path) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            text => text.with_context(|| format!("can't read {}", path.display()))?,
+            text => text.with_context(|| settings::unreadable(&path))?,
         };
-        serde_json::from_str(&text).with_context(|| format!("{} is invalid", path.display()))
+        serde_json::from_str(&text).with_context(|| settings::broken(&path))
     }
 
     /// Germany if any of the selected searches is German, because only those
@@ -188,8 +188,11 @@ fn day(time: &str) -> &str {
 }
 
 fn missing(id: u32) -> Error {
-    Error::NotFound(format!(
-        "there is no saved search {id}, see `doctolib watch`"
+    Error::NotFound(tr!(
+        en: "there is no saved search {id}, see `doctolib watch`",
+        de: "keine gespeicherte Suche {id}, siehe `doctolib watch`",
+        fr: "aucune recherche enregistrée {id}, voir `doctolib watch`",
+        it: "nessuna ricerca salvata {id}, vedi `doctolib watch`",
     ))
 }
 
@@ -204,7 +207,7 @@ pub(crate) async fn add(
         What::Search { query, wanted, .. } => {
             query.page = 1;
             let found = client.search(query).await?;
-            let kinds = wanted.appointment_types.join(" or ");
+            let kinds = wanted.appointment_types.join(" / ");
             let parts = [&found.specialty.name, &query.location, &kinds];
             let parts = parts.into_iter().filter(|part| !part.is_empty());
             parts.cloned().collect::<Vec<_>>().join(", ")

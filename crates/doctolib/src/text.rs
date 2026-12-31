@@ -2,6 +2,7 @@
 
 mod booking;
 mod documents;
+mod profile;
 mod slots;
 mod watch;
 
@@ -9,22 +10,30 @@ use std::io::Write;
 
 use crate::account::SignedOut;
 use crate::blocklist::{Blocklist, Entry};
-use doctolib_core::Insurance;
-use doctolib_core::age::{AgeLimit, counted};
-use doctolib_core::model::{
-    Address, AppointmentType, ErrorBody, Lookup, Price, ProfileDetails, Search, SearchResult,
-    SignedIn,
-};
+use doctolib_core::model::{Address, ErrorBody, Lookup, Price, Search, SearchResult, SignedIn};
+use doctolib_core::{Insurance, Lang, day, number, tr};
+use jiff::civil::DateTime;
 
-pub(crate) use booking::{appointments, booked, canceled, own, people, plan};
+pub(crate) use booking::{appointments, booked, canceled, more_on_website, own, people, plan};
 pub(crate) use documents::{documents, saved_files};
+pub(crate) use profile::profile;
 pub(crate) use slots::{earliest, slots};
 pub(crate) use watch::{news, removed, saved, watches};
+
+/// A label followed by a colon, with the space that French puts before it.
+fn label(name: &str) -> String {
+    tr!(en: "{name}: ", de: "{name}: ", fr: "{name} : ", it: "{name}: ")
+}
 
 /// Removes control characters, so that text from Doctolib can't move the
 /// cursor or change terminal settings.
 pub(crate) fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// Joins alternatives.
+pub(crate) fn or() -> String {
+    tr!(en: " or ", de: " oder ", fr: " ou ", it: " o ")
 }
 
 /// Joins the non-empty parts with commas.
@@ -40,15 +49,31 @@ fn address(address: &Address) -> String {
 }
 
 pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "error: {}", clean(&body.error))?;
+    let prefix = label(&tr!(
+        en: "error",
+        de: "Fehler",
+        fr: "erreur",
+        it: "errore",
+    ));
+    writeln!(out, "{prefix}{}", clean(&body.error))?;
     if body.candidates.is_empty() {
         return Ok(());
     }
     let times = body.status == "slot_taken";
     let hint = if times {
-        "Available that day:"
+        tr!(
+            en: "Available that day:",
+            de: "An diesem Tag verfügbar:",
+            fr: "Disponibles ce jour-là :",
+            it: "Disponibili quel giorno:",
+        )
     } else {
-        "Choose one with --type:"
+        tr!(
+            en: "Choose one with --type:",
+            de: "Wählen Sie eine mit --type aus:",
+            fr: "Choisissez-en un avec --type :",
+            it: "Scegline una con --type:",
+        )
     };
     writeln!(out, "\n{hint}")?;
     for candidate in &body.candidates {
@@ -64,7 +89,13 @@ pub(crate) fn error(body: &ErrorBody, out: &mut impl Write) -> anyhow::Result<()
 
 pub(crate) fn lookup(result: &Lookup, out: &mut impl Write) -> anyhow::Result<()> {
     if result.specialties.is_empty() && result.profiles.is_empty() {
-        writeln!(out, "No results.")?;
+        let none = tr!(
+            en: "No results.",
+            de: "Keine Ergebnisse.",
+            fr: "Aucun résultat.",
+            it: "Nessun risultato.",
+        );
+        writeln!(out, "{none}")?;
     }
     for keyword in &result.specialties {
         writeln!(out, "{}  {}", clean(&keyword.slug), clean(&keyword.name))?;
@@ -87,8 +118,13 @@ pub(crate) fn lookup(result: &Lookup, out: &mut impl Write) -> anyhow::Result<()
 /// they went.
 fn hidden(blocked: usize, out: &mut impl Write) -> anyhow::Result<()> {
     if blocked > 0 {
-        let how = "use --include-blocked to show";
-        writeln!(out, "Hidden by your blocklist: {blocked} ({how})")?;
+        let text = tr!(
+            en: "Hidden by your blocklist: {blocked} (use --include-blocked to show)",
+            de: "Durch Ihre Sperrliste ausgeblendet: {blocked} (mit --include-blocked anzeigen)",
+            fr: "Masqués par votre liste de blocage : {blocked} (affichez-les avec --include-blocked)",
+            it: "Nascosti dalla tua lista dei bloccati: {blocked} (mostrali con --include-blocked)",
+        );
+        writeln!(out, "{text}")?;
     }
     Ok(())
 }
@@ -96,14 +132,26 @@ fn hidden(blocked: usize, out: &mut impl Write) -> anyhow::Result<()> {
 fn entry(entry: &Entry, out: &mut impl Write) -> anyhow::Result<()> {
     writeln!(out, "{}\n  {}", clean(&entry.name), clean(&entry.url))?;
     if let Some(note) = &entry.note {
-        writeln!(out, "  note: {}", clean(note))?;
+        let prefix = label(&tr!(
+            en: "note",
+            de: "Notiz",
+            fr: "note",
+            it: "nota",
+        ));
+        writeln!(out, "  {prefix}{}", clean(note))?;
     }
     Ok(())
 }
 
 pub(crate) fn blocklist(list: &Blocklist, out: &mut impl Write) -> anyhow::Result<()> {
     if list.blocked.is_empty() {
-        writeln!(out, "Your blocklist is empty.")?;
+        let text = tr!(
+            en: "Your blocklist is empty.",
+            de: "Ihre Sperrliste ist leer.",
+            fr: "Votre liste de blocage est vide.",
+            it: "La tua lista dei bloccati è vuota.",
+        );
+        writeln!(out, "{text}")?;
     }
     for found in &list.blocked {
         entry(found, out)?;
@@ -112,12 +160,24 @@ pub(crate) fn blocklist(list: &Blocklist, out: &mut impl Write) -> anyhow::Resul
 }
 
 pub(crate) fn blocked(result: &Entry, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "Blocked: {}", clean(&result.name))?;
+    let prefix = label(&tr!(
+        en: "Blocked",
+        de: "Gesperrt",
+        fr: "Bloqué",
+        it: "Bloccato",
+    ));
+    writeln!(out, "{prefix}{}", clean(&result.name))?;
     Ok(())
 }
 
 pub(crate) fn unblocked(result: &Entry, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "Unblocked: {}", clean(&result.name))?;
+    let prefix = label(&tr!(
+        en: "Unblocked",
+        de: "Entsperrt",
+        fr: "Débloqué",
+        it: "Sbloccato",
+    ));
+    writeln!(out, "{prefix}{}", clean(&result.name))?;
     Ok(())
 }
 
@@ -125,15 +185,41 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
     let specialty = clean(&result.specialty.name);
     let place = clean(&result.location.name);
     let (total, page) = (result.total, result.page);
-    let results = if total == 1 { "result" } else { "results" };
-    writeln!(out, "{specialty}, {place}: {total} {results}, page {page}")?;
+    let title = if total == 1 {
+        tr!(
+            en: "{specialty}, {place}: {total} result, page {page}",
+            de: "{specialty}, {place}: {total} Ergebnis, Seite {page}",
+            fr: "{specialty}, {place} : {total} résultat, page {page}",
+            it: "{specialty}, {place}: {total} risultato, pagina {page}",
+        )
+    } else {
+        tr!(
+            en: "{specialty}, {place}: {total} results, page {page}",
+            de: "{specialty}, {place}: {total} Ergebnisse, Seite {page}",
+            fr: "{specialty}, {place} : {total} résultats, page {page}",
+            it: "{specialty}, {place}: {total} risultati, pagina {page}",
+        )
+    };
+    writeln!(out, "{title}")?;
     if let Some(gender) = result.gender {
-        let (count, name) = (result.results.len(), gender.name());
-        writeln!(out, "{name} only: {count} on this page")?;
+        let (count, name) = (result.results.len(), gender.label());
+        let text = tr!(
+            en: "{name} only: {count} on this page",
+            de: "nur {name}: {count} auf dieser Seite",
+            fr: "{name} uniquement : {count} sur cette page",
+            it: "solo {name}: {count} in questa pagina",
+        );
+        writeln!(out, "{text}")?;
     }
     if let Some(radius) = result.radius {
         let count = result.results.len();
-        writeln!(out, "within {radius} km: {count} on this page")?;
+        let text = tr!(
+            en: "within {radius} km: {count} on this page",
+            de: "im Umkreis von {radius} km: {count} auf dieser Seite",
+            fr: "dans un rayon de {radius} km : {count} sur cette page",
+            it: "entro {radius} km: {count} in questa pagina",
+        );
+        writeln!(out, "{text}")?;
     }
     hidden(result.blocked, out)?;
     for found in &result.results {
@@ -146,35 +232,83 @@ pub(crate) fn search(result: &Search, out: &mut impl Write) -> anyhow::Result<()
 /// Formats a price, e.g. `35 EUR`, `35 to 50 EUR` or `from 35 EUR`.
 fn price(price: Option<Price>) -> Option<String> {
     let Price { from, to } = price?;
+    let least = number(from);
     Some(match to {
-        Some(to) if to > from => format!("{from} to {to} EUR"),
-        Some(_) => format!("{from} EUR"),
-        None => format!("from {from} EUR"),
+        Some(to) if to > from => {
+            let most = number(to);
+            tr!(
+                en: "{least} to {most} EUR",
+                de: "{least} bis {most} €",
+                fr: "de {least} à {most} €",
+                it: "da {least} a {most} €",
+            )
+        }
+        Some(_) => tr!(en: "{least} EUR", de: "{least} €", fr: "{least} €", it: "{least} €"),
+        None => tr!(
+            en: "from {least} EUR",
+            de: "ab {least} €",
+            fr: "à partir de {least} €",
+            it: "da {least} €",
+        ),
     })
+}
+
+/// Formats a distance, e.g. `3.2 km`.
+fn kilometers(km: f64) -> String {
+    format!("{} km", number(format_args!("{km:.1}")))
 }
 
 fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()> {
     let title = join(&[Some(&found.name), found.specialty.as_deref()]);
     writeln!(out, "{title}")?;
     let place = address(&found.address);
-    let distance = found.distance.map(|km| format!("({km:.1} km)"));
+    let distance = found.distance.map(|km| format!("({})", kilometers(km)));
     let place = format!("{place} {}", distance.unwrap_or_default());
     if !place.trim().is_empty() {
         writeln!(out, "  {}", place.trim())?;
     }
     if !found.languages.is_empty() {
-        writeln!(out, "  languages: {}", clean(&found.languages.join(", ")))?;
+        labeled(&languages(), &found.languages.join(", "), "  ", out)?;
     }
     if let Some(sector) = &found.sector {
-        writeln!(out, "  sector: {}", clean(sector).replace('_', " "))?;
+        labeled(
+            &tr!(
+                en: "sector",
+                de: "Sektor",
+                fr: "secteur",
+                it: "settore",
+            ),
+            &sector.replace('_', " "),
+            "  ",
+            out,
+        )?;
     }
-    match &found.appointment_type {
-        Some(kind) => {
-            let regulars = (kind.new_patients == Some(false)).then_some("no new patients");
-            let details = join(&[Some(&kind.name), price(kind.price).as_deref(), regulars]);
-            writeln!(out, "  appointment type: {details}")?;
-        }
-        None => writeln!(out, "  no online booking")?,
+    if let Some(kind) = &found.appointment_type {
+        let regulars = (kind.new_patients == Some(false)).then(no_new_patients);
+        let details = join(&[
+            Some(&kind.name),
+            price(kind.price).as_deref(),
+            regulars.as_deref(),
+        ]);
+        labeled(
+            &tr!(
+                en: "appointment type",
+                de: "Terminart",
+                fr: "motif de consultation",
+                it: "prestazione",
+            ),
+            &details,
+            "  ",
+            out,
+        )?;
+    } else {
+        let none = tr!(
+            en: "no online booking",
+            de: "keine Online-Buchung",
+            fr: "pas de prise de rendez-vous en ligne",
+            it: "nessuna prenotazione online",
+        );
+        writeln!(out, "  {none}")?;
     }
     if let Some(url) = &found.url {
         writeln!(out, "  {url}")?;
@@ -182,166 +316,93 @@ fn practitioner(found: &SearchResult, out: &mut impl Write) -> anyhow::Result<()
     Ok(())
 }
 
-/// Formats a start time as `2027-01-21 13:30`, given a timestamp such as
-/// `2027-01-21T13:30:00.000+01:00`.
+/// Label for the languages someone speaks.
+fn languages() -> String {
+    tr!(en: "languages", de: "Sprachen", fr: "langues", it: "lingue")
+}
+
+fn no_new_patients() -> String {
+    tr!(
+        en: "no new patients",
+        de: "keine neuen Patienten",
+        fr: "pas de nouveaux patients",
+        it: "nessun nuovo paziente",
+    )
+}
+
+/// Name of an insurance type in the current language.
+fn insurance(name: &str) -> String {
+    Insurance::from_name(name).map_or_else(|| name.to_owned(), Insurance::label)
+}
+
+/// Formats a start time as `2027-01-21 13:30` or `21.01.2027 13:30`, given a
+/// timestamp such as `2027-01-21T13:30:00.000+01:00`.
 fn minute(time: &str) -> String {
+    let start = time.get(..16).and_then(|start| start.parse().ok());
+    if let Some(start) = start.filter(|_| Lang::current() != Lang::En) {
+        let start: DateTime = start;
+        return format!("{} {}", day(start.date()), start.strftime("%H:%M"));
+    }
     clean(time).replace('T', " ").chars().take(16).collect()
 }
 
 pub(crate) fn signed_in(_: &SignedIn, out: &mut impl Write) -> anyhow::Result<()> {
-    writeln!(out, "Signed in.")?;
+    let text = tr!(
+        en: "Signed in.",
+        de: "Angemeldet.",
+        fr: "Vous êtes connecté.",
+        it: "Accesso effettuato.",
+    );
+    writeln!(out, "{text}")?;
     Ok(())
 }
 
 pub(crate) fn signed_out(result: &SignedOut, out: &mut impl Write) -> anyhow::Result<()> {
     let text = if result.removed {
-        "Signed out."
+        tr!(
+            en: "Signed out.",
+            de: "Abgemeldet.",
+            fr: "Vous êtes déconnecté.",
+            it: "Disconnessione effettuata.",
+        )
     } else {
-        "You weren't signed in."
+        tr!(
+            en: "You weren't signed in.",
+            de: "Sie waren nicht angemeldet.",
+            fr: "Vous n'étiez pas connecté.",
+            it: "Non avevi effettuato l'accesso.",
+        )
     };
     writeln!(out, "{text}")?;
     if result.password_removed {
-        let text = "Removed your saved email and password from the keychain.";
+        let text = tr!(
+            en: "Removed your saved email and password from the keychain.",
+            de: "Ihre gespeicherte E-Mail-Adresse und Ihr Passwort wurden aus dem Schlüsselbund entfernt.",
+            fr: "Votre adresse e-mail et votre mot de passe ont été supprimés du trousseau.",
+            it: "L'email e la password salvate sono state rimosse dal portachiavi.",
+        );
         writeln!(out, "{text}")?;
     }
     Ok(())
 }
 
-/// Which insurance types an appointment type doesn't accept for new patients.
-fn closed_to_new_patients(kind: &AppointmentType) -> Option<String> {
-    let closed = |insurance: &Insurance| {
-        let insured = kind.insurances.iter().any(|i| i == insurance.name());
-        (insured || kind.insurances.is_empty())
-            && kind.calendars(Some(*insurance), true, None).is_empty()
-    };
-    let all = [Insurance::Public, Insurance::Private];
-    let names: Vec<_> = all.iter().filter(|i| closed(i)).map(|i| i.name()).collect();
-    (!names.is_empty()).then(|| format!("no new patients ({})", names.join(", ")))
-}
-
-/// Formats the age limits of an appointment type, e.g. `up to 18 years`. They
-/// may depend on the insurance.
-fn ages(kind: &AppointmentType) -> Option<String> {
-    let known = |name: &&str| {
-        let all = &kind.insurances;
-        all.is_empty() || all.iter().any(|one| one == name)
-    };
-    let names = [Insurance::Public, Insurance::Private].map(Insurance::name);
-    let names = names.into_iter().filter(known);
-    let ages: Vec<_> = names.map(|name| (name, ages_with(kind, name))).collect();
-    let (_, first) = ages.first()?;
-    if ages.iter().all(|(_, text)| text == first) {
-        return first.clone();
-    }
-    let ages = ages.iter().filter_map(|(name, text)| {
-        let text = text.as_ref()?;
-        Some(format!("{text} ({name})"))
-    });
-    Some(ages.collect::<Vec<_>>().join(", "))
-}
-
-/// Formats the age limits for one insurance type.
-fn ages_with(kind: &AppointmentType, insurance: &str) -> Option<String> {
-    let applies = |limit: &&AgeLimit| limit.insurance.as_deref().is_none_or(|i| i == insurance);
-    let limits: Vec<_> = kind.ages.iter().filter(applies).collect();
-    let every = |limit: &&AgeLimit| {
-        let mut ids = kind.agenda_ids.iter();
-        ids.all(|id| limit.agenda_ids.contains(id))
-    };
-    if !limits.iter().all(every) {
-        return Some("age limits in some calendars".to_owned());
-    }
-    let from = limits.iter().filter_map(|limit| limit.from_months);
-    let to = limits.iter().filter_map(|limit| limit.to_months);
-    let from = from.max().map(|months| match months % 12 {
-        0 => counted(months / 12, "year"),
-        _ => counted(months, "month"),
-    });
-    let to = to.min().map(|months| match (months + 1) % 12 {
-        0 => counted((months + 1) / 12 - 1, "year"),
-        _ => counted(months, "month"),
-    });
-    match (from, to) {
-        (Some(from), Some(to)) => Some(format!("{from} to {to}")),
-        (Some(from), None) => Some(format!("{from} and older")),
-        (None, Some(to)) => Some(format!("up to {to}")),
-        (None, None) => None,
-    }
-}
-
 /// Prints a line with a label, unless the text is empty.
-fn labeled(label: &str, text: &str, indent: &str, out: &mut impl Write) -> anyhow::Result<()> {
+fn labeled(name: &str, text: &str, indent: &str, out: &mut impl Write) -> anyhow::Result<()> {
     if !text.is_empty() {
-        writeln!(out, "{indent}{label}: {}", clean(text))?;
-    }
-    Ok(())
-}
-
-/// Shortens a long text to fit on one line.
-fn shortened(text: &str) -> String {
-    const LENGTH: usize = 300;
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= LENGTH {
-        return line;
-    }
-    let start: String = line.chars().take(LENGTH).collect();
-    let words = start.rsplit_once(' ').map_or(&*start, |(words, _)| words);
-    format!("{words} … (use -o json for the full text)")
-}
-
-pub(crate) fn profile(result: &ProfileDetails, out: &mut impl Write) -> anyhow::Result<()> {
-    let title = join(&[Some(&result.name), result.specialty.as_deref()]);
-    writeln!(out, "{title}\n  {}", result.url)?;
-    for practice in &result.practices {
-        let place = address(&practice.address);
-        let details = [
-            practice.name.as_deref(),
-            Some(&*place),
-            practice.phone.as_deref(),
-        ];
-        writeln!(out, "  {}", join(&details))?;
-        for opening in &practice.opening_hours {
-            let (day, ranges) = (opening.day.name(), opening.ranges.join(", "));
-            writeln!(out, "    {day}  {}", clean(&ranges))?;
-        }
-        labeled("payment", &practice.payment.join(", "), "    ", out)?;
-        labeled("transit", &practice.stations.join("; "), "    ", out)?;
-        labeled("access", &practice.access.join(", "), "    ", out)?;
-    }
-    labeled("languages", &result.languages.join(", "), "  ", out)?;
-    let website = result.website.as_deref().unwrap_or_default();
-    labeled("website", website, "  ", out)?;
-    let description = result.description.as_deref().unwrap_or_default();
-    labeled("about", &shortened(description), "  ", out)?;
-    let missing = result.details_error.as_deref().unwrap_or_default();
-    labeled(
-        "opening hours and other details not available",
-        missing,
-        "  ",
-        out,
-    )?;
-    writeln!(out, "\nAppointment types:")?;
-    for kind in &result.appointment_types {
-        let insurances = Some(kind.insurances.join(", ")).filter(|list| !list.is_empty());
-        let insurances = insurances.map(|list| format!(" [{list}]"));
-        let name = format!("{}{}", kind.name, insurances.unwrap_or_default());
-        let closed = closed_to_new_patients(kind);
-        let price = price(kind.price);
-        let ages = ages(kind);
-        let details = [&Some(name), &ages, &price, &closed];
-        let details = join(&details.map(Option::as_deref));
-        writeln!(out, "  {}  {details}", kind.id)?;
+        writeln!(out, "{indent}{}{}", label(name), clean(text))?;
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use doctolib_core::age::AgeLimit;
     use doctolib_core::model::{
         AppointmentType, Appointments, Area, Closed, Location, MatchedType, OwnAppointment,
-        Practice, Profile, SpecialtyName,
+        Practice, Profile, ProfileDetails, SpecialtyName,
     };
 
+    use super::profile::ages;
     use super::*;
 
     #[test]
@@ -708,5 +769,91 @@ mod tests {
         };
         assert_eq!(out(true), "Signed out.\n");
         assert_eq!(out(false), "You weren't signed in.\n");
+    }
+
+    #[test]
+    fn prints_search_results_in_all_languages() {
+        let result = Search {
+            specialty: dentist(),
+            location: town(),
+            total: 1,
+            page: 1,
+            gender: Some(doctolib_core::Gender::Female),
+            radius: Some(10),
+            blocked: 2,
+            results: vec![erika()],
+        };
+        for (lang, expected) in [
+            (
+                Lang::De,
+                "Zahnarzt, Musterstadt: 1 Ergebnis, Seite 1\n\
+                 nur Frauen: 1 auf dieser Seite\n\
+                 im Umkreis von 10 km: 1 auf dieser Seite\n\
+                 Durch Ihre Sperrliste ausgeblendet: 2 (mit --include-blocked anzeigen)\n\
+                 \nDr. Erika Muster, Zahnärztin\n  Musterweg 1, 12345 Musterstadt (3,2 km)\n  \
+                 Sprachen: de, en\n  Sektor: contracted 1\n  \
+                 Terminart: Kontrolle, 35 €, keine neuen Patienten\n  https://www.doctolib.de/x\n",
+            ),
+            (
+                Lang::Fr,
+                "Zahnarzt, Musterstadt : 1 résultat, page 1\n\
+                 femmes uniquement : 1 sur cette page\n\
+                 dans un rayon de 10 km : 1 sur cette page\n\
+                 Masqués par votre liste de blocage : 2 (affichez-les avec --include-blocked)\n\
+                 \nDr. Erika Muster, Zahnärztin\n  Musterweg 1, 12345 Musterstadt (3,2 km)\n  \
+                 langues : de, en\n  secteur : contracted 1\n  \
+                 motif de consultation : Kontrolle, 35 €, pas de nouveaux patients\n  \
+                 https://www.doctolib.de/x\n",
+            ),
+            (
+                Lang::It,
+                "Zahnarzt, Musterstadt: 1 risultato, pagina 1\n\
+                 solo donne: 1 in questa pagina\n\
+                 entro 10 km: 1 in questa pagina\n\
+                 Nascosti dalla tua lista dei bloccati: 2 (mostrali con --include-blocked)\n\
+                 \nDr. Erika Muster, Zahnärztin\n  Musterweg 1, 12345 Musterstadt (3,2 km)\n  \
+                 lingue: de, en\n  settore: contracted 1\n  \
+                 prestazione: Kontrolle, 35 €, nessun nuovo paziente\n  https://www.doctolib.de/x\n",
+            ),
+        ] {
+            let text = lang.within(|| printed(|out| search(&result, out)));
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn prints_errors_in_all_languages() {
+        let taken = doctolib_core::Error::SlotTaken {
+            candidates: vec!["2027-01-21T13:30:00.000+01:00".into()],
+        };
+        for (lang, expected) in [
+            (
+                Lang::De,
+                "Fehler: Dieser Termin ist nicht verfügbar\n\nAn diesem Tag verfügbar:\n  \
+                 21.01.2027 13:30\n",
+            ),
+            (
+                Lang::Fr,
+                "erreur : ce créneau n'est pas disponible\n\nDisponibles ce jour-là :\n  \
+                 21/01/2027 13:30\n",
+            ),
+            (
+                Lang::It,
+                "errore: questo orario non è disponibile\n\nDisponibili quel giorno:\n  \
+                 21/01/2027 13:30\n",
+            ),
+        ] {
+            let text = lang.within(|| printed(|out| error(&taken.body(), out)));
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn keeps_times_it_cannot_read() {
+        let time = "2027-01-21T13:30:00.000+01:00";
+        assert_eq!(Lang::De.within(|| minute(time)), "21.01.2027 13:30");
+        assert_eq!(Lang::De.within(|| minute("soon")), "soon");
+        assert_eq!(insurance("other"), "other");
+        assert_eq!(Lang::Fr.within(|| insurance("private")), "privée");
     }
 }

@@ -3,6 +3,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::{Lang, tr};
+
 /// A patient's age as a range of months. A six-year-old is between 72 and 83
 /// months old.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,20 +32,42 @@ impl Age {
         }
     }
 
-    /// The age in words, e.g. `6 years` or `18 months`.
+    /// The age in words, e.g. `6 years` or `18 months`. Always English, because
+    /// it's part of the JSON output. See [`Self::label`].
     pub fn text(self) -> String {
+        Lang::En.within(|| self.label())
+    }
+
+    /// The age in words in the current language.
+    pub fn label(self) -> String {
         if self.from == self.to {
-            counted(self.from, "month")
+            months(self.from)
         } else {
-            counted(self.from / 12, "year")
+            years(self.from / 12)
         }
     }
 }
 
-/// Formats a number with its unit, e.g. `1 year` or `2 years`.
-pub fn counted(number: u32, unit: &str) -> String {
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {unit}{plural}")
+/// Formats a number of years, e.g. `1 year` or `2 years`.
+pub fn years(number: u32) -> String {
+    match number {
+        1 => tr!(en: "1 year", de: "1 Jahr", fr: "1 an", it: "1 anno"),
+        // French uses the singular for zero.
+        0 => tr!(en: "0 years", de: "0 Jahre", fr: "0 an", it: "0 anni"),
+        _ => {
+            tr!(en: "{number} years", de: "{number} Jahre", fr: "{number} ans", it: "{number} anni")
+        }
+    }
+}
+
+/// Formats a number of months, e.g. `1 month` or `18 months`.
+pub fn months(number: u32) -> String {
+    match number {
+        1 => tr!(en: "1 month", de: "1 Monat", fr: "1 mois", it: "1 mese"),
+        _ => {
+            tr!(en: "{number} months", de: "{number} Monate", fr: "{number} mois", it: "{number} mesi")
+        }
+    }
 }
 
 /// Age limit that applies to an appointment type in some calendars.
@@ -117,6 +141,12 @@ mod tests {
         ] {
             assert_eq!(Age::parse(text).map(Age::text).as_deref(), Some(words));
         }
+        let words = |lang: Lang, text| lang.within(|| Age::parse(text).unwrap().label());
+        assert_eq!(words(Lang::De, "6"), "6 Jahre");
+        assert_eq!(words(Lang::Fr, "0"), "0 an");
+        assert_eq!(words(Lang::It, "18m"), "18 mesi");
+        let json = Lang::De.within(|| Age::parse("6").unwrap().text());
+        assert_eq!(json, "6 years");
         for text in ["", "six", "6 days", "121", "1441m", "-1", "m"] {
             assert_eq!(Age::parse(text), None, "{text}");
         }

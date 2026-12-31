@@ -32,7 +32,8 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
         .env("DOCTOLIB_BASE_URL", url)
         .env("DOCTOLIB_GEOCODER_URL", url)
         // Tests must never touch the machine's keychain.
-        .env("DOCTOLIB_NO_KEYCHAIN", "1");
+        .env("DOCTOLIB_NO_KEYCHAIN", "1")
+        .env("DOCTOLIB_LANG", "en");
     command
 }
 
@@ -70,6 +71,19 @@ fn dentist() -> Value {
 }
 
 #[test]
+fn accepts_paths_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let state = tempfile::tempdir().unwrap();
+    let args = ["documents", "download", "--to"];
+    let mut command = command(state.path(), "http://127.0.0.1:1", &args);
+    let output = command.arg(OsStr::from_bytes(b"\xff")).output().unwrap();
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["status"], "invalid_input");
+}
+
+#[test]
 fn prints_the_version() {
     let output = offline(&["--version"]);
     assert!(output.status.success());
@@ -83,6 +97,46 @@ fn prints_the_version() {
 fn rejects_unusable_arguments() {
     assert_eq!(offline(&[]).status.code(), Some(2));
     assert_eq!(offline(&["--unknown"]).status.code(), Some(2));
+}
+
+#[test]
+fn speaks_the_language_of_the_site() {
+    let state = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let mut command = command(state.path(), "http://127.0.0.1:1", args);
+        let output = command.env_remove("DOCTOLIB_LANG").output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let text = ["-o", "text", "watch"];
+    let (_, out, _) = run(&text);
+    assert_eq!(out, "Keine gespeicherten Suchen.\n");
+    let (_, out, _) = run(&[&["--country", "fr"][..], &text].concat());
+    assert_eq!(out, "Aucune recherche enregistrée.\n");
+    let (_, out, _) = run(&[&["--lang", "it"][..], &text].concat());
+    assert_eq!(out, "Nessuna ricerca salvata.\n");
+
+    let (code, out, error) = run(&["watch", "--help"]);
+    assert_eq!((code, &*error), (Some(0), ""));
+    assert!(out.starts_with("Suchen speichern"), "{out}");
+    let (code, out, error) = run(&["--unknown"]);
+    assert_eq!((code, &*out), (Some(2), ""));
+    assert!(error.starts_with("Fehler: Unbekanntes Argument"), "{error}");
+    let (code, _, error) = run(&[]);
+    assert_eq!(code, Some(2));
+    assert!(error.contains("\nAufruf: doctolib "), "{error}");
+
+    // The setting applies to messages in JSON too, but not to the status.
+    run(&["config", "set", "lang", "fr"]);
+    let (_, _, error) = run(&["watch", "remove", "3"]);
+    let error: Value = serde_json::from_str(&error).unwrap();
+    assert_eq!(error["status"], "not_found");
+    let message = error["error"].as_str().unwrap();
+    assert!(message.starts_with("introuvable : "), "{message}");
 }
 
 #[test]
@@ -634,6 +688,29 @@ async fn prints_only_new_appointments() {
     std::fs::write(file, "nonsense").unwrap();
     let (_, error) = doctolib(&url, &[]).await;
     assert!(error.contains("is invalid"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_a_saved_search_in_the_language_of_its_site() {
+    let (url, _) = practice(false, false).await;
+    let state = tempfile::tempdir().unwrap();
+    let add = ["watch", "add", "/x/praxis-muster", "--type", "Kontrolle"];
+    assert!(
+        run(command(state.path(), &url, &add))
+            .await
+            .status
+            .success()
+    );
+    let file = state.path().join("doctolib/watches.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let french = text.replace(r#""country": "de""#, r#""country": "fr""#);
+    assert_ne!(text, french);
+    std::fs::write(&file, french).unwrap();
+
+    let mut check = command(state.path(), &url, &["-o", "text", "watch", "check"]);
+    check.env_remove("DOCTOLIB_LANG");
+    let text = String::from_utf8(run(check).await.stdout).unwrap();
+    assert!(text.contains(": 1 nouveau\n  20/01/2099 09:00"), "{text}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

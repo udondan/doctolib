@@ -22,7 +22,7 @@ use crate::client::USER_AGENT;
 use crate::http::Http;
 use crate::lookup::full_name;
 use crate::model::{Address, Appointments, OwnAppointment, People, SignedIn};
-use crate::{Client, Config, Country, Error, Keychain};
+use crate::{Client, Config, Country, Error, Keychain, tr};
 
 /// Environment variable that supplies the cookie instead of the keychain.
 pub const ENV_SESSION: &str = "DOCTOLIB_SESSION";
@@ -272,7 +272,12 @@ impl Account {
         text: &str,
     ) -> Result<SignedIn, Error> {
         let Some(given) = cookie(text) else {
-            let message = format!("the input doesn't contain a {IDENTITY} cookie");
+            let message = tr!(
+                en: "the input doesn't contain a {IDENTITY} cookie",
+                de: "Die Eingabe enthält kein Cookie {IDENTITY}",
+                fr: "les données saisies ne contiennent pas de cookie {IDENTITY}",
+                it: "i dati inseriti non contengono un cookie {IDENTITY}",
+            );
             return Err(Error::InvalidInput(message));
         };
         let account = Self::new(client, config, Login::Given(given.clone()))?;
@@ -484,7 +489,12 @@ impl Account {
 fn elsewhere() -> Error {
     Error::UnexpectedAnswer {
         path: "/auth/patient_de".to_owned(),
-        reason: "the sign-in redirected to another site".to_owned(),
+        reason: tr!(
+            en: "the sign-in redirected to another site",
+            de: "Die Anmeldung hat auf eine andere Website weitergeleitet",
+            fr: "la connexion a redirigé vers un autre site",
+            it: "l'accesso ha reindirizzato a un altro sito",
+        ),
     }
 }
 

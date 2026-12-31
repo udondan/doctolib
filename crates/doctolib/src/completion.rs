@@ -11,21 +11,21 @@ use std::io;
 use clap::ValueEnum;
 use clap::builder::{EnumValueParser, PossibleValue, TypedValueParser};
 use clap_complete::env::{CompleteEnv, Shells};
+use doctolib_core::tr;
 
 /// Environment variable that makes `doctolib` return completions instead of
 /// running a command.
 const VAR: &str = "COMPLETE";
 
-/// Installation instructions for the help. Each shell loads the script from
-/// `doctolib` at startup, so it stays up to date.
-pub(crate) const INSTALL: &str = r#"To install completions that stay up to date with doctolib:
-
+/// Commands that make each shell load the script from `doctolib` at startup,
+/// so that it stays up to date.
+const INSTALL: &str = r#"
 bash:
   mkdir -p ~/.local/share/bash-completion/completions
   echo 'eval "$(doctolib completion bash)"' \
     > ~/.local/share/bash-completion/completions/doctolib
 
-zsh (this line must come after compinit):
+zsh:
   echo 'eval "$(doctolib completion zsh)"' >> ~/.zshrc
 
 fish:
@@ -40,6 +40,23 @@ elvish:
 PowerShell:
   New-Item -ItemType Directory -Force (Split-Path $PROFILE) | Out-Null
   Add-Content $PROFILE 'doctolib completion powershell | Out-String | Invoke-Expression'"#;
+
+/// Installation instructions for the help.
+pub(crate) fn install() -> String {
+    let title = tr!(
+        en: "To install completions that stay up to date with doctolib:",
+        de: "So richten Sie Vervollständigungen ein, die mit doctolib aktuell bleiben:",
+        fr: "Pour installer une complétion qui reste à jour avec doctolib :",
+        it: "Per installare completamenti sempre aggiornati con doctolib:",
+    );
+    let zsh = tr!(
+        en: "zsh (this line must come after compinit):",
+        de: "zsh (diese Zeile muss nach compinit stehen):",
+        fr: "zsh (cette ligne doit se trouver après compinit) :",
+        it: "zsh (questa riga deve trovarsi dopo compinit):",
+    );
+    format!("{title}\n\n{}", INSTALL.replace("zsh:", &zsh))
+}
 
 /// Program that the scripts complete and call, resolved via `PATH`.
 const BIN: &str = "doctolib";

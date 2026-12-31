@@ -2,15 +2,31 @@
 
 use std::io::Write;
 
-use super::{clean, join, minute};
+use doctolib_core::{day, tr};
+
+use super::{clean, join, kilometers, label, minute};
 use crate::watch::{Checked, Listed, Results, Watches};
 
 pub(crate) fn watches(result: &Watches, out: &mut impl Write) -> anyhow::Result<()> {
     if result.watches.is_empty() {
-        writeln!(out, "No saved searches.")?;
+        let none = tr!(
+            en: "No saved searches.",
+            de: "Keine gespeicherten Suchen.",
+            fr: "Aucune recherche enregistrée.",
+            it: "Nessuna ricerca salvata.",
+        );
+        writeln!(out, "{none}")?;
     }
     for watch in &result.watches {
-        let until = watch.until.map(|day| format!(", until {day}"));
+        let until = watch.until.map(|last| {
+            let last = day(last);
+            tr!(
+                en: ", until {last}",
+                de: ", bis {last}",
+                fr: ", jusqu'au {last}",
+                it: ", fino al {last}",
+            )
+        });
         let (title, until) = (clean(&watch.title), until.unwrap_or_default());
         writeln!(out, "{}  {title}{until}", watch.id)?;
     }
@@ -19,13 +35,25 @@ pub(crate) fn watches(result: &Watches, out: &mut impl Write) -> anyhow::Result<
 
 pub(crate) fn saved(result: &Listed, out: &mut impl Write) -> anyhow::Result<()> {
     let (id, title) = (result.id, clean(&result.title));
-    writeln!(out, "Saved as {id}: {title}")?;
+    let text = tr!(
+        en: "Saved as {id}: {title}",
+        de: "Gespeichert als {id}: {title}",
+        fr: "Enregistrée sous le numéro {id} : {title}",
+        it: "Salvata con il numero {id}: {title}",
+    );
+    writeln!(out, "{text}")?;
     Ok(())
 }
 
 pub(crate) fn removed(result: &Listed, out: &mut impl Write) -> anyhow::Result<()> {
     let (id, title) = (result.id, clean(&result.title));
-    writeln!(out, "Deleted {id}: {title}")?;
+    let text = tr!(
+        en: "Deleted {id}: {title}",
+        de: "{id} gelöscht: {title}",
+        fr: "Recherche {id} supprimée : {title}",
+        it: "Ricerca {id} eliminata: {title}",
+    );
+    writeln!(out, "{text}")?;
     Ok(())
 }
 
@@ -42,29 +70,54 @@ pub(crate) fn news(result: &Results, out: &mut impl Write) -> anyhow::Result<()>
         error,
     } in &result.results
     {
-        let title = clean(title);
+        let title = label(&clean(title));
         if let Some(error) = error {
-            writeln!(out, "{id}  {title}: {}", clean(&error.error))?;
+            writeln!(out, "{id}  {title}{}", clean(&error.error))?;
         } else if *over {
             let how = format!("doctolib watch remove {id}");
-            writeln!(out, "{id}  {title}: expired, delete it with `{how}`")?;
+            let text = tr!(
+                en: "expired, delete it with `{how}`",
+                de: "abgelaufen, löschen Sie sie mit `{how}`",
+                fr: "expirée, supprimez-la avec `{how}`",
+                it: "scaduta, eliminala con `{how}`",
+            );
+            writeln!(out, "{id}  {title}{text}")?;
         } else if !new.is_empty() {
-            writeln!(out, "{id}  {title}: {} new", new.len())?;
+            let count = new.len();
+            let text = if count == 1 {
+                tr!(en: "1 new", de: "1 neu", fr: "1 nouveau", it: "1 nuovo")
+            } else {
+                tr!(en: "{count} new", de: "{count} neu", fr: "{count} nouveaux", it: "{count} nuovi")
+            };
+            writeln!(out, "{id}  {title}{text}")?;
         }
         for found in new.iter().take(NEWS) {
-            let distance = found.distance.map(|km| format!("{km:.1} km"));
+            let distance = found.distance.map(kilometers);
+            let on_request = found.on_request.then(|| {
+                tr!(
+                    en: "on request",
+                    de: "auf Anfrage",
+                    fr: "sur demande",
+                    it: "su richiesta",
+                )
+            });
             let parts = [
                 Some(&*found.name),
                 found.appointment_type.as_deref(),
                 distance.as_deref(),
-                found.on_request.then_some("on request"),
+                on_request.as_deref(),
             ];
             writeln!(out, "  {}  {}", minute(&found.time), join(&parts))?;
             writeln!(out, "    {}", clean(found.url.as_deref().unwrap_or("-")))?;
         }
         let more = new.len().saturating_sub(NEWS);
         if more > 0 {
-            writeln!(out, "  and {more} more")?;
+            let text = if more == 1 {
+                tr!(en: "and 1 more", de: "und 1 weiterer", fr: "et 1 de plus", it: "e un altro")
+            } else {
+                tr!(en: "and {more} more", de: "und {more} weitere", fr: "et {more} de plus", it: "e altri {more}")
+            };
+            writeln!(out, "  {text}")?;
         }
     }
     Ok(())
@@ -75,6 +128,42 @@ mod tests {
     use super::super::tests::printed;
     use super::*;
     use crate::watch::News;
+    use doctolib_core::Lang;
+
+    #[test]
+    fn counts_new_appointments() {
+        let last_lines = |count: usize| {
+            let new = News {
+                time: "2027-01-21T13:30".to_owned(),
+                name: "Dr. Muster".to_owned(),
+                appointment_type: None,
+                on_request: false,
+                address: None,
+                distance: None,
+                url: None,
+            };
+            let results = vec![Checked {
+                id: 1,
+                title: "Zahnarzt".to_owned(),
+                new: vec![new; count],
+                over: false,
+                error: None,
+            }];
+            let text = printed(|out| news(&Results { results }, out));
+            let (first, last) = (text.lines().next(), text.lines().last());
+            (
+                first.unwrap().to_owned(),
+                last.unwrap().trim_start().to_owned(),
+            )
+        };
+        Lang::It.within(|| {
+            assert_eq!(last_lines(1).0, "1  Zahnarzt: 1 nuovo");
+            assert_eq!(last_lines(11).1, "e un altro");
+            let (first, last) = last_lines(12);
+            assert_eq!(first, "1  Zahnarzt: 12 nuovi");
+            assert_eq!(last, "e altri 2");
+        });
+    }
 
     #[test]
     fn prints_new_appointments() {

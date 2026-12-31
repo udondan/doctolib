@@ -58,6 +58,7 @@ fn doctolib(home: &Path, args: &[&str]) -> Command {
         // Nothing is listening there.
         .env("DOCTOLIB_BASE_URL", "http://127.0.0.1:9")
         .env("DOCTOLIB_NO_KEYCHAIN", "1")
+        .env("DOCTOLIB_LANG", "en")
         .env_remove("SSH_CONNECTION");
     command
 }

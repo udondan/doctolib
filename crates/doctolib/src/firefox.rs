@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use doctolib_core::Error;
+use doctolib_core::{Error, tr};
 use serde::Deserialize;
 
 /// The cookie that keeps a browser signed in.
@@ -92,9 +92,12 @@ pub(crate) fn sign_in(env: &impl Fn(&str) -> Option<String>) -> Result<String, E
     let mut newest = files.into_iter().rev();
     let found = newest.find_map(|(_, file)| cookie(&fs::read(file).ok()?));
     found.ok_or_else(|| {
-        let message = "Firefox isn't signed in to Doctolib: sign in at https://www.doctolib.de in \
-                       Firefox, keep it open, and try again after 30 seconds";
-        Error::InvalidInput(message.to_owned())
+        Error::InvalidInput(tr!(
+            en: "Firefox isn't signed in to Doctolib: sign in at https://www.doctolib.de in Firefox, keep it open, and try again after 30 seconds",
+            de: "Firefox ist nicht bei Doctolib angemeldet. Melden Sie sich in Firefox auf https://www.doctolib.de an, lassen Sie es geöffnet und versuchen Sie es nach 30 Sekunden erneut",
+            fr: "Firefox n'est pas connecté à Doctolib : connectez-vous sur https://www.doctolib.de dans Firefox, laissez-le ouvert et réessayez après 30 secondes",
+            it: "Firefox non ha effettuato l'accesso a Doctolib: accedi su https://www.doctolib.de con Firefox, lascialo aperto e riprova dopo 30 secondi",
+        ))
     })
 }
 

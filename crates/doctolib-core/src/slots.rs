@@ -11,7 +11,7 @@ pub use earliest::Wanted;
 
 use crate::lookup::full_name;
 use crate::model::{AppointmentType, ProfileDetails, Slots, Substitute, TypeName};
-use crate::{Age, Client, Country, Error, Hours};
+use crate::{Age, Client, Country, Error, Hours, tr};
 
 const PATH: &str = "/availabilities.json";
 
@@ -34,6 +34,14 @@ pub enum Insurance {
 }
 
 impl Insurance {
+    /// Name in the current language.
+    pub fn label(self) -> String {
+        match self {
+            Self::Public => tr!(en: "public", de: "gesetzlich", fr: "publique", it: "pubblica"),
+            Self::Private => tr!(en: "private", de: "privat", fr: "privée", it: "privata"),
+        }
+    }
+
     /// Doctolib's name for it.
     pub fn name(self) -> &'static str {
         match self {
@@ -224,7 +232,12 @@ pub(crate) fn choose<'a>(
 pub(crate) fn instant(time: &str) -> Result<Timestamp, Error> {
     time.parse().map_err(|_| Error::UnexpectedAnswer {
         path: PATH.to_owned(),
-        reason: "invalid start time".to_owned(),
+        reason: tr!(
+            en: "invalid start time",
+            de: "ungültige Anfangszeit",
+            fr: "heure de début incorrecte",
+            it: "ora di inizio non valida",
+        ),
     })
 }
 
@@ -249,8 +262,13 @@ impl Client {
     /// Only Germany distinguishes between insurance types.
     fn check_insurance(&self, insurance: Option<Insurance>) -> Result<(), Error> {
         if insurance.is_some() && self.country != Country::Germany {
-            let message = "filtering by insurance is only possible in Germany";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "filtering by insurance is only possible in Germany",
+                de: "Nach Versicherung lässt sich nur in Deutschland filtern",
+                fr: "le filtre par type d'assurance n'existe que pour l'Allemagne",
+                it: "è possibile filtrare per assicurazione solo in Germania",
+            );
+            return Err(Error::InvalidInput(message));
         }
         Ok(())
     }
@@ -283,7 +301,12 @@ impl Client {
     /// Lists a profile's available appointments.
     pub async fn slots(&self, query: &SlotsQuery) -> Result<Slots, Error> {
         if !(1..=MAX_DAYS).contains(&query.days) {
-            let message = format!("the number of days must be between 1 and {MAX_DAYS}");
+            let message = tr!(
+                en: "the number of days must be between 1 and {MAX_DAYS}",
+                de: "Die Anzahl der Tage muss zwischen 1 und {MAX_DAYS} liegen",
+                fr: "le nombre de jours doit être compris entre 1 et {MAX_DAYS}",
+                it: "il numero di giorni deve essere compreso tra 1 e {MAX_DAYS}",
+            );
             return Err(Error::InvalidInput(message));
         }
         self.check_insurance(query.insurance)?;

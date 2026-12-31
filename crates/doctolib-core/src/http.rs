@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::limit::{Limiter, Limits};
-use crate::{Config, Error};
+use crate::{Config, Error, tr};
 
 /// A remote service such as Doctolib.
 #[derive(Debug, Clone)]
@@ -105,7 +105,13 @@ impl Http {
         jar: Arc<Jar>,
     ) -> Result<Self, Error> {
         if !confidential(&self.base) {
-            let message = format!("refusing to send cookies to {} without HTTPS", self.base);
+            let base = &self.base;
+            let message = tr!(
+                en: "refusing to send cookies to {base} without HTTPS",
+                de: "Cookies werden nicht ohne HTTPS an {base} gesendet",
+                fr: "les cookies ne sont pas envoyés à {base} sans HTTPS",
+                it: "i cookie non vengono inviati a {base} senza HTTPS",
+            );
             return Err(Error::InvalidInput(message));
         }
         let client = client(config, user_agent, Some(jar));
@@ -235,7 +241,12 @@ impl Http {
     fn unavailable(&self, status: StatusCode, path: &str) -> Error {
         Error::Unavailable {
             service: self.service,
-            reason: format!("{status} for {path}"),
+            reason: tr!(
+                en: "{status} for {path}",
+                de: "{status} für {path}",
+                fr: "{status} pour {path}",
+                it: "{status} per {path}",
+            ),
         }
     }
 
@@ -289,8 +300,18 @@ impl Http {
             return Ok(content.to_vec());
         }
         Err(Error::UnexpectedAnswer {
-            path: path.to_owned(),
-            reason: "too many redirects, or no secure connection".to_owned(),
+            path: tr!(
+                en: "a file",
+                de: "einer Datei",
+                fr: "un fichier",
+                it: "un file",
+            ),
+            reason: tr!(
+                en: "too many redirects, or no secure connection",
+                de: "zu viele Weiterleitungen oder keine sichere Verbindung",
+                fr: "trop de redirections, ou connexion non sécurisée",
+                it: "troppi reindirizzamenti o connessione non sicura",
+            ),
         })
     }
 

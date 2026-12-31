@@ -23,6 +23,8 @@ doctolib -o text earliest Zahnarzt "Frankfurt am Main"
 doctolib -o text search Hautarzt Berlin --language en
 ```
 
+Messages are in the language of the Doctolib site you search. Add `--lang en` for English, or set `DOCTOLIB_LANG`.
+
 Containers that use the `doctolib` volume share the rate limit of 1 request per second, 600 per hour and 2,000 per day.
 If Doctolib refuses a request, nothing is sent for at least an hour.
 

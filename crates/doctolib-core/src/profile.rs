@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::age::{AgeLimit, Refused};
 use crate::lookup::full_name;
 use crate::model::{Address, AppointmentType, Closed, Practice, Price, ProfileDetails};
-use crate::{Client, Error};
+use crate::{Client, Error, tr};
 
 const PATH: &str = "/online_booking/api/slot_selection_funnel/v1/info.json";
 
@@ -261,7 +261,12 @@ impl Client {
             Some(last.to_owned())
         });
         let (Some(page), Some(slug)) = (page, slug) else {
-            let message = format!("{url:?} is not a Doctolib profile URL");
+            let message = tr!(
+                en: "{url:?} is not a Doctolib profile URL",
+                de: "{url:?} ist keine Profil-URL von Doctolib",
+                fr: "{url:?} n'est pas l'URL d'un profil Doctolib",
+                it: "{url:?} non è l'URL di un profilo Doctolib",
+            );
             return Err(Error::InvalidInput(message));
         };
         let query = [

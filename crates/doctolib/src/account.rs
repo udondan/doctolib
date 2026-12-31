@@ -2,15 +2,17 @@
 
 use std::io::{Read, Write};
 
-use doctolib_core::{Account, Client, Config, Error, Keychain};
+use doctolib_core::{Account, Client, Config, Error, Keychain, tr};
 use serde::Serialize;
 
 use crate::output::{self, Format};
 use crate::text;
 
 /// Instructions for copying the cookie, shown in the help.
-pub(crate) const HOW: &str =
-    "On macOS, `doctolib login` asks for your email and password, opens Doctolib's
+#[expect(clippy::too_many_lines, reason = "the instructions in four languages")]
+pub(crate) fn how() -> String {
+    tr!(
+        en: "On macOS, `doctolib login` asks for your email and password, opens Doctolib's
 sign-in page in a small window and fills them in. If Doctolib emails you a code,
 you'll be asked for that too. Save your credentials in the keychain and next
 time you'll need a code at most. To sign in manually in the window, leave the
@@ -37,7 +39,103 @@ On other systems, or over SSH, copy the session cookie from your browser:
 
 Treat this cookie like a password, because it gives access to your account.
 doctolib stores it in the keychain and sends it to Doctolib only. Clear your
-clipboard when you're done.";
+clipboard when you're done.",
+        de: "Unter macOS fragt `doctolib login` nach Ihrer E-Mail-Adresse und Ihrem Passwort,
+öffnet die Anmeldeseite von Doctolib in einem kleinen Fenster und füllt sie aus.
+Schickt Doctolib Ihnen einen Code per E-Mail, werden Sie auch danach gefragt.
+Speichern Sie die Zugangsdaten im Schlüsselbund, dann brauchen Sie beim nächsten
+Mal höchstens einen Code. Um sich selbst im Fenster anzumelden, lassen Sie die
+E-Mail-Adresse leer.
+
+Mit Firefox: Melden Sie sich auf https://www.doctolib.de an, lassen Sie den
+Browser geöffnet, warten Sie 30 Sekunden und führen Sie
+`doctolib login --from firefox` aus.
+
+Auf anderen Systemen oder über SSH kopieren Sie das Sitzungs-Cookie aus Ihrem
+Browser:
+
+1. Melden Sie sich auf https://www.doctolib.de an und öffnen Sie dann diese
+   Seite. Sie zeigt nur technische Daten:
+   https://www.doctolib.de/authn/patient/realms/doctolib-patient/.well-known/openid-configuration
+2. Öffnen Sie die Entwicklertools und kopieren Sie das Cookie KEYCLOAK_IDENTITY:
+   Safari:  Entwickler > Webinformationen einblenden > Speicher > Cookies
+   Chrome:  Anzeigen > Entwickler > Entwicklertools > Anwendung > Cookies
+   Firefox: Extras > Browser-Werkzeuge > Werkzeuge für Web-Entwickler >
+            Web-Speicher > Cookies
+   Alternativ laden Sie die Seite im Tab \"Netzwerk\" neu und kopieren die Anfrage
+   als cURL.
+3. Übergeben Sie die Zwischenablage an doctolib:
+   macOS:   pbpaste | doctolib login
+   Linux:   wl-paste | doctolib login    (oder: xclip -o -selection clipboard)
+   Windows: Get-Clipboard | doctolib login
+
+Behandeln Sie dieses Cookie wie ein Passwort, denn es gibt Zugriff auf Ihr Konto.
+doctolib speichert es im Schlüsselbund und sendet es nur an Doctolib. Leeren Sie
+danach die Zwischenablage.",
+        fr: "Sous macOS, `doctolib login` demande votre adresse e-mail et votre mot de passe,
+ouvre la page de connexion de Doctolib dans une petite fenêtre et la remplit. Si
+Doctolib vous envoie un code par e-mail, il vous sera aussi demandé. Enregistrez
+vos identifiants dans le trousseau : la prochaine fois, il vous faudra tout au
+plus un code. Pour vous connecter vous-même dans la fenêtre, laissez l'adresse
+e-mail vide.
+
+Avec Firefox, connectez-vous sur https://www.doctolib.de, laissez le navigateur
+ouvert, attendez 30 secondes et lancez `doctolib login --from firefox`.
+
+Sur les autres systèmes, ou via SSH, copiez le cookie de session depuis votre
+navigateur :
+
+1. Connectez-vous sur https://www.doctolib.de, puis ouvrez cette page. Elle
+   n'affiche que des données techniques :
+   https://www.doctolib.de/authn/patient/realms/doctolib-patient/.well-known/openid-configuration
+2. Ouvrez les outils de développement et copiez le cookie KEYCLOAK_IDENTITY :
+   Safari :  Développement > Afficher l'inspecteur web > Stockage > Cookies
+   Chrome :  Afficher > Options pour les développeurs > Outils de développement >
+             Application > Cookies
+   Firefox : Outils > Outils du navigateur > Outils de développement web >
+             Stockage > Cookies
+   Vous pouvez aussi recharger la page dans l'onglet Réseau et copier la requête
+   au format cURL.
+3. Transmettez le presse-papiers à doctolib :
+   macOS :   pbpaste | doctolib login
+   Linux :   wl-paste | doctolib login    (ou : xclip -o -selection clipboard)
+   Windows : Get-Clipboard | doctolib login
+
+Traitez ce cookie comme un mot de passe, car il donne accès à votre compte.
+doctolib l'enregistre dans le trousseau et ne l'envoie qu'à Doctolib. Videz
+ensuite le presse-papiers.",
+        it: "Su macOS, `doctolib login` chiede email e password, apre la pagina di accesso di
+Doctolib in una piccola finestra e la compila. Se Doctolib ti invia un codice via
+email, ti verrà chiesto anche quello. Salva le credenziali nel portachiavi: la
+prossima volta ti servirà al massimo un codice. Per accedere manualmente nella
+finestra, lascia vuota l'email.
+
+Con Firefox, accedi su https://www.doctolib.de, lascia aperto il browser, attendi
+30 secondi ed esegui `doctolib login --from firefox`.
+
+Su altri sistemi, o tramite SSH, copia il cookie di sessione dal browser:
+
+1. Accedi su https://www.doctolib.de, poi apri questa pagina. Mostra solo dati
+   tecnici:
+   https://www.doctolib.de/authn/patient/realms/doctolib-patient/.well-known/openid-configuration
+2. Apri gli strumenti di sviluppo e copia il cookie KEYCLOAK_IDENTITY:
+   Safari:  Sviluppo > Mostra Web Inspector > Archiviazione > Cookie
+   Chrome:  Visualizza > Opzioni per sviluppatori > Strumenti per sviluppatori >
+            Applicazione > Cookie
+   Firefox: Strumenti > Strumenti del browser > Strumenti di sviluppo web >
+            Archiviazione > Cookie
+   In alternativa, ricarica la pagina nella scheda Rete e copia la richiesta come
+   cURL.
+3. Passa gli appunti a doctolib:
+   macOS:   pbpaste | doctolib login
+   Linux:   wl-paste | doctolib login    (oppure: xclip -o -selection clipboard)
+   Windows: Get-Clipboard | doctolib login
+
+Tratta questo cookie come una password, perché dà accesso al tuo account.
+doctolib lo salva nel portachiavi e lo invia solo a Doctolib. Al termine, svuota
+gli appunti.",
+    )
+}
 
 /// Result of `logout`.
 #[derive(Debug, Serialize)]
@@ -51,7 +149,15 @@ pub(crate) struct SignedOut {
 /// Reads the text containing the cookie. Terminals truncate long lines and
 /// would display it, so it has to be piped in.
 pub(crate) fn input(terminal: bool, mut from: impl Read) -> anyhow::Result<String> {
-    anyhow::ensure!(!terminal, "pipe the cookie into this command\n\n{HOW}");
+    if terminal {
+        let how = how();
+        anyhow::bail!(tr!(
+            en: "pipe the cookie into this command\n\n{how}",
+            de: "Übergeben Sie das Cookie über eine Pipe an diesen Befehl\n\n{how}",
+            fr: "transmettez le cookie à cette commande via un pipe\n\n{how}",
+            it: "passa il cookie a questo comando tramite una pipe\n\n{how}",
+        ));
+    }
     let mut text = Vec::new();
     from.read_to_end(&mut text)?;
     Ok(String::from_utf8_lossy(&text).into_owned())
@@ -66,7 +172,12 @@ pub(crate) async fn login(
 ) -> anyhow::Result<()> {
     let client = Client::new(config)?;
     if input.trim().is_empty() {
-        let message = "the input is empty, see `doctolib login --help`".to_owned();
+        let message = tr!(
+            en: "the input is empty, see `doctolib login --help`",
+            de: "Die Eingabe ist leer, siehe `doctolib login --help`",
+            fr: "aucune donnée reçue, voir `doctolib login --help`",
+            it: "nessun dato ricevuto, vedi `doctolib login --help`",
+        );
         return Err(Error::InvalidInput(message).into());
     }
     let result = Account::login(&client, config, &keychain?, input).await?;

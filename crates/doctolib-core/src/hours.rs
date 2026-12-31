@@ -4,7 +4,7 @@ use jiff::civil::{Date, DateTime, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::Error;
+use crate::{Error, Lang, tr};
 
 /// A day of the week.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -29,28 +29,41 @@ impl Weekday {
         Self::Sat,
         Self::Sun,
     ];
-    /// English and German names, in the order of [`Self::ALL`].
-    const NAMES: [[&str; 2]; 7] = [
-        ["monday", "montag"],
-        ["tuesday", "dienstag"],
-        ["wednesday", "mittwoch"],
-        ["thursday", "donnerstag"],
-        ["friday", "freitag"],
-        ["saturday", "samstag"],
-        ["sunday", "sonntag"],
+    /// English, German, French and Italian names, in the order of
+    /// [`Self::ALL`].
+    const NAMES: [[&str; 4]; 7] = [
+        ["monday", "montag", "lundi", "lunedi"],
+        ["tuesday", "dienstag", "mardi", "martedi"],
+        ["wednesday", "mittwoch", "mercredi", "mercoledi"],
+        ["thursday", "donnerstag", "jeudi", "giovedi"],
+        ["friday", "freitag", "vendredi", "venerdi"],
+        ["saturday", "samstag", "samedi", "sabato"],
+        ["sunday", "sonntag", "dimanche", "domenica"],
     ];
 
     /// Parses a day from its name or an abbreviation, e.g. `fri`, `fr` or
-    /// `Freitag`.
+    /// `Freitag`. `di` is Tuesday (Dienstag) and `do` is Thursday
+    /// (Donnerstag); the French and Italian Sundays take three letters.
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim().to_lowercase();
-        let starts = |names: &[&str; 2]| names.iter().any(|name| name.starts_with(&text));
+        let text = text.trim().to_lowercase().replace('ì', "i");
+        let starts = |names: &[&str; 4]| names.iter().any(|name| name.starts_with(&text));
         let at = Self::NAMES.iter().position(starts);
         at.filter(|_| text.len() >= 2).map(|at| Self::ALL[at])
     }
 
     pub fn name(self) -> &'static str {
         &Self::NAMES[self as usize][0][..3]
+    }
+
+    /// Abbreviation in the current language, e.g. `mon`, `Mo` or `lun.`.
+    pub fn label(self) -> &'static str {
+        let names = match Lang::current() {
+            Lang::En => return self.name(),
+            Lang::De => ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+            Lang::Fr => ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."],
+            Lang::It => ["lun", "mar", "mer", "gio", "ven", "sab", "dom"],
+        };
+        names[self as usize]
     }
 
     fn of(day: Date) -> Self {
@@ -90,8 +103,13 @@ impl Hours {
     pub(crate) fn check(&self) -> Result<(), Error> {
         let empty = |(after, before)| after >= before;
         if self.after.zip(self.before).is_some_and(empty) {
-            let message = "the `after` time must be earlier than the `before` time";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "the `after` time must be earlier than the `before` time",
+                de: "Die Uhrzeit von `after` muss vor der von `before` liegen",
+                fr: "l'heure de `after` doit précéder celle de `before`",
+                it: "l'orario di `after` deve precedere quello di `before`",
+            );
+            return Err(Error::InvalidInput(message));
         }
         Ok(())
     }
@@ -121,7 +139,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_days_in_two_languages() {
+    fn parses_days_in_all_languages() {
         for (text, name) in [
             ("mo", "mon"),
             ("Tue", "tue"),
@@ -131,12 +149,28 @@ mod tests {
             ("fr", "fri"),
             (" saturday ", "sat"),
             ("so", "sun"),
+            ("lun", "mon"),
+            ("Mercredi", "wed"),
+            ("giovedì", "thu"),
+            ("dim", "sun"),
+            ("dom", "sun"),
         ] {
             assert_eq!(Weekday::parse(text).map(Weekday::name), Some(name));
         }
         for text in ["", "m", "xx", "mondays"] {
             assert_eq!(Weekday::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn abbreviates_days_in_all_languages() {
+        for lang in Lang::ALL {
+            for day in Weekday::ALL {
+                let label = lang.within(|| day.label());
+                assert_eq!(Weekday::parse(label.trim_end_matches('.')), Some(day));
+            }
+        }
+        assert_eq!(Lang::De.within(|| Weekday::Sun.label()), "So");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::model::{Lookup, Profile, SpecialtyName};
-use crate::{Client, Error};
+use crate::{Client, Error, tr};
 
 const PATH: &str = "/patient-health-search/api/v1/autocomplete";
 
@@ -51,7 +51,12 @@ impl Client {
     pub async fn lookup(&self, text: &str) -> Result<Lookup, Error> {
         let text = text.trim();
         if text.is_empty() {
-            return Err(Error::InvalidInput("the search text is empty".to_owned()));
+            return Err(Error::InvalidInput(tr!(
+                en: "the search text is empty",
+                de: "Der Suchtext ist leer",
+                fr: "le texte à rechercher est vide",
+                it: "il testo da cercare è vuoto",
+            )));
         }
         let answer: Answer = self
             .doctolib

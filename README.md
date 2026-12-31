@@ -65,6 +65,7 @@ Dr. Max Beispiel, Zahnarzt
   - [Saved searches](#saved-searches)
   - [Blocklist](#blocklist)
   - [Settings](#settings)
+  - [Language](#language)
   - [Your files](#your-files)
 - [Your account](#your-account)
   - [Sign in](#sign-in)
@@ -110,6 +111,10 @@ sha256sum --check --ignore-missing SHA256SUMS.txt
 ## Usage
 
 All examples use made-up data. Run any command with `--help` for details.
+
+`doctolib` speaks German, French, Italian and English. By default, it uses the language of the Doctolib
+site you search. The examples are in English; to get the same output, run `doctolib config set lang en`
+(see [Language](#language)).
 
 | Command | Description |
 | --- | --- |
@@ -436,6 +441,7 @@ Zahnarztpraxis am Markt, Zahnarzt
 | `sectors` | e.g. `contracted_1` | `search`, `earliest` 🇫🇷 |
 | `after`, `before` | time such as `17:00` | `earliest`, `slots` |
 | `weekdays` | days such as `mon,fri` | `earliest`, `slots` |
+| `lang` | `en`, `de`, `fr`, `it` | all commands, see [Language](#language) |
 | `output` | `text`, `json`, `yaml` | all commands |
 | `agent_login` | `on`, `off` | lets agents [sign in](#let-agents-sign-in) (macOS) |
 | `agent_booking` | `on`, `off` | lets agents [book and cancel](#let-agents-book-and-cancel) |
@@ -447,6 +453,24 @@ location only applies in your saved country.
 
 Run `doctolib config` to see all settings and where they come from, `doctolib config unset <setting>`
 to remove one, and `doctolib config path` to find the file.
+
+### Language
+
+Text output, error messages, prompts and `--help` are in the language of the Doctolib site you use:
+German for doctolib.de, French for doctolib.fr and Italian for doctolib.it. To choose another language,
+use `--lang` for one command, or save it:
+
+```sh
+doctolib --lang en earliest Zahnarzt Musterstadt
+doctolib config set lang en
+```
+
+- Dates, prices and distances follow the language, e.g. `31.01.2027` in German. `--from`, `--until`,
+  `--since`, `book` and `cancel` accept dates in this format as well as `2027-01-31`.
+- Commands, options, settings and their values are the same in every language. So are the field names and
+  `status` values in JSON and YAML. Only the `error` message is translated.
+- Text from Doctolib, such as names, appointment types and notices, is shown as is.
+- The MCP server always uses English for its own texts.
 
 ### Your files
 
@@ -844,6 +868,7 @@ it again.
 | Variable | Description |
 | --- | --- |
 | `DOCTOLIB_COUNTRY`, `DOCTOLIB_OUTPUT` | Same as `--country` and `-o` |
+| `DOCTOLIB_LANG` | Same as `--lang` |
 | `DOCTOLIB_CONFIG` | Path of the settings file |
 | `DOCTOLIB_SESSION` | Sign-in cookie, for systems without a keychain |
 | `DOCTOLIB_NO_KEYCHAIN=1` | Disables the keychain |

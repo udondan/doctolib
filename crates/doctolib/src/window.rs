@@ -17,7 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use doctolib_core::{Account, Client, Config, Credentials, Error, Keychain, dirs};
+use doctolib_core::{Account, Client, Config, Credentials, Error, Keychain, Lang, dirs, tr};
 use muda::{Menu, PredefinedMenuItem, Submenu};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -27,7 +27,7 @@ use tao::platform::run_return::EventLoopExtRunReturn as _;
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
-use crate::{agent, terminal};
+use crate::{agent, settings, terminal};
 use exchange::Exchange;
 use progress::Progress;
 
@@ -43,16 +43,23 @@ pub(crate) fn possible(env: &impl Fn(&str) -> Option<String>) -> bool {
 
 /// Creates the menu. Copy and paste shortcuts don't work without one.
 fn menu() -> Result<Menu, muda::Error> {
-    let app = Submenu::with_items("doctolib", true, &[&PredefinedMenuItem::quit(None)])?;
+    let edit = tr!(en: "Edit", de: "Bearbeiten", fr: "Édition", it: "Modifica");
+    let quit = tr!(en: "Quit", de: "Beenden", fr: "Quitter", it: "Esci");
+    let undo = tr!(en: "Undo", de: "Widerrufen", fr: "Annuler", it: "Annulla");
+    let cut = tr!(en: "Cut", de: "Ausschneiden", fr: "Couper", it: "Taglia");
+    let copy = tr!(en: "Copy", de: "Kopieren", fr: "Copier", it: "Copia");
+    let paste = tr!(en: "Paste", de: "Einsetzen", fr: "Coller", it: "Incolla");
+    let all = tr!(en: "Select All", de: "Alles auswählen", fr: "Tout sélectionner", it: "Seleziona tutto");
+    let app = Submenu::with_items("doctolib", true, &[&PredefinedMenuItem::quit(Some(&quit))])?;
     let edit = Submenu::with_items(
-        "Edit",
+        edit,
         true,
         &[
-            &PredefinedMenuItem::undo(None),
-            &PredefinedMenuItem::cut(None),
-            &PredefinedMenuItem::copy(None),
-            &PredefinedMenuItem::paste(None),
-            &PredefinedMenuItem::select_all(None),
+            &PredefinedMenuItem::undo(Some(&undo)),
+            &PredefinedMenuItem::cut(Some(&cut)),
+            &PredefinedMenuItem::copy(Some(&copy)),
+            &PredefinedMenuItem::paste(Some(&paste)),
+            &PredefinedMenuItem::select_all(Some(&all)),
         ],
     )?;
     Menu::with_items(&[&app, &edit])
@@ -92,20 +99,38 @@ enum Message {
     Interrupt,
 }
 
+fn interrupted() -> String {
+    tr!(en: "interrupted", de: "Abgebrochen", fr: "interrompu", it: "interrotto")
+}
+
 /// Returns the credentials to use and whether they're new.
 async fn credentials(keychain: &Keychain) -> anyhow::Result<Option<(Credentials, bool)>> {
     if let Some(stored) = keychain.credentials()? {
         return Ok(Some((stored, false)));
     }
-    let question = "Doctolib email (leave empty to sign in manually):";
-    let email = terminal::ask(question).await?;
-    let email = email.context("interrupted")?.trim().to_owned();
+    let question = tr!(
+        en: "Doctolib email (leave empty to sign in manually):",
+        de: "E-Mail-Adresse bei Doctolib (leer lassen, um sich im Fenster anzumelden):",
+        fr: "Adresse e-mail Doctolib (laissez vide pour vous connecter dans la fenêtre) :",
+        it: "Email di Doctolib (lascia vuoto per accedere dalla finestra):",
+    );
+    let email = terminal::ask(&question).await?;
+    let email = email.with_context(interrupted)?.trim().to_owned();
     if email.is_empty() {
         return Ok(None);
     }
-    let password = terminal::ask_hidden("Password:").await?;
-    let password = password.context("interrupted")?;
-    anyhow::ensure!(!password.is_empty(), "the password is empty");
+    let question = tr!(en: "Password:", de: "Passwort:", fr: "Mot de passe :", it: "Password:");
+    let password = terminal::ask_hidden(&question).await?;
+    let password = password.with_context(interrupted)?;
+    anyhow::ensure!(
+        !password.is_empty(),
+        tr!(
+            en: "the password is empty",
+            de: "Das Passwort ist leer",
+            fr: "le mot de passe est vide",
+            it: "la password è vuota",
+        )
+    );
     Ok(Some((Credentials::new(email, password), true)))
 }
 
@@ -123,21 +148,32 @@ fn noted<T: Default>(result: Result<T, doctolib_core::Error>) -> T {
 pub(crate) async fn sign_in(base_url: &str, keychain: &Keychain) -> anyhow::Result<String> {
     let with = credentials(keychain).await?;
     let mut progress = Progress::default();
+    let lang = Lang::current();
     let known = noted(keychain.device()).unwrap_or_default();
     let with_these = with.as_ref().map(|(with, _)| with);
-    let done = open(base_url, &known, with_these, &mut progress);
+    let done = open(base_url, &known, with_these, &mut progress, lang);
     if progress.refused && noted(keychain.delete_credentials()) {
         // Otherwise the next sign-in would use the wrong credentials again.
-        eprintln!("Removed your saved email and password from the keychain.");
+        let text = tr!(
+            en: "Removed your saved email and password from the keychain.",
+            de: "Ihre gespeicherte E-Mail-Adresse und Ihr Passwort wurden aus dem Schlüsselbund entfernt.",
+            fr: "Votre adresse e-mail et votre mot de passe ont été supprimés du trousseau.",
+            it: "L'email e la password salvate sono state rimosse dal portachiavi.",
+        );
+        eprintln!("{text}");
     }
     let SignIn { identity, device } = done?;
     noted(keychain.set_device(&device));
     if let Some((with, true)) = with
         && !progress.refused
     {
-        let question = "Save your email and password in the keychain? Next time you'll need a code \
-                        at most. [y/N]";
-        let keep = terminal::ask(question).await?.unwrap_or_default();
+        let question = tr!(
+            en: "Save your email and password in the keychain? Next time you'll need a code at most. [y/N]",
+            de: "E-Mail-Adresse und Passwort im Schlüsselbund speichern? Beim nächsten Mal brauchen Sie dann höchstens einen Code. [j/N]",
+            fr: "Enregistrer votre adresse e-mail et votre mot de passe dans le trousseau ? La prochaine fois, il vous faudra tout au plus un code. [o/N]",
+            it: "Salvare email e password nel portachiavi? La prossima volta ti servirà al massimo un codice. [s/N]",
+        );
+        let keep = terminal::ask(&question).await?.unwrap_or_default();
         if terminal::is_yes(&keep) {
             noted(keychain.set_credentials(&with));
         }
@@ -151,11 +187,14 @@ pub(crate) async fn serve(
     config: &Config,
     keychain: Result<Keychain, Error>,
 ) -> anyhow::Result<()> {
-    let dir = dirs::state().context("the home directory is unknown")?;
+    // Agents get English messages, but the user may see the window.
+    let lang = Lang::current();
+    Lang::En.set();
+    let dir = dirs::state().context(settings::homeless())?;
     let Some(agent) = Exchange::listen(&dir.join(agent::SOCKET))? else {
         return Ok(());
     };
-    let done = sign_in_for(config, keychain, &agent).await;
+    let done = sign_in_for(config, keychain, &agent, lang).await;
     let stay = match &done {
         // In case the agent asks again after the user has finished signing in.
         Ok(()) => 30,
@@ -174,6 +213,7 @@ async fn sign_in_for(
     config: &Config,
     keychain: Result<Keychain, Error>,
     agent: &Arc<Exchange>,
+    lang: Lang,
 ) -> anyhow::Result<()> {
     let keychain = keychain?;
     let with = keychain.credentials()?.context(
@@ -182,7 +222,7 @@ async fn sign_in_for(
     )?;
     let mut progress = Progress::for_agent(Arc::clone(agent));
     let known = noted(keychain.device()).unwrap_or_default();
-    let done = open(&config.base_url, &known, Some(&with), &mut progress);
+    let done = open(&config.base_url, &known, Some(&with), &mut progress, lang);
     agent.work();
     if progress.refused {
         noted(keychain.delete_credentials());
@@ -223,13 +263,29 @@ fn window(
     known: &str,
     visible: bool,
     events: &EventLoop<Message>,
+    lang: Lang,
 ) -> anyhow::Result<(Window, Page)> {
+    let title = lang.within(|| {
+        tr!(
+            en: "Sign in to Doctolib",
+            de: "Bei Doctolib anmelden",
+            fr: "Connexion à Doctolib",
+            it: "Accedi a Doctolib",
+        )
+    });
     let window = WindowBuilder::new()
-        .with_title("Sign in to Doctolib")
+        .with_title(title)
         .with_inner_size(LogicalSize::new(520.0, 780.0))
         .with_visible(visible)
         .build(events)
-        .context("can't open a window")?;
+        .with_context(|| {
+            tr!(
+                en: "can't open a window",
+                de: "Das Fenster lässt sich nicht öffnen",
+                fr: "impossible d'ouvrir une fenêtre",
+                it: "impossibile aprire una finestra",
+            )
+        })?;
     let sign_in = format!("{base_url}/authn/");
     let (pages, from) = (events.create_proxy(), sign_in.clone());
     let view = WebViewBuilder::new()
@@ -241,7 +297,14 @@ fn window(
             }
         })
         .build(&window)
-        .context("can't open the sign-in page")?;
+        .with_context(|| {
+            tr!(
+                en: "can't open the sign-in page",
+                de: "Die Anmeldeseite lässt sich nicht öffnen",
+                fr: "impossible d'ouvrir la page de connexion",
+                it: "impossibile aprire la pagina di accesso",
+            )
+        })?;
     let host = base_url.parse::<wry::http::Uri>()?;
     let host = host.host().unwrap_or_default().to_owned();
     for cookie in device::restore(known, &host) {
@@ -308,6 +371,7 @@ fn open(
     known: &str,
     with: Option<&Credentials>,
     progress: &mut Progress,
+    lang: Lang,
 ) -> anyhow::Result<SignIn> {
     let mut events: EventLoop<Message> = EventLoopBuilder::with_user_event().build();
     let visible = progress.agent.is_none();
@@ -316,21 +380,37 @@ fn open(
     } else {
         ActivationPolicy::Accessory
     });
-    let menu = menu().context("can't create the window's menu")?;
+    let menu = lang.within(menu).with_context(|| {
+        tr!(
+            en: "can't create the window's menu",
+            de: "Das Menü des Fensters lässt sich nicht erstellen",
+            fr: "impossible de créer le menu de la fenêtre",
+            it: "impossibile creare il menu della finestra",
+        )
+    })?;
     menu.init_for_nsapp();
-    let (window, page) = window(base_url, known, visible, &events)?;
+    let (window, page) = window(base_url, known, visible, &events, lang)?;
     eprintln!(
         "{}",
         match with {
-            Some(_) =>
-                "Signing in. If the window asks for anything else, please complete it there.",
-            None => "Please sign in to Doctolib in the window. It will close automatically.",
+            Some(_) => tr!(
+                en: "Signing in. If the window asks for anything else, please complete it there.",
+                de: "Sie werden angemeldet. Falls das Fenster noch etwas verlangt, erledigen Sie es bitte dort.",
+                fr: "Connexion en cours. Si la fenêtre demande autre chose, complétez-la directement.",
+                it: "Accesso in corso. Se la finestra richiede altro, completa lì l'operazione.",
+            ),
+            None => tr!(
+                en: "Please sign in to Doctolib in the window. It will close automatically.",
+                de: "Bitte melden Sie sich im Fenster bei Doctolib an. Es schließt sich automatisch.",
+                fr: "Veuillez vous connecter à Doctolib dans la fenêtre. Elle se fermera automatiquement.",
+                it: "Accedi a Doctolib nella finestra. Si chiuderà automaticamente.",
+            ),
         }
     );
 
     send_ticks(&events)?;
 
-    let interrupted = Cell::new(false);
+    let stopped = Cell::new(false);
     let cookie = Cell::new(None);
     let mut done = false;
     events.run_return(|event, _, next| {
@@ -350,7 +430,7 @@ fn open(
                 ..
             } => done = true,
             Event::UserEvent(Message::Interrupt) => {
-                interrupted.set(true);
+                stopped.set(true);
                 eprintln!();
                 done = true;
             }
@@ -371,10 +451,17 @@ fn open(
             window.set_visible(false);
         }
     });
-    anyhow::ensure!(!interrupted.get(), "interrupted");
+    anyhow::ensure!(!stopped.get(), interrupted());
     let cookie = cookie.into_inner();
     if let (None, Some(reason)) = (&cookie, progress.failed()) {
         anyhow::bail!(reason);
     }
-    cookie.context("the window was closed before the sign-in was complete")
+    cookie.with_context(|| {
+        tr!(
+            en: "the window was closed before the sign-in was complete",
+            de: "Das Fenster wurde geschlossen, bevor die Anmeldung abgeschlossen war",
+            fr: "la fenêtre a été fermée avant la fin de la connexion",
+            it: "la finestra è stata chiusa prima di completare l'accesso",
+        )
+    })
 }

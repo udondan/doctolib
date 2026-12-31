@@ -11,7 +11,7 @@ mod form;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use jiff::civil::Date;
+use jiff::civil::{Date, date};
 use jiff::{Timestamp, Unit};
 use reqwest::Method;
 use serde::Deserialize;
@@ -26,7 +26,7 @@ use crate::model::{
     Address, AppointmentType, Appointments, BookingPlan, OwnAppointment, ProfileDetails, TypeName,
 };
 use crate::slots::{choose, instant, insured, practice_in};
-use crate::{Client, Country, Error, Insurance, SlotsQuery};
+use crate::{Client, Country, Error, Insurance, SlotsQuery, iso, tr};
 
 const DRAFT: &str = "/online_booking/draft.json";
 const PATIENTS: &str = "/account/master_patients.json";
@@ -128,9 +128,12 @@ fn choose_person<'a>(people: &'a [Person], name: Option<&str>) -> Result<&'a Per
         return Ok(person);
     }
     let names: Vec<_> = people.iter().map(Person::name).collect();
-    let message = format!(
-        "choose one of the people in your account: {}",
-        names.join(", ")
+    let names = names.join(", ");
+    let message = tr!(
+        en: "choose one of the people in your account: {names}",
+        de: "Wählen Sie eine der Personen in Ihrem Konto: {names}",
+        fr: "choisissez l'une des personnes de votre compte : {names}",
+        it: "scegli una delle persone del tuo account: {names}",
     );
     Err(Error::InvalidInput(message))
 }
@@ -142,7 +145,7 @@ fn no_draft(reply: &Reply) -> bool {
 
 /// Finds the entry in `times` that matches `start`, exactly or to the minute.
 fn choose_time(times: &[String], start: &str) -> Option<String> {
-    let start = start.trim().replace(' ', "T");
+    let start = iso(start).replace(' ', "T");
     let minute = start.len() == "2027-01-31T09:00".len();
     let is = |time: &&String| **time == start || (minute && time.starts_with(&start));
     times.iter().find(is).cloned()
@@ -170,9 +173,9 @@ fn coming(list: Appointments) -> impl Iterator<Item = OwnAppointment> {
     all.filter(|own| !own.canceled)
 }
 
-fn website(why: impl Into<String>, url: &str) -> Error {
+fn website(why: String, url: &str) -> Error {
     Error::NeedsWebsite {
-        reason: why.into(),
+        reason: why,
         url: url.to_owned(),
     }
 }
@@ -203,15 +206,16 @@ impl Client {
             candidates.extend(free.slots);
         }
         if let [_, (_, second, _), ..] = &found[..] {
-            let message = format!(
-                "this profile has that slot at several practices: add the one you want to the URL, \
-                 e.g. ?pid=practice-{second}"
+            let message = tr!(
+                en: "this profile has that slot at several practices: add the one you want to the URL, e.g. ?pid=practice-{second}",
+                de: "Dieses Profil bietet den Termin in mehreren Praxen an. Ergänzen Sie die gewünschte in der URL, z. B. ?pid=practice-{second}",
+                fr: "ce profil propose ce créneau dans plusieurs cabinets : ajoutez celui de votre choix à l'URL, p. ex. ?pid=practice-{second}",
+                it: "questo profilo offre l'orario in più studi: aggiungi all'URL quello che preferisci, ad es. ?pid=practice-{second}",
             );
             return Err(Error::InvalidInput(message));
         }
         if found.is_empty() && requested {
-            let why = "the practice has to approve it first";
-            return Err(website(why, &profile.url));
+            return Err(website(form::on_request(), &profile.url));
         }
         candidates.sort_unstable();
         candidates.dedup();
@@ -250,21 +254,29 @@ impl Account {
 
     /// Reserves the slot and returns what would be booked. Nothing is booked
     /// until [`Self::confirm`]; [`Self::release`] gives the slot back.
+    #[expect(clippy::too_many_lines, reason = "each message has four lines")]
     pub async fn reserve(&self, client: &Client, order: &Order) -> Result<Reservation, Error> {
         if client.country != Country::Germany
             || Country::of_url(&order.url).is_some_and(|country| country != Country::Germany)
         {
-            let message = "appointments can only be booked in Germany";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "appointments can only be booked in Germany",
+                de: "Termine lassen sich nur in Deutschland buchen",
+                fr: "les rendez-vous ne peuvent être pris qu'en Allemagne",
+                it: "è possibile prenotare appuntamenti solo in Germania",
+            );
+            return Err(Error::InvalidInput(message));
         }
-        let day = order
-            .start
-            .trim()
-            .get(..10)
-            .and_then(|day| day.parse().ok());
+        let start = iso(&order.start);
+        let day = start.get(..10).and_then(|day| day.parse().ok());
         let day = day.ok_or_else(|| {
-            let start = &order.start;
-            Error::InvalidInput(format!("{start:?} is not a time like 2027-01-31 09:00"))
+            let (start, example) = (&order.start, crate::day(date(2027, 1, 31)));
+            Error::InvalidInput(tr!(
+                en: "{start:?} is not a time like {example} 09:00",
+                de: "{start:?} ist keine Zeitangabe wie {example} 09:00",
+                fr: "{start:?} n'est pas une date et une heure comme {example} 09:00",
+                it: "{start:?} non è una data con orario come {example} 09:00",
+            ))
         })?;
         let query = SlotsQuery {
             url: order.url.clone(),
@@ -287,23 +299,38 @@ impl Account {
 
         let mut session = self.ready().await?;
         if self.find(start).await?.is_some() {
-            let message = "you already have an appointment at that time";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "you already have an appointment at that time",
+                de: "Sie haben zu dieser Zeit bereits einen Termin",
+                fr: "vous avez déjà un rendez-vous à cette heure-là",
+                it: "hai già un appuntamento a quell'ora",
+            );
+            return Err(Error::InvalidInput(message));
         }
         let people = self.persons().await?;
         let person = choose_person(&people, order.person.as_deref())?;
         let held = self.exchange(&mut session, Method::GET, DRAFT, &[], None);
         if !no_draft(&held.await?) {
-            return Err(website("you have another unfinished booking", &profile.url));
+            let why = tr!(
+                en: "you have another unfinished booking",
+                de: "Sie haben noch eine andere Buchung nicht abgeschlossen",
+                fr: "vous avez une autre réservation en cours",
+                it: "hai un'altra prenotazione non completata",
+            );
+            return Err(website(why, &profile.url));
         }
 
         let insurance = person.insurance(order);
         // The account may list a different insurance than the search used.
         let agendas = kind.calendars(insurance, !order.existing_patient, None);
         if agendas.is_empty() || insurance.is_some_and(|own| !insured(kind, own)) {
-            let message =
-                "this appointment type isn't available with the insurance in your account";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "this appointment type isn't available with the insurance in your account",
+                de: "Diese Terminart gibt es nicht für die Versicherung in Ihrem Konto",
+                fr: "ce motif de consultation n'est pas proposé avec l'assurance indiquée dans votre compte",
+                it: "questa prestazione non è disponibile con l'assicurazione indicata nel tuo account",
+            );
+            return Err(Error::InvalidInput(message));
         }
         let body = json!({
             "source_action": "profile",
@@ -376,7 +403,13 @@ impl Account {
             });
         }
         if !reply.success || !error.is_null() {
-            return Err(website("Doctolib didn't reserve the slot", url));
+            let why = tr!(
+                en: "Doctolib didn't reserve the slot",
+                de: "Doctolib hat den Termin nicht reserviert",
+                fr: "Doctolib n'a pas réservé le créneau",
+                it: "Doctolib non ha riservato l'orario",
+            );
+            return Err(website(why, url));
         }
         let today = Country::Germany
             .time_zone()
@@ -392,7 +425,13 @@ impl Account {
         }
         // Never book for anyone other than the patient in the plan.
         if form.body["patient"]["uuid"] != *person.uuid {
-            return Err(website("Doctolib selected a different patient", url));
+            let why = tr!(
+                en: "Doctolib selected a different patient",
+                de: "Doctolib hat eine andere Person ausgewählt",
+                fr: "Doctolib a sélectionné un autre patient",
+                it: "Doctolib ha selezionato un altro paziente",
+            );
+            return Err(website(why, url));
         }
         let address = complete_address(&mut form.body, patient.address.as_ref())?;
         Ok((rules, form.body, address))
@@ -409,14 +448,24 @@ impl Account {
         let mut session = self.session.lock().await;
         if session.held.is_some_and(|held| held != number) {
             // Confirming now would book the newer reservation.
-            let message = "another slot has been reserved in the meantime";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "another slot has been reserved in the meantime",
+                de: "Inzwischen wurde ein anderer Termin reserviert",
+                fr: "un autre créneau a été réservé entre-temps",
+                it: "nel frattempo è stato riservato un altro orario",
+            );
+            return Err(Error::InvalidInput(message));
         }
         if !session.fresh() || session.held.is_none() {
             drop(session);
             self.release().await?;
-            let message = "the reservation has expired, please book again";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "the reservation has expired, please book again",
+                de: "Die Reservierung ist abgelaufen, bitte buchen Sie erneut",
+                fr: "la réservation du créneau a expiré, veuillez recommencer",
+                it: "la prenotazione temporanea è scaduta, ripeti la prenotazione",
+            );
+            return Err(Error::InvalidInput(message));
         }
         let sent = self.exchange(&mut session, Method::POST, CONFIRM, &[], Some(&body));
         let sent = match unless_unsent(sent.await) {
@@ -424,7 +473,12 @@ impl Account {
             Err(error) => return Err(self.give_up(&mut session, error).await),
         };
         let refusal = match sent {
-            Some(reply) if !reply.success => "Doctolib rejected the booking",
+            Some(reply) if !reply.success => tr!(
+                en: "Doctolib rejected the booking",
+                de: "Doctolib hat die Buchung abgelehnt",
+                fr: "Doctolib a refusé la réservation",
+                it: "Doctolib ha rifiutato la prenotazione",
+            ),
             reply => {
                 if let Some(own) = self.look(start).await? {
                     session.held = None;
@@ -437,7 +491,12 @@ impl Account {
                 if !reply.is_some_and(step) {
                     return Err(Error::OutcomeUnknown);
                 }
-                "Doctolib asks for another step"
+                tr!(
+                    en: "Doctolib asks for another step",
+                    de: "Doctolib verlangt einen weiteren Schritt",
+                    fr: "Doctolib demande une étape supplémentaire",
+                    it: "Doctolib richiede un altro passaggio",
+                )
             }
         };
         let refusal = website(refusal, &plan.url);
@@ -497,7 +556,12 @@ impl Account {
             session.token = None;
         }
         Err(Error::NotReleased {
-            reason: "nothing was booked".to_owned(),
+            reason: tr!(
+                en: "nothing was booked",
+                de: "Es wurde nichts gebucht",
+                fr: "aucun rendez-vous n'a été pris",
+                it: "non è stato prenotato nulla",
+            ),
         })
     }
 
@@ -517,6 +581,7 @@ mod tests {
         let times = ["2099-01-20T09:00:00.000+01:00".to_owned()];
         let found = |start| choose_time(&times, start).is_some();
         assert!(found(" 2099-01-20 09:00 ") && found("2099-01-20T09:00") && found(&times[0]));
+        assert!(found("20.01.2099 09:00") && found("20/01/2099 09:00"));
         for start in ["", "2099-01-20", "2099-01-20 09:0", "2099-01-20 09:01"] {
             assert!(!found(start), "{start}");
         }

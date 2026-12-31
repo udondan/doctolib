@@ -12,7 +12,9 @@ give them the `url` from the result so that they can book on the website.
 
 ## Commands
 
-Always pass `-o json` if you parse the output.
+Always pass `-o json` if you parse the output. Messages are in the language of the country's site by
+default. Add `--lang en` (or `de`, `fr`, `it`) to choose another one, e.g. for `--help`. Field names and
+`status` values are the same in every language.
 
 | Task | Command |
 | --- | --- |

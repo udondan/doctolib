@@ -6,7 +6,7 @@ use serde_json::json;
 use super::{LOOKS, choose_time, coming, unless_unsent};
 use crate::http::Reply;
 use crate::model::OwnAppointment;
-use crate::{Account, Error};
+use crate::{Account, Error, tr};
 
 /// The cancellation reasons Doctolib offers.
 pub const CANCEL_REASONS: [&str; 5] = [
@@ -47,14 +47,18 @@ impl Account {
         let mut found = coming(self.list().await?).filter(is);
         match (found.next(), found.next()) {
             (Some(own), None) => Ok(own),
-            (None, _) => Err(Error::NotFound(format!(
-                "you have no upcoming appointment {which:?}, see `doctolib appointments`"
+            (None, _) => Err(Error::NotFound(tr!(
+                en: "you have no upcoming appointment {which:?}, see `doctolib appointments`",
+                de: "kein bevorstehender Termin {which:?}, siehe `doctolib appointments`",
+                fr: "aucun rendez-vous à venir {which:?}, voir `doctolib appointments`",
+                it: "nessun prossimo appuntamento {which:?}, vedi `doctolib appointments`",
             ))),
-            (Some(_), Some(_)) => Err(Error::InvalidInput(
-                "you have several appointments at that time: use the ID from `doctolib -o json \
-                 appointments`"
-                    .to_owned(),
-            )),
+            (Some(_), Some(_)) => Err(Error::InvalidInput(tr!(
+                en: "you have several appointments at that time: use the ID from `doctolib -o json appointments`",
+                de: "Sie haben zu dieser Zeit mehrere Termine. Verwenden Sie die ID aus `doctolib -o json appointments`",
+                fr: "vous avez plusieurs rendez-vous à cette heure-là : utilisez l'identifiant affiché par `doctolib -o json appointments`",
+                it: "hai più appuntamenti a quell'ora: usa l'ID mostrato da `doctolib -o json appointments`",
+            ))),
         }
     }
 
@@ -66,11 +70,22 @@ impl Account {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-_=".contains(c));
         if !plain || !CANCEL_REASONS.contains(&reason) {
-            let message = format!("the reason must be one of {}", CANCEL_REASONS.join(", "));
+            let all = CANCEL_REASONS.join(", ");
+            let message = tr!(
+                en: "the reason must be one of {all}",
+                de: "Als Grund möglich sind: {all}",
+                fr: "le motif doit être l'une de ces valeurs : {all}",
+                it: "il motivo deve essere uno di questi: {all}",
+            );
             return Err(Error::InvalidInput(message));
         }
         if message.chars().count() > MAX_MESSAGE {
-            let message = format!("the message can't be longer than {MAX_MESSAGE} characters");
+            let message = tr!(
+                en: "the message can't be longer than {MAX_MESSAGE} characters",
+                de: "Die Nachricht darf höchstens {MAX_MESSAGE} Zeichen lang sein",
+                fr: "le message ne peut pas dépasser {MAX_MESSAGE} caractères",
+                it: "il messaggio non può superare i {MAX_MESSAGE} caratteri",
+            );
             return Err(Error::InvalidInput(message));
         }
         let mut session = self.ready().await?;
