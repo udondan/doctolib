@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::lookup::full_name;
 use crate::model::{Document, Documents, called};
-use crate::{Account, Country, Error};
+use crate::{Account, Country, Error, tr};
 
 const PATH: &str = "/account/documents.json";
 
@@ -111,11 +111,22 @@ impl Documents {
             let mut found = found
                 .by_ref()
                 .filter(|one| !start.is_empty() && one.id.starts_with(start));
-            let missing = || Error::NotFound(format!("no document found with ID {start:?}"));
+            let missing = || {
+                Error::NotFound(tr!(
+                    en: "no document found with ID {start:?}",
+                    de: "kein Dokument mit der ID {start:?}",
+                    fr: "aucun document avec l'identifiant {start:?}",
+                    it: "nessun documento con l'ID {start:?}",
+                ))
+            };
             let one = found.next().ok_or_else(missing)?;
             if found.next().is_some() {
-                let message =
-                    format!("several document IDs start with {start:?}: use more characters");
+                let message = tr!(
+                    en: "several document IDs start with {start:?}: use more characters",
+                    de: "Mehrere Dokument-IDs beginnen mit {start:?}. Geben Sie mehr Zeichen an",
+                    fr: "plusieurs identifiants de documents commencent par {start:?} : saisissez davantage de caractères",
+                    it: "più ID di documenti iniziano con {start:?}: inserisci più caratteri",
+                );
                 return Err(Error::InvalidInput(message));
             }
             if !documents.contains(one) {
@@ -135,7 +146,12 @@ impl Account {
             .as_ref()
             .is_some_and(|name| name.trim().is_empty())
         {
-            return Err(Error::InvalidInput("the name is empty".to_owned()));
+            return Err(Error::InvalidInput(tr!(
+                en: "the name is empty",
+                de: "Der Name ist leer",
+                fr: "le nom est vide",
+                it: "il nome è vuoto",
+            )));
         }
         let old = self.session.lock().await.fresh();
         let mut session = self.ready().await?;
@@ -173,12 +189,29 @@ impl Account {
         drop(self.ready().await?);
         let path = document.path.as_deref();
         let url = path.and_then(|path| self.http.page(path));
-        let missing = || Error::NotFound("this document has no file".to_owned());
+        let missing = || {
+            Error::NotFound(tr!(
+                en: "this document has no file",
+                de: "Zu diesem Dokument gibt es keine Datei",
+                fr: "ce document ne contient aucun fichier",
+                it: "questo documento non contiene alcun file",
+            ))
+        };
         let content = self.http.download(url.ok_or_else(missing)?).await?;
         if !looks_like(&content, document.content_type.as_deref()) {
             return Err(Error::UnexpectedAnswer {
-                path: "a document".to_owned(),
-                reason: "the file is unreadable and may be encrypted".to_owned(),
+                path: tr!(
+                    en: "a document",
+                    de: "einem Dokument",
+                    fr: "un document",
+                    it: "un documento",
+                ),
+                reason: tr!(
+                    en: "the file is unreadable and may be encrypted",
+                    de: "Die Datei ist nicht lesbar und möglicherweise verschlüsselt",
+                    fr: "le fichier est illisible, il est peut-être chiffré",
+                    it: "il file è illeggibile e potrebbe essere cifrato",
+                ),
             });
         }
         Ok(content)

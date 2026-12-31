@@ -32,7 +32,8 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
         .env("DOCTOLIB_BASE_URL", url)
         .env("DOCTOLIB_GEOCODER_URL", url)
         // Tests must never touch the machine's keychain.
-        .env("DOCTOLIB_NO_KEYCHAIN", "1");
+        .env("DOCTOLIB_NO_KEYCHAIN", "1")
+        .env("DOCTOLIB_LANG", "en");
     command
 }
 
@@ -83,6 +84,46 @@ fn prints_the_version() {
 fn rejects_unusable_arguments() {
     assert_eq!(offline(&[]).status.code(), Some(2));
     assert_eq!(offline(&["--unknown"]).status.code(), Some(2));
+}
+
+#[test]
+fn speaks_the_language_of_the_site() {
+    let state = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let mut command = command(state.path(), "http://127.0.0.1:1", args);
+        let output = command.env_remove("DOCTOLIB_LANG").output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let text = ["-o", "text", "watch"];
+    let (_, out, _) = run(&text);
+    assert_eq!(out, "Keine gespeicherten Suchen.\n");
+    let (_, out, _) = run(&[&["--country", "fr"][..], &text].concat());
+    assert_eq!(out, "Aucune recherche enregistrée.\n");
+    let (_, out, _) = run(&[&["--lang", "it"][..], &text].concat());
+    assert_eq!(out, "Nessuna ricerca salvata.\n");
+
+    let (code, out, error) = run(&["watch", "--help"]);
+    assert_eq!((code, &*error), (Some(0), ""));
+    assert!(out.starts_with("Suchen speichern"), "{out}");
+    let (code, out, error) = run(&["--unknown"]);
+    assert_eq!((code, &*out), (Some(2), ""));
+    assert!(error.starts_with("Fehler: Unbekanntes Argument"), "{error}");
+    let (code, _, error) = run(&[]);
+    assert_eq!(code, Some(2));
+    assert!(error.contains("\nAufruf: doctolib "), "{error}");
+
+    // The setting applies to messages in JSON too, but not to the status.
+    run(&["config", "set", "lang", "fr"]);
+    let (_, _, error) = run(&["watch", "remove", "3"]);
+    let error: Value = serde_json::from_str(&error).unwrap();
+    assert_eq!(error["status"], "not_found");
+    let message = error["error"].as_str().unwrap();
+    assert!(message.starts_with("introuvable : "), "{message}");
 }
 
 #[test]

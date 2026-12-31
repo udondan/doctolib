@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use doctolib_core::model::{Document, Documents};
-use doctolib_core::{Account, Error};
+use doctolib_core::{Account, Error, tr};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
@@ -33,7 +33,13 @@ pub(crate) async fn save(
     directory: &Path,
 ) -> Result<Saved, Error> {
     let failed = |path: &Path, error: std::io::Error| {
-        Error::InvalidInput(format!("can't write {}: {error}", path.display()))
+        let path = path.display();
+        Error::InvalidInput(tr!(
+            en: "can't write {path}: {error}",
+            de: "{path} lässt sich nicht schreiben: {error}",
+            fr: "impossible d'écrire {path} : {error}",
+            it: "impossibile scrivere {path}: {error}",
+        ))
     };
     fs::create_dir_all(directory).map_err(|error| failed(directory, error))?;
     let mut files = Vec::new();

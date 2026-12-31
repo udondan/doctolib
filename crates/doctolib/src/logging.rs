@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::Context as _;
+use doctolib_core::tr;
 use tracing_subscriber::filter::{EnvFilter, LevelFilter};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -53,7 +54,12 @@ pub(crate) fn filter(verbose: u8, variable: Option<&str>) -> anyhow::Result<Opti
     let filter = EnvFilter::builder()
         .with_default_directive(LevelFilter::OFF.into())
         .parse(directives.join(","))
-        .with_context(|| format!("invalid {ENV_LOG} {spec:?}"))?;
+        .context(tr!(
+            en: "invalid {ENV_LOG} {spec:?}",
+            de: "Ungültiger Wert {spec:?} für {ENV_LOG}",
+            fr: "valeur {spec:?} incorrecte pour {ENV_LOG}",
+            it: "valore {spec:?} non valido per {ENV_LOG}",
+        ))?;
     Ok(Some(filter))
 }
 
@@ -71,7 +77,12 @@ pub(crate) fn init(verbose: u8) -> anyhow::Result<()> {
     tracing_subscriber::registry()
         .with(stderr.and_then(file).with_filter(filter))
         .try_init()
-        .context("can't start logging")
+        .context(tr!(
+            en: "can't start logging",
+            de: "Das Protokoll lässt sich nicht starten",
+            fr: "impossible de démarrer la journalisation",
+            it: "impossibile avviare il log",
+        ))
 }
 
 /// Opens the log file for appending and makes sure only the user can read it,
@@ -90,7 +101,15 @@ fn open(path: &Path) -> anyhow::Result<File> {
         }
         Ok(file)
     };
-    open().with_context(|| format!("can't open the log file {}", path.display()))
+    open().with_context(|| {
+        let path = path.display();
+        tr!(
+            en: "can't open the log file {path}",
+            de: "Die Protokolldatei {path} lässt sich nicht öffnen",
+            fr: "impossible d'ouvrir le fichier journal {path}",
+            it: "impossibile aprire il file di log {path}",
+        )
+    })
 }
 
 #[cfg(test)]

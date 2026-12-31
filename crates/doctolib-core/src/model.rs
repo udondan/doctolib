@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::age::AgeLimit;
-use crate::{Age, Error, Gender, Hours, Insurance, Weekday};
+use crate::{Age, Error, Gender, Hours, Insurance, Weekday, tr};
 
 /// Results of a lookup by name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -397,7 +397,12 @@ impl Appointments {
     /// words.
     pub fn only_for(mut self, name: &str) -> Result<Self, Error> {
         if name.trim().is_empty() {
-            return Err(Error::InvalidInput("the name is empty".to_owned()));
+            return Err(Error::InvalidInput(tr!(
+                en: "the name is empty",
+                de: "Der Name ist leer",
+                fr: "le nom est vide",
+                it: "il nome è vuoto",
+            )));
         }
         let fits = |own: &OwnAppointment| called(own.patient.as_deref(), name);
         for list in [&mut self.confirmed, &mut self.pending, &mut self.past] {

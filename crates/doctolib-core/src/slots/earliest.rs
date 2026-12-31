@@ -14,7 +14,7 @@ use crate::model::{
     SpecialtyName,
 };
 use crate::search::check_within;
-use crate::{Age, Client, Error, Hours, SearchQuery};
+use crate::{Age, Client, Error, Hours, SearchQuery, tr};
 use first::Look;
 
 /// Maximum number of practitioners [`Client::earliest`] checks.
@@ -126,7 +126,12 @@ impl Client {
     ) -> Result<Earliest, Error> {
         self.check_insurance(wanted.insurance)?;
         if !(1..=MAX_LIMIT).contains(&limit) {
-            let message = format!("the number of practitioners must be between 1 and {MAX_LIMIT}");
+            let message = tr!(
+                en: "the number of practitioners must be between 1 and {MAX_LIMIT}",
+                de: "Die Anzahl der Behandler muss zwischen 1 und {MAX_LIMIT} liegen",
+                fr: "le nombre de praticiens doit être compris entre 1 et {MAX_LIMIT}",
+                it: "il numero di professionisti deve essere compreso tra 1 e {MAX_LIMIT}",
+            );
             return Err(Error::InvalidInput(message));
         }
         wanted.hours.check()?;

@@ -10,6 +10,7 @@ mod calendar;
 mod completion;
 mod documents;
 mod firefox;
+mod help;
 mod logging;
 mod mcp;
 mod output;
@@ -29,7 +30,7 @@ use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::model::{Address, Appointments};
 use doctolib_core::{
     Account, Age, CANCEL_REASONS, Client, Config, Country, DocumentFilter, Error, Hours, Keychain,
-    Login, Order, Reader, SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
+    Lang, Login, Order, Reader, SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday, tr,
 };
 use jiff::Timestamp;
 use jiff::civil::{Date, Time};
@@ -72,6 +73,14 @@ struct Global {
             .map(|code| Country::from_code(&code).unwrap_or_default())
     )]
     country: Option<Country>,
+    /// Language of texts and help: en, de, fr or it. Defaults to your `config`
+    /// setting, then to the language of the Doctolib site you're using.
+    #[arg(
+        long, global = true, env = settings::ENV_LANG,
+        value_parser = PossibleValuesParser::new(Lang::ALL.map(Lang::code))
+            .map(|code| Lang::from_code(&code).unwrap_or_default())
+    )]
+    lang: Option<Lang>,
     /// Ignore your saved settings.
     #[arg(long, global = true)]
     no_config: bool,
@@ -120,7 +129,7 @@ enum Command {
         #[arg(long, value_parser = age)]
         age: Option<Age>,
         /// First day to show, e.g. 2027-01-31. Defaults to today.
-        #[arg(long)]
+        #[arg(long, value_parser = date)]
         from: Option<Date>,
         /// Number of days to show, up to 180. Every 15 days take about a
         /// second.
@@ -215,7 +224,7 @@ enum Command {
     ///
     /// While you're signed in, searches in Germany use your session too, so
     /// Doctolib can link them to your account.
-    #[command(after_help = account::HOW)]
+    #[command(after_help = account::how())]
     Login(LoginArgs),
     /// Sign out of doctolib. Your browser stays signed in.
     Logout {
@@ -229,7 +238,7 @@ enum Command {
     /// Settings are defaults for all commands and the MCP server: country,
     /// insurance (public or private), languages (e.g. en,tr), location, radius
     /// (in km), after and before (e.g. 17:00), weekdays (e.g. mon,fri),
-    /// sectors (🇫🇷 only) and output (text, json or yaml).
+    /// sectors (🇫🇷 only), lang (en, de, fr or it) and output (text, json or yaml).
     ///
     /// Three settings control what AI agents may do: `agent_login on` lets
     /// them sign in with your saved credentials, `agent_booking on` lets them
@@ -246,7 +255,7 @@ enum Command {
     /// The script asks the `doctolib` in your `PATH` for completions and never
     /// contacts Doctolib. Load it when your shell starts, as shown below, to
     /// keep it up to date.
-    #[command(after_help = completion::INSTALL)]
+    #[command(after_help = completion::install())]
     Completion {
         /// Shell name or path, e.g. `zsh` or `/bin/zsh`.
         #[arg(value_parser = completion::ShellParser, env = "SHELL", hide_env_values = true, allow_hyphen_values = true)]
@@ -262,7 +271,7 @@ struct EarliestArgs {
     #[command(flatten)]
     wanted: WantedArgs,
     /// First day to consider, e.g. 2027-01-31. Defaults to today.
-    #[arg(long)]
+    #[arg(long, value_parser = date)]
     from: Option<Date>,
     #[command(flatten)]
     refresh: RefreshArgs,
@@ -293,7 +302,7 @@ struct FilterArgs {
     #[arg(long)]
     kind: Option<String>,
     /// Only documents from this date onwards, e.g. 2027-01-31.
-    #[arg(long, value_name = "DAY")]
+    #[arg(long, value_name = "DAY", value_parser = date)]
     since: Option<Date>,
     /// Only documents you haven't opened yet.
     #[arg(long)]
@@ -386,7 +395,7 @@ struct WatchArgs {
     /// Last day to consider, e.g. 2027-01-31. Defaults to 60 days ahead, which
     /// is also the maximum for a search. For a profile, you can go up to 180
     /// days.
-    #[arg(long, value_name = "DAY")]
+    #[arg(long, value_name = "DAY", value_parser = date)]
     until: Option<Date>,
 }
 
@@ -455,13 +464,40 @@ impl From<HoursArgs> for Hours {
     }
 }
 
+/// Parses a date in ISO format or as printed in any language.
+fn date(text: &str) -> Result<Date, String> {
+    let example = doctolib_core::day(jiff::civil::date(2027, 1, 31));
+    doctolib_core::iso(text).parse().map_err(|_| {
+        tr!(
+            en: "expected a date like {example}",
+            de: "Erwartet wird ein Datum wie {example}",
+            fr: "une date comme {example} est attendue",
+            it: "è prevista una data come {example}",
+        )
+    })
+}
+
 /// Parses a patient's age.
 fn age(text: &str) -> Result<Age, String> {
-    Age::parse(text).ok_or_else(|| "expected an age like 6 or 18m".to_owned())
+    Age::parse(text).ok_or_else(|| {
+        tr!(
+            en: "expected an age like 6 or 18m",
+            de: "Erwartet wird ein Alter wie 6 oder 18m",
+            fr: "un âge comme 6 ou 18m est attendu",
+            it: "è prevista un'età come 6 o 18m",
+        )
+    })
 }
 
 fn weekday(text: &str) -> Result<Weekday, String> {
-    Weekday::parse(text).ok_or_else(|| "expected a day like mon or friday".to_owned())
+    Weekday::parse(text).ok_or_else(|| {
+        tr!(
+            en: "expected a day like mon or friday",
+            de: "Erwartet wird ein Tag wie mo oder freitag",
+            fr: "un jour comme lun ou vendredi est attendu",
+            it: "è previsto un giorno come lun o venerdì",
+        )
+    })
 }
 
 #[derive(Debug, Args)]
@@ -531,7 +567,14 @@ impl SearchArgs {
 /// Parses a patient's address.
 fn address(text: &str) -> Result<Address, String> {
     let address = Address::parse(text);
-    address.ok_or_else(|| "expected an address like \"Musterweg 1, 12345 Musterstadt\"".to_owned())
+    address.ok_or_else(|| {
+        tr!(
+            en: "expected an address like \"Musterweg 1, 12345 Musterstadt\"",
+            de: "Erwartet wird eine Adresse wie \"Musterweg 1, 12345 Musterstadt\"",
+            fr: "une adresse comme \"Musterweg 1, 12345 Musterstadt\" est attendue",
+            it: "è previsto un indirizzo come \"Musterweg 1, 12345 Musterstadt\"",
+        )
+    })
 }
 
 /// Options for booking.
@@ -622,7 +665,15 @@ async fn watched(command: WatchCommand, context: &Context, format: Format) -> an
             let found = watch::check(&client(country).await?, id).await?;
             output::show(&found, format, out, text::news)?;
             let failed = found.results.iter().any(|result| result.error.is_some());
-            anyhow::ensure!(!failed, "some saved searches couldn't be checked");
+            anyhow::ensure!(
+                !failed,
+                tr!(
+                    en: "some saved searches couldn't be checked",
+                    de: "Einige gespeicherte Suchen konnten nicht geprüft werden",
+                    fr: "certaines recherches enregistrées n'ont pas pu être vérifiées",
+                    it: "non è stato possibile controllare alcune ricerche salvate",
+                )
+            );
             Ok(())
         }
         WatchCommand::Remove { id } => {
@@ -663,9 +714,13 @@ impl WatchArgs {
             ..SlotsQuery::default()
         };
         if self.search.location.is_some() || !wanted.appointment_types.is_empty() {
-            let message =
-                "when watching a profile, leave out the location and use --type only once";
-            return Err(Error::InvalidInput(message.to_owned()).into());
+            let message = tr!(
+                en: "when watching a profile, leave out the location and use --type only once",
+                de: "Lassen Sie bei einem Profil den Ort weg und verwenden Sie --type nur einmal",
+                fr: "pour surveiller un profil, n'indiquez pas de lieu et n'utilisez --type qu'une fois",
+                it: "per seguire un profilo, non indicare il luogo e usa --type una sola volta",
+            );
+            return Err(Error::InvalidInput(message).into());
         }
         Ok((What::Profile { query }, used))
     }
@@ -733,8 +788,12 @@ impl From<Insurance> for doctolib_core::Insurance {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    completion::complete(Cli::command);
-    let cli = Cli::parse();
+    help::language(std::env::args().skip(1), &env).set();
+    completion::complete(|| help::texts(Cli::command()));
+    let cli: Cli = help::parse();
+    if let Some(lang) = cli.global.lang {
+        lang.set();
+    }
     let usual = Format::for_terminal(io::stdout().is_terminal());
     let settings = match &cli.command {
         // `config` loads the file itself, so that it can report its path if
@@ -785,8 +844,13 @@ async fn client(country: Country) -> anyhow::Result<Client> {
     let reader = account.reader(&client).await?;
     // Keep quiet in cron jobs, which would send an email.
     let expired = matches!(reader, Reader::Expired(_)) && io::stderr().is_terminal();
-    let note = "Your Doctolib session has expired. Searching anonymously.\n";
-    eprint!("{}", if expired { note } else { "" });
+    let note = tr!(
+        en: "Your Doctolib session has expired. Searching anonymously.\n",
+        de: "Ihre Doctolib-Sitzung ist abgelaufen. Die Suche läuft anonym.\n",
+        fr: "Votre session Doctolib a expiré. La recherche est anonyme.\n",
+        it: "La tua sessione Doctolib è scaduta. La ricerca è anonima.\n",
+    );
+    eprint!("{}", if expired { &*note } else { "" });
     Ok(reader.client())
 }
 
@@ -799,8 +863,13 @@ async fn client_of(url: &str, country: Country) -> anyhow::Result<Client> {
 /// Configuration for the user's account, which only exists in Germany.
 fn account_config(country: Country) -> anyhow::Result<Config> {
     if country != Country::Germany {
-        let message = "signing in is only supported for Germany (`--country de`)";
-        return Err(Error::InvalidInput(message.to_owned()).into());
+        let message = tr!(
+            en: "signing in is only supported for Germany (`--country de`)",
+            de: "Anmelden können Sie sich nur für Deutschland (`--country de`)",
+            fr: "la connexion n'est possible que pour l'Allemagne (`--country de`)",
+            it: "l'accesso è possibile solo per la Germania (`--country de`)",
+        );
+        return Err(Error::InvalidInput(message).into());
     }
     Ok(config(country))
 }
@@ -879,8 +948,13 @@ async fn documents(args: DocumentsArgs, country: Country, format: Format) -> any
     };
     let filter = DocumentFilter::from(filter);
     if ids.is_empty() && filter.is_empty() && !all {
-        let message = "specify document IDs, or select documents with an option such as --unread";
-        return Err(Error::InvalidInput(message.to_owned()).into());
+        let message = tr!(
+            en: "specify document IDs, or select documents with an option such as --unread",
+            de: "Geben Sie Dokument-IDs an oder wählen Sie Dokumente mit einer Option wie --unread aus",
+            fr: "indiquez des identifiants de documents, ou sélectionnez-les avec une option comme --unread",
+            it: "indica gli ID dei documenti, oppure selezionali con un'opzione come --unread",
+        );
+        return Err(Error::InvalidInput(message).into());
     }
     let run = async || {
         let (_, account) = account(country)?;
@@ -900,7 +974,7 @@ fn show_own(list: &Appointments, times_only: bool, format: Format) -> anyhow::Re
         return output::show(list, format, out, text::appointments);
     }
     if list.has_more {
-        eprintln!("You have more upcoming appointments on the website.");
+        eprintln!("{}", text::more_on_website());
     }
     let all = [&list.confirmed, &list.pending, &list.past];
     let entries: Vec<_> = all.into_iter().flatten().collect();
@@ -925,7 +999,13 @@ async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Resul
     let Some(keychain) = Keychain::open(&env).ok().filter(|_| can) else {
         return Err(error);
     };
-    eprintln!("\nYour Doctolib session has expired.");
+    let text = tr!(
+        en: "Your Doctolib session has expired.",
+        de: "Ihre Doctolib-Sitzung ist abgelaufen.",
+        fr: "Votre session Doctolib a expiré.",
+        it: "La tua sessione Doctolib è scaduta.",
+    );
+    eprintln!("\n{text}");
     let config = account_config(Country::Germany)?;
     let cookie = window::sign_in(&config.base_url, &keychain).await?;
     Account::login(&Client::new(&config)?, &config, &keychain, &cookie).await?;
@@ -987,8 +1067,13 @@ async fn cancel(args: CancelArgs, country: Country, format: Format) -> anyhow::R
 fn showable(command: &Command, format: Format) -> Result<(), Error> {
     let own = matches!(command, Command::Appointments { .. } | Command::Book(_));
     if format == Format::Ics && !own {
-        let message = "ics output is only available for `appointments` and `book`";
-        return Err(Error::InvalidInput(message.to_owned()));
+        let message = tr!(
+            en: "ics output is only available for `appointments` and `book`",
+            de: "Das Format ics gibt es nur für `appointments` und `book`",
+            fr: "le format ics n'est disponible que pour `appointments` et `book`",
+            it: "il formato ics è disponibile solo per `appointments` e `book`",
+        );
+        return Err(Error::InvalidInput(message));
     }
     Ok(())
 }
@@ -1083,7 +1168,12 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         } => {
             anyhow::ensure!(
                 !times_only || format == Format::Ics,
-                "--times-only requires -o ics"
+                tr!(
+                    en: "--times-only requires -o ics",
+                    de: "--times-only funktioniert nur mit -o ics",
+                    fr: "--times-only nécessite -o ics",
+                    it: "--times-only richiede -o ics",
+                )
             );
             let list = appointments(past, person.as_deref(), country).await?;
             show_own(&list, times_only, format)
@@ -1096,7 +1186,11 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
         }
         Command::Book(args) => book(args, &context, format).await,
         Command::Cancel(args) => cancel(args, country, format).await,
-        Command::Mcp => serve(context).await,
+        Command::Mcp => {
+            // Models read this output, not users.
+            Lang::En.set();
+            serve(context).await
+        }
         Command::Config { command } => {
             let command = command.unwrap_or(ConfigCommand::Show);
             settings::check(&command, io::stdin().is_terminal())?;

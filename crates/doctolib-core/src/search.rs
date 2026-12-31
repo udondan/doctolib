@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::lookup::full_name;
 use crate::model::{Address, Location, MatchedType, Price, Search, SearchResult, SpecialtyName};
 use crate::profile::profile_slug;
-use crate::{Client, Country, Error, language};
+use crate::{Client, Country, Error, language, tr};
 
 const PATH: &str = "/patient-health-search/api/v1/hcp/search";
 
@@ -42,6 +42,14 @@ pub enum Gender {
 }
 
 impl Gender {
+    /// The people of this gender in the current language.
+    pub fn label(self) -> String {
+        match self {
+            Self::Female => tr!(en: "female", de: "Frauen", fr: "femmes", it: "donne"),
+            Self::Male => tr!(en: "male", de: "Männer", fr: "hommes", it: "uomini"),
+        }
+    }
+
     /// Doctolib's name for it.
     pub fn name(self) -> &'static str {
         match self {
@@ -297,7 +305,12 @@ fn check_radius(radius: Option<u32>) -> Result<(), Error> {
     if radius.is_none_or(|km| (1..=MAX_RADIUS).contains(&km)) {
         return Ok(());
     }
-    let message = format!("the radius must be between 1 and {MAX_RADIUS} km");
+    let message = tr!(
+        en: "the radius must be between 1 and {MAX_RADIUS} km",
+        de: "Der Umkreis muss zwischen 1 und {MAX_RADIUS} km liegen",
+        fr: "le rayon doit être compris entre 1 et {MAX_RADIUS} km",
+        it: "il raggio deve essere compreso tra 1 e {MAX_RADIUS} km",
+    );
     Err(Error::InvalidInput(message))
 }
 
@@ -306,7 +319,12 @@ pub(crate) fn check_within(within: Option<u32>) -> Result<(), Error> {
     if within.is_none_or(|days| (1..=MAX_WITHIN).contains(&days)) {
         return Ok(());
     }
-    let message = format!("the number of days must be between 1 and {MAX_WITHIN}");
+    let message = tr!(
+        en: "the number of days must be between 1 and {MAX_WITHIN}",
+        de: "Die Anzahl der Tage muss zwischen 1 und {MAX_WITHIN} liegen",
+        fr: "le nombre de jours doit être compris entre 1 et {MAX_WITHIN}",
+        it: "il numero di giorni deve essere compreso tra 1 e {MAX_WITHIN}",
+    );
     Err(Error::InvalidInput(message))
 }
 
@@ -325,7 +343,12 @@ impl Client {
     /// Like [`Self::search`], but without filtering by gender.
     pub(crate) async fn search_anyone(&self, query: &SearchQuery) -> Result<Search, Error> {
         if query.page == 0 {
-            return Err(Error::InvalidInput("page numbers start at 1".to_owned()));
+            return Err(Error::InvalidInput(tr!(
+                en: "page numbers start at 1",
+                de: "Die Seitenzahlen beginnen bei 1",
+                fr: "la numérotation des pages commence à 1",
+                it: "la numerazione delle pagine parte da 1",
+            )));
         }
         self.check_sectors(&query.sectors)?;
         check_within(query.within)?;
@@ -347,7 +370,12 @@ impl Client {
             }
         }
         let Some(keyword) = exact.or(keywords.first()) else {
-            return Err(Error::NotFound(format!("no specialty found for {text:?}")));
+            return Err(Error::NotFound(tr!(
+                en: "no specialty found for {text:?}",
+                de: "keine Fachrichtung zu {text:?}",
+                fr: "aucune spécialité ne correspond à {text:?}",
+                it: "nessuna specializzazione corrisponde a {text:?}",
+            )));
         };
         self.search_keyword(keyword, &location, query).await
     }
@@ -356,16 +384,26 @@ impl Client {
     /// France.
     fn check_sectors(&self, sectors: &[String]) -> Result<(), Error> {
         if !sectors.is_empty() && self.country != Country::France {
-            let message = "insurance sectors only exist in France";
-            return Err(Error::InvalidInput(message.to_owned()));
+            let message = tr!(
+                en: "insurance sectors only exist in France",
+                de: "Sektoren gibt es nur in Frankreich",
+                fr: "les secteurs de convention n'existent qu'en France",
+                it: "i settori convenzionati esistono solo in Francia",
+            );
+            return Err(Error::InvalidInput(message));
         }
         let known = |sector: &&String| SECTORS.contains(&sector.as_str());
         match sectors.iter().find(|sector| !known(sector)) {
             None => Ok(()),
-            Some(sector) => Err(Error::InvalidInput(format!(
-                "unknown sector {sector:?}, choose from: {}",
-                SECTORS.join(", ")
-            ))),
+            Some(sector) => {
+                let all = SECTORS.join(", ");
+                Err(Error::InvalidInput(tr!(
+                    en: "unknown sector {sector:?}, choose from: {all}",
+                    de: "Unbekannter Sektor {sector:?}. Möglich sind: {all}",
+                    fr: "secteur {sector:?} inconnu, valeurs possibles : {all}",
+                    it: "settore {sector:?} sconosciuto, valori possibili: {all}",
+                )))
+            }
         }
     }
 

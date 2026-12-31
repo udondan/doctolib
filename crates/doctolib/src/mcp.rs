@@ -534,7 +534,7 @@ impl Server {
                 Ok(Some(given)) => Some(given.code),
                 Ok(None)
                 | Err(ElicitationError::UserDeclined | ElicitationError::UserCancelled) => {
-                    return Err(agent::failed("the user didn't enter the code"));
+                    return Err(agent::failed("the user didn't enter the code".to_owned()));
                 }
                 // The client can't prompt the user, so the model has to ask.
                 Err(_) => return Err(required),

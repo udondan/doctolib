@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::model::{Area, Location};
-use crate::{Client, Country, Error, store};
+use crate::{Client, Country, Error, store, tr};
 
 const PATH: &str = "/search";
 
@@ -87,7 +87,12 @@ impl Client {
     pub async fn location(&self, text: &str) -> Result<Location, Error> {
         let key = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if key.is_empty() {
-            return Err(Error::InvalidInput("the location is empty".to_owned()));
+            return Err(Error::InvalidInput(tr!(
+                en: "the location is empty",
+                de: "Der Ort ist leer",
+                fr: "le lieu est vide",
+                it: "il luogo è vuoto",
+            )));
         }
         let text = key.to_lowercase();
         // Germany was supported first, so its keys have no country code.
@@ -106,7 +111,12 @@ impl Client {
         ];
         let found: Vec<Found> = self.geocoder.get(PATH, &query).await?;
         let Some(found) = found.into_iter().next() else {
-            return Err(Error::NotFound(format!("no location found for {text:?}")));
+            return Err(Error::NotFound(tr!(
+                en: "no location found for {text:?}",
+                de: "kein Ort zu {text:?}",
+                fr: "aucun lieu ne correspond à {text:?}",
+                it: "nessun luogo corrisponde a {text:?}",
+            )));
         };
         let location = found.location().map_err(|error| Error::UnexpectedAnswer {
             path: PATH.to_owned(),

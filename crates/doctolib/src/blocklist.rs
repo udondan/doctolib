@@ -17,7 +17,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use doctolib_core::{Client, Country, Error, dirs, profile_slug};
+use doctolib_core::{Client, Country, Error, dirs, profile_slug, tr};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +43,7 @@ pub(crate) struct Blocklist {
 }
 
 fn path() -> anyhow::Result<PathBuf> {
-    let dir = dirs::config().context("the home directory is unknown")?;
+    let dir = dirs::config().context(settings::homeless())?;
     Ok(dir.join("blocklist.toml"))
 }
 
@@ -53,9 +53,9 @@ impl Blocklist {
         let path = path()?;
         let text = match fs::read_to_string(&path) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            text => text.with_context(|| format!("can't read {}", path.display()))?,
+            text => text.with_context(|| settings::unreadable(&path))?,
         };
-        toml::from_str(&text).with_context(|| format!("{} is invalid", path.display()))
+        toml::from_str(&text).with_context(|| settings::broken(&path))
     }
 
     fn store(&self) -> anyhow::Result<()> {
@@ -85,9 +85,15 @@ impl Blocklist {
     /// A note for users who access a blocked profile directly.
     pub(crate) fn note(&self, url: &str) -> Option<String> {
         let entry = &self.blocked[self.position(url)?];
-        let why = entry.note.as_ref();
-        let why = why.map_or(String::new(), |note| format!(": {note}"));
-        Some(format!("{} is on your blocklist{why}", entry.name))
+        let name = &entry.name;
+        let text = tr!(
+            en: "{name} is on your blocklist",
+            de: "{name} steht auf Ihrer Sperrliste",
+            fr: "{name} figure dans votre liste de blocage",
+            it: "{name} è nella tua lista dei bloccati",
+        );
+        let note = entry.note.as_ref().map(|note| format!(": {note}"));
+        Some(format!("{text}{}", note.unwrap_or_default()))
     }
 }
 
@@ -123,7 +129,14 @@ pub(crate) async fn block(
 /// Removes a profile from the list.
 pub(crate) fn unblock(url: &str) -> anyhow::Result<Entry> {
     let mut list = Blocklist::load()?;
-    let missing = || Error::NotFound(format!("{url:?} isn't on your blocklist"));
+    let missing = || {
+        Error::NotFound(tr!(
+            en: "{url:?} isn't on your blocklist",
+            de: "{url:?} steht nicht auf Ihrer Sperrliste",
+            fr: "{url:?} ne figure pas dans votre liste de blocage",
+            it: "{url:?} non è nella tua lista dei bloccati",
+        ))
+    };
     let entry = list.blocked.remove(list.position(url).ok_or_else(missing)?);
     list.store()?;
     Ok(entry)

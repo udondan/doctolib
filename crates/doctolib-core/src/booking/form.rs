@@ -4,8 +4,8 @@ use jiff::Unit;
 use jiff::civil::Date;
 use serde_json::{Value, json};
 
-use crate::Error;
 use crate::model::Address;
+use crate::{Error, tr};
 
 /// Whether a value is missing, empty or `null`.
 pub(super) fn blank(value: &Value) -> bool {
@@ -80,12 +80,29 @@ pub(super) fn notices(
             (Some("deny_booking"), Some("patient_age"))
                 if age_allowed(detail, patient.born, today) => {}
             (_, Some("new_patient")) => {
-                return Err(format!("new patients only: {body}"));
+                return Err(tr!(
+                    en: "new patients only: {body}",
+                    de: "nur für neue Patienten: {body}",
+                    fr: "réservé aux nouveaux patients : {body}",
+                    it: "solo per nuovi pazienti: {body}",
+                ));
             }
             (_, Some("patient_age")) => {
-                return Err(format!("the patient's age may not be accepted: {body}"));
+                return Err(tr!(
+                    en: "the patient's age may not be accepted: {body}",
+                    de: "Das Alter der Person ist möglicherweise nicht zulässig: {body}",
+                    fr: "l'âge du patient n'est peut-être pas accepté : {body}",
+                    it: "l'età del paziente potrebbe non essere accettata: {body}",
+                ));
             }
-            _ => return Err(format!("the practice has a requirement: {body}")),
+            _ => {
+                return Err(tr!(
+                    en: "the practice has a requirement: {body}",
+                    de: "Die Praxis stellt eine Bedingung: {body}",
+                    fr: "le cabinet pose une condition : {body}",
+                    it: "lo studio pone una condizione: {body}",
+                ));
+            }
         }
     }
     Ok(notices)
@@ -94,18 +111,55 @@ pub(super) fn notices(
 /// Patient details that the booking requires but the account doesn't have.
 /// Like the website, this ignores Doctolib's "incomplete account" flag, which
 /// also covers details the practice doesn't need.
-fn missing(patient: &Value, fields: &Value) -> Vec<&'static str> {
+fn missing(patient: &Value, fields: &Value) -> Vec<String> {
     let wanted = |field: &str| fields[field].as_bool() == Some(true);
     let gender = blank(&patient["gender"]) && blank(&patient["legal_gender"]);
     let lacks = |field: &str| blank(&patient[field]);
     let details = [
-        (lacks("first_name"), "first name"),
-        (lacks("last_name"), "last name"),
-        (lacks("birthdate"), "date of birth"),
-        (gender, "gender"),
+        (
+            lacks("first_name"),
+            tr!(
+                en: "first name",
+                de: "Vorname",
+                fr: "prénom",
+                it: "nome",
+            ),
+        ),
+        (
+            lacks("last_name"),
+            tr!(
+                en: "last name",
+                de: "Nachname",
+                fr: "nom",
+                it: "cognome",
+            ),
+        ),
+        (
+            lacks("birthdate"),
+            tr!(
+                en: "date of birth",
+                de: "Geburtsdatum",
+                fr: "date de naissance",
+                it: "data di nascita",
+            ),
+        ),
+        (
+            gender,
+            tr!(
+                en: "gender",
+                de: "Geschlecht",
+                fr: "sexe",
+                it: "sesso",
+            ),
+        ),
         (
             wanted("requires_maiden_name") && lacks("maiden_name"),
-            "birth name",
+            tr!(
+                en: "birth name",
+                de: "Geburtsname",
+                fr: "nom de naissance",
+                it: "cognome di nascita",
+            ),
         ),
     ];
     let lacking = details.into_iter().filter(|(lacks, _)| *lacks);
@@ -139,6 +193,16 @@ pub(super) fn complete_address(
     }))
 }
 
+/// Why an appointment on request can't be booked here.
+pub(super) fn on_request() -> String {
+    tr!(
+        en: "the practice has to approve it first",
+        de: "Die Praxis muss dem Termin erst zustimmen",
+        fr: "le cabinet doit d'abord accepter la demande",
+        it: "lo studio deve prima approvare la richiesta",
+    )
+}
+
 /// Why the booking has to be completed on the website, if it does.
 pub(super) fn obstacle(form: &Value) -> Option<String> {
     let (draft, patient) = (&form["draft"], &form["patient"]);
@@ -154,29 +218,75 @@ pub(super) fn obstacle(form: &Value) -> Option<String> {
     let unanswered = list(&wants["qualification_answers"]);
     let unanswered = unanswered.iter().any(|answer| answer["value"].is_null());
     let checks = [
-        (!draft.is_object(), "Doctolib requires another step first"),
-        (yes(&draft["rejected"]), "the slot is no longer available"),
+        (
+            !draft.is_object(),
+            tr!(
+                en: "Doctolib requires another step first",
+                de: "Doctolib verlangt vorher einen weiteren Schritt",
+                fr: "Doctolib demande d'abord une autre étape",
+                it: "Doctolib richiede prima un altro passaggio",
+            ),
+        ),
+        (
+            yes(&draft["rejected"]),
+            tr!(
+                en: "the slot is no longer available",
+                de: "Der Termin ist nicht mehr verfügbar",
+                fr: "le créneau n'est plus disponible",
+                it: "l'orario non è più disponibile",
+            ),
+        ),
         (
             !blank(&draft["error_message"]),
-            "Doctolib reported a problem with this booking",
+            tr!(
+                en: "Doctolib reported a problem with this booking",
+                de: "Doctolib meldet ein Problem mit dieser Buchung",
+                fr: "Doctolib signale un problème avec cette réservation",
+                it: "Doctolib segnala un problema con questa prenotazione",
+            ),
         ),
-        (yes(&draft["payment_required"]), "it requires a payment"),
         (
-            yes(&draft["slot"]["vm_bookable_on_request"]),
-            "the practice has to approve it first",
+            yes(&draft["payment_required"]),
+            tr!(
+                en: "it requires a payment",
+                de: "Es ist eine Zahlung nötig",
+                fr: "un paiement est nécessaire",
+                it: "è richiesto un pagamento",
+            ),
         ),
-        (yes(&fields["requires_referrer"]), "it requires a referral"),
+        (yes(&draft["slot"]["vm_bookable_on_request"]), on_request()),
+        (
+            yes(&fields["requires_referrer"]),
+            tr!(
+                en: "it requires a referral",
+                de: "Es ist eine Überweisung nötig",
+                fr: "un courrier d'adressage est nécessaire",
+                it: "è richiesta un'impegnativa",
+            ),
+        ),
         (
             !blank(&wants["patient_questions"]) || open || unanswered,
-            "the practice has questions for you",
+            tr!(
+                en: "the practice has questions for you",
+                de: "Die Praxis hat Fragen an Sie",
+                fr: "le cabinet a des questions à vous poser",
+                it: "lo studio ha delle domande per te",
+            ),
         ),
     ];
     if let Some((_, why)) = checks.into_iter().find(|(is, _)| *is) {
-        return Some(why.to_owned());
+        return Some(why);
     }
     let missing = missing(patient, fields);
     let list = missing.join(", ");
-    (!missing.is_empty()).then(|| format!("the patient's Doctolib account is missing: {list}"))
+    (!missing.is_empty()).then(|| {
+        tr!(
+            en: "the patient's Doctolib account is missing: {list}",
+            de: "Im Doctolib-Konto fehlen Angaben zur Person: {list}",
+            fr: "il manque des informations sur le patient dans le compte Doctolib : {list}",
+            it: "nell'account Doctolib mancano dati del paziente: {list}",
+        )
+    })
 }
 
 /// Builds the confirmation from the form as Doctolib filled it in.

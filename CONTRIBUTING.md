@@ -38,6 +38,25 @@ against a local server, set `DOCTOLIB_BASE_URL` and `DOCTOLIB_GEOCODER_URL`.
 The MCP tool definitions are compared with `crates/doctolib/tests/data/mcp-tools.json`. If
 you change them, run the tests with `DOCTOLIB_UPDATE_GOLDEN=1` and review the diff.
 
+## Texts and translations
+
+`doctolib` is translated into German, French and Italian. Write every text that users see in all four
+languages:
+
+- Messages: use `tr!`, which doesn't compile if a language is missing. It returns the text in the
+  current language.
+- Help: write the English text as a doc comment, then add its translations to
+  `crates/doctolib/src/help/texts.rs`, one entry per paragraph. A test reports missing ones.
+
+Address users with "Sie" in German, "vous" in French and "tu" in Italian, and use the same terms as
+Doctolib's sites. Write what a native speaker would, not a word-for-word translation.
+
+Don't translate commands, options, settings, their values, field names, `status` values, log messages,
+or anything the MCP server sends to a model.
+
+To check a language, run e.g. `mise run run -- --lang fr search --help`. Tests can use
+`Lang::Fr.within(|| …)`.
+
 ## Project rules
 
 - Only `doctolib book` and `doctolib cancel` change appointments, after confirmation or

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use doctolib_core::Credentials;
+use doctolib_core::{Credentials, tr};
 
 use super::exchange::Exchange;
 use crate::terminal;
@@ -59,9 +59,13 @@ impl Progress {
             "password" if !refused => self.once("password", || with.password().to_owned()),
             "username" | "password" if !self.refused => {
                 self.refused = true;
-                eprintln!(
-                    "Doctolib rejected the email or password. Please continue in the window."
+                let text = tr!(
+                    en: "Doctolib rejected the email or password. Please continue in the window.",
+                    de: "Doctolib hat die E-Mail-Adresse oder das Passwort abgelehnt. Bitte machen Sie im Fenster weiter.",
+                    fr: "Doctolib a refusé l'adresse e-mail ou le mot de passe. Veuillez continuer dans la fenêtre.",
+                    it: "Doctolib ha rifiutato l'email o la password. Continua nella finestra.",
                 );
+                eprintln!("{text}");
                 None
             }
             "code" => self.code(),
@@ -114,9 +118,21 @@ impl Progress {
             return agent.ask(again);
         }
         if again {
-            eprintln!("That code was rejected.");
+            let text = tr!(
+                en: "That code was rejected.",
+                de: "Dieser Code wurde abgelehnt.",
+                fr: "Ce code a été refusé.",
+                it: "Questo codice è stato rifiutato.",
+            );
+            eprintln!("{text}");
         }
-        eprint!("Enter the code Doctolib just emailed you: ");
+        let text = tr!(
+            en: "Enter the code Doctolib just emailed you:",
+            de: "Geben Sie den Code ein, den Doctolib Ihnen gerade per E-Mail geschickt hat:",
+            fr: "Saisissez le code que Doctolib vient de vous envoyer par e-mail :",
+            it: "Inserisci il codice che Doctolib ti ha appena inviato via email:",
+        );
+        eprint!("{text} ");
         // Ignore anything typed before the prompt.
         while terminal::line().is_some() {}
     }

@@ -2,38 +2,78 @@
 
 use std::io::Write;
 
-use doctolib_core::Hours;
 use doctolib_core::model::{Earliest, Slots};
+use doctolib_core::{Age, Hours, day, tr};
 use jiff::civil::Time;
 
-use super::{clean, hidden, join, minute, practitioner};
+use super::booking::substitute;
+use super::{clean, hidden, join, label, minute, or, practitioner};
 
 /// Describes the requested hours, e.g. `from 17:00 on mon, fri`.
 fn when(hours: &Hours) -> String {
-    let time = |word: &str, time: Option<Time>| {
-        time.map(|time| format!("{word} {}", time.strftime("%H:%M")))
+    let time = |time: Time| time.strftime("%H:%M").to_string();
+    let times = match (hours.after.map(time), hours.before.map(time)) {
+        (Some(after), Some(before)) => Some(tr!(
+            en: "from {after} before {before}",
+            de: "von {after} bis {before} Uhr",
+            fr: "de {after} à {before}",
+            it: "dalle {after} alle {before}",
+        )),
+        (Some(after), None) => Some(tr!(
+            en: "from {after}",
+            de: "ab {after} Uhr",
+            fr: "à partir de {after}",
+            it: "dalle {after}",
+        )),
+        (None, Some(before)) => Some(tr!(
+            en: "before {before}",
+            de: "vor {before} Uhr",
+            fr: "avant {before}",
+            it: "prima delle {before}",
+        )),
+        (None, None) => None,
     };
-    let days: Vec<&str> = hours.weekdays.iter().map(|day| day.name()).collect();
-    let days = (!days.is_empty()).then(|| format!("on {}", days.join(", ")));
-    let parts = [
-        time("from", hours.after),
-        time("before", hours.before),
-        days,
-    ];
+    let days: Vec<&str> = hours.weekdays.iter().map(|day| day.label()).collect();
+    let days = days.join(", ");
+    let days = (!days.is_empty()).then(|| {
+        tr!(
+            en: "on {days}",
+            de: "am {days}",
+            fr: "les {days}",
+            it: "nei giorni {days}",
+        )
+    });
+    let parts = [times, days];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+fn on_request() -> String {
+    tr!(
+        en: "on request, to be confirmed by the practice",
+        de: "auf Anfrage, die Praxis muss noch zustimmen",
+        fr: "sur demande, à confirmer par le cabinet",
+        it: "su richiesta, da confermare dallo studio",
+    )
 }
 
 pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> {
     let (name, kind) = (&result.name, &result.appointment_type.name);
     writeln!(out, "{}", join(&[Some(name), Some(kind)]))?;
     if let Some(hours) = &result.hours {
-        writeln!(out, "  only {}", when(hours))?;
+        let when = when(hours);
+        let only = tr!(
+            en: "only {when}",
+            de: "nur {when}",
+            fr: "uniquement {when}",
+            it: "solo {when}",
+        );
+        writeln!(out, "  {only}")?;
     }
     let note = |time: &String, request: bool| {
         let mut others = result.substitutes.iter();
         let other = others.find(|other| other.slots.contains(time));
-        let other = other.map(|other| format!("substitute: {}", clean(&other.name)));
-        let request = request.then(|| "on request, to be confirmed by the practice".to_owned());
+        let other = other.map(|other| format!("{}{}", substitute(), clean(&other.name)));
+        let request = request.then(on_request);
         let notes: Vec<String> = [other, request].into_iter().flatten().collect();
         let notes = Some(notes.join("; ")).filter(|notes| !notes.is_empty());
         notes.map_or_else(String::new, |notes| format!("  ({notes})"))
@@ -44,16 +84,32 @@ pub(crate) fn slots(result: &Slots, out: &mut impl Write) -> anyhow::Result<()> 
         }
     }
     if result.slots.is_empty() && result.requests.is_empty() {
-        let (from, days) = (result.from, result.days);
+        let (from, days) = (day(result.from), result.days);
         let why = if result.not_yet_open {
-            "not open for booking yet"
+            tr!(
+                en: "not open for booking yet in the {days} days from {from}",
+                de: "noch nicht buchbar (Zeitraum: {days} Tage ab {from})",
+                fr: "pas encore ouvert à la réservation (période : {days} jours à partir du {from})",
+                it: "non ancora prenotabile (periodo: {days} giorni dal {from})",
+            )
         } else {
-            "nothing available"
+            tr!(
+                en: "nothing available in the {days} days from {from}",
+                de: "nichts frei (Zeitraum: {days} Tage ab {from})",
+                fr: "aucune disponibilité (période : {days} jours à partir du {from})",
+                it: "nessuna disponibilità (periodo: {days} giorni dal {from})",
+            )
         };
-        writeln!(out, "  {why} in the {days} days from {from}")?;
+        writeln!(out, "  {why}")?;
     }
     if let Some(next) = &result.next_slot {
-        writeln!(out, "  next available: {}", minute(next))?;
+        let title = label(&tr!(
+            en: "next available",
+            de: "nächster freier Termin",
+            fr: "prochaine disponibilité",
+            it: "prossima disponibilità",
+        ));
+        writeln!(out, "  {title}{}", minute(next))?;
     }
     writeln!(out, "  {}", result.url)?;
     Ok(())
@@ -63,53 +119,134 @@ pub(crate) fn earliest(result: &Earliest, out: &mut impl Write) -> anyhow::Resul
     let specialty = clean(&result.specialty.name);
     let location = clean(&result.location.name);
     let (checked, total) = (result.checked, result.total);
-    let who = match result.within {
-        Some(days) => format!("{total} with availability in the next {days} days"),
-        None => total.to_string(),
+    let title = match result.within {
+        Some(days) => tr!(
+            en: "{specialty}, {location}: checked {checked} of {total} with availability in the next {days} days",
+            de: "{specialty}, {location}: {checked} von {total} mit freien Terminen in den nächsten {days} Tagen geprüft",
+            fr: "{specialty}, {location} : {checked} vérifiés sur {total} ayant des disponibilités dans les {days} prochains jours",
+            it: "{specialty}, {location}: {checked} controllati su {total} con disponibilità nei prossimi {days} giorni",
+        ),
+        None => tr!(
+            en: "{specialty}, {location}: checked {checked} of {total}",
+            de: "{specialty}, {location}: {checked} von {total} geprüft",
+            fr: "{specialty}, {location} : {checked} vérifiés sur {total}",
+            it: "{specialty}, {location}: {checked} controllati su {total}",
+        ),
     };
-    writeln!(out, "{specialty}, {location}: checked {checked} of {who}")?;
-    if let Some(gender) = result.gender {
-        writeln!(out, "Showing {} practitioners only.", gender.name())?;
-    }
-    if let Some(radius) = result.radius {
-        writeln!(out, "Within {radius} km of the location only.")?;
-    }
-    let types = clean(&result.appointment_types.join(" or "));
-    let new = result.new_patient.then_some("new patients");
-    let age = result.age.as_ref().map(|age| format!("age {age}"));
-    let insurance = result
-        .insurance
-        .map(|one| format!("{} insurance", one.name()));
-    let only = join(&[Some(&types), new, age.as_deref(), insurance.as_deref()]);
-    if !only.is_empty() {
-        writeln!(out, "Filter: {only} ({} without a match)", result.excluded)?;
-    }
-    hidden(result.blocked, out)?;
-    if let (Some(hours), Some(until)) = (&result.hours, result.until) {
-        writeln!(out, "Only appointments {}, until {until}.", when(hours))?;
-    }
-    if !result.complete {
-        let hint = "There may be earlier appointments. Use --limit to check more practitioners.";
-        writeln!(out, "{hint}")?;
-    }
+    writeln!(out, "{title}")?;
+    filters(result, out)?;
     for found in &result.appointments {
         writeln!(out, "\n{}", minute(&found.time))?;
         if let Some(name) = &found.substitute {
-            writeln!(out, "  substitute: {}", clean(name))?;
+            writeln!(out, "  {}{}", substitute(), clean(name))?;
         }
         if found.on_request {
-            writeln!(out, "  on request, to be confirmed by the practice")?;
+            writeln!(out, "  {}", on_request())?;
         }
         practitioner(&found.practitioner, out)?;
     }
     if result.appointments.is_empty() {
-        writeln!(out, "No appointments available.")?;
+        let none = tr!(
+            en: "No appointments available.",
+            de: "Keine freien Termine.",
+            fr: "Aucun rendez-vous disponible.",
+            it: "Nessun appuntamento disponibile.",
+        );
+        writeln!(out, "{none}")?;
+    }
+    Ok(())
+}
+
+/// Describes what the results are limited to.
+fn filters(result: &Earliest, out: &mut impl Write) -> anyhow::Result<()> {
+    if let Some(gender) = result.gender {
+        let who = gender.label();
+        let text = tr!(
+            en: "Showing {who} practitioners only.",
+            de: "Es werden nur {who} angezeigt.",
+            fr: "Résultats limités aux {who}.",
+            it: "Risultati limitati a: {who}.",
+        );
+        writeln!(out, "{text}")?;
+    }
+    if let Some(radius) = result.radius {
+        let text = tr!(
+            en: "Within {radius} km of the location only.",
+            de: "Nur im Umkreis von {radius} km.",
+            fr: "Uniquement dans un rayon de {radius} km.",
+            it: "Solo entro {radius} km dal luogo indicato.",
+        );
+        writeln!(out, "{text}")?;
+    }
+    let types = clean(&result.appointment_types.join(&or()));
+    let new = result.new_patient.then(|| {
+        tr!(
+            en: "new patients",
+            de: "neue Patienten",
+            fr: "nouveaux patients",
+            it: "nuovi pazienti",
+        )
+    });
+    let age = result.age.as_ref().map(|text| {
+        let age = Age::parse(text).map_or_else(|| text.clone(), Age::label);
+        tr!(
+            en: "age {age}",
+            de: "Alter {age}",
+            fr: "âge : {age}",
+            it: "età: {age}",
+        )
+    });
+    let insurance = result.insurance.map(|one| {
+        let kind = one.label();
+        tr!(
+            en: "{kind} insurance",
+            de: "{kind} versichert",
+            fr: "assurance {kind}",
+            it: "assicurazione {kind}",
+        )
+    });
+    let only = join(&[
+        Some(&types),
+        new.as_deref(),
+        age.as_deref(),
+        insurance.as_deref(),
+    ]);
+    if !only.is_empty() {
+        let excluded = result.excluded;
+        let text = tr!(
+            en: "Filter: {only} ({excluded} without a match)",
+            de: "Filter: {only} ({excluded} ohne Treffer)",
+            fr: "Filtre : {only} ({excluded} sans correspondance)",
+            it: "Filtro: {only} ({excluded} senza corrispondenze)",
+        );
+        writeln!(out, "{text}")?;
+    }
+    hidden(result.blocked, out)?;
+    if let (Some(hours), Some(until)) = (&result.hours, result.until) {
+        let (when, until) = (when(hours), day(until));
+        let text = tr!(
+            en: "Only appointments {when}, until {until}.",
+            de: "Nur Termine {when}, spätestens am {until}.",
+            fr: "Uniquement les rendez-vous {when}, jusqu'au {until}.",
+            it: "Solo appuntamenti {when}, fino al {until}.",
+        );
+        writeln!(out, "{text}")?;
+    }
+    if !result.complete {
+        let hint = tr!(
+            en: "There may be earlier appointments. Use --limit to check more practitioners.",
+            de: "Möglicherweise gibt es frühere Termine. Mit --limit prüfen Sie mehr Behandler.",
+            fr: "Il existe peut-être des rendez-vous plus tôt. Vérifiez davantage de praticiens avec --limit.",
+            it: "Potrebbero esserci appuntamenti prima. Usa --limit per controllare più professionisti.",
+        );
+        writeln!(out, "{hint}")?;
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use doctolib_core::Lang;
     use doctolib_core::model::{Appointment, TypeName};
 
     use super::super::tests::{dentist, erika, printed, town};
@@ -282,5 +419,128 @@ mod tests {
         let text = printed(|out| earliest(&result, out));
         let expected = "\nFilter: Sprechstunde (2 without a match)\n";
         assert!(text.contains(expected), "{text}");
+    }
+
+    #[test]
+    fn describes_hours_in_all_languages() {
+        let hours = |after: Option<i8>, before: Option<i8>, weekdays| Hours {
+            after: after.map(|hour| jiff::civil::time(hour, 0, 0, 0)),
+            before: before.map(|hour| jiff::civil::time(hour, 0, 0, 0)),
+            weekdays,
+        };
+        let days = vec![doctolib_core::Weekday::Mon, doctolib_core::Weekday::Fri];
+        let all = [
+            hours(Some(9), Some(12), days.clone()),
+            hours(Some(17), None, Vec::new()),
+            hours(None, Some(12), Vec::new()),
+            hours(None, None, days),
+        ];
+        for (lang, expected) in [
+            (
+                Lang::En,
+                [
+                    "from 09:00 before 12:00 on mon, fri",
+                    "from 17:00",
+                    "before 12:00",
+                    "on mon, fri",
+                ],
+            ),
+            (
+                Lang::De,
+                [
+                    "von 09:00 bis 12:00 Uhr am Mo, Fr",
+                    "ab 17:00 Uhr",
+                    "vor 12:00 Uhr",
+                    "am Mo, Fr",
+                ],
+            ),
+            (
+                Lang::Fr,
+                [
+                    "de 09:00 à 12:00 les lun., ven.",
+                    "à partir de 17:00",
+                    "avant 12:00",
+                    "les lun., ven.",
+                ],
+            ),
+            (
+                Lang::It,
+                [
+                    "dalle 09:00 alle 12:00 nei giorni lun, ven",
+                    "dalle 17:00",
+                    "prima delle 12:00",
+                    "nei giorni lun, ven",
+                ],
+            ),
+        ] {
+            assert_eq!(lang.within(|| all.each_ref().map(when)), expected);
+        }
+    }
+
+    #[test]
+    fn prints_the_earliest_appointments_in_all_languages() {
+        let result = Earliest {
+            specialty: dentist(),
+            location: town(),
+            checked: 10,
+            total: 20,
+            within: Some(3),
+            gender: Some(doctolib_core::Gender::Male),
+            radius: Some(10),
+            insurance: Some(doctolib_core::Insurance::Public),
+            new_patient: true,
+            age: Some("6 years".into()),
+            appointment_types: vec!["Kontrolle".into(), "Prophylaxe".into()],
+            hours: Some(Hours {
+                after: Some(jiff::civil::time(17, 0, 0, 0)),
+                ..Hours::default()
+            }),
+            until: Some(jiff::civil::date(2027, 3, 20)),
+            reach: None,
+            excluded: 2,
+            blocked: 0,
+            complete: false,
+            appointments: Vec::new(),
+        };
+        for (lang, expected) in [
+            (
+                Lang::De,
+                "Zahnarzt, Musterstadt: 10 von 20 mit freien Terminen in den nächsten 3 Tagen geprüft\n\
+                 Es werden nur Männer angezeigt.\n\
+                 Nur im Umkreis von 10 km.\n\
+                 Filter: Kontrolle oder Prophylaxe, neue Patienten, Alter 6 Jahre, gesetzlich versichert \
+                 (2 ohne Treffer)\n\
+                 Nur Termine ab 17:00 Uhr, spätestens am 20.03.2027.\n\
+                 Möglicherweise gibt es frühere Termine. Mit --limit prüfen Sie mehr Behandler.\n\
+                 Keine freien Termine.\n",
+            ),
+            (
+                Lang::Fr,
+                "Zahnarzt, Musterstadt : 10 vérifiés sur 20 ayant des disponibilités dans les 3 \
+                 prochains jours\n\
+                 Résultats limités aux hommes.\n\
+                 Uniquement dans un rayon de 10 km.\n\
+                 Filtre : Kontrolle ou Prophylaxe, nouveaux patients, âge : 6 ans, assurance publique \
+                 (2 sans correspondance)\n\
+                 Uniquement les rendez-vous à partir de 17:00, jusqu'au 20/03/2027.\n\
+                 Il existe peut-être des rendez-vous plus tôt. Vérifiez davantage de praticiens avec \
+                 --limit.\n\
+                 Aucun rendez-vous disponible.\n",
+            ),
+            (
+                Lang::It,
+                "Zahnarzt, Musterstadt: 10 controllati su 20 con disponibilità nei prossimi 3 giorni\n\
+                 Risultati limitati a: uomini.\n\
+                 Solo entro 10 km dal luogo indicato.\n\
+                 Filtro: Kontrolle o Prophylaxe, nuovi pazienti, età: 6 anni, assicurazione pubblica \
+                 (2 senza corrispondenze)\n\
+                 Solo appuntamenti dalle 17:00, fino al 20/03/2027.\n\
+                 Potrebbero esserci appuntamenti prima. Usa --limit per controllare più professionisti.\n\
+                 Nessun appuntamento disponibile.\n",
+            ),
+        ] {
+            let text = lang.within(|| printed(|out| earliest(&result, out)));
+            assert_eq!(text, expected);
+        }
     }
 }

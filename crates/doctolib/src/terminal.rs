@@ -3,6 +3,8 @@
 use std::io::{self, Write as _};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+#[cfg(target_os = "macos")]
+use doctolib_core::tr;
 use tokio::sync::mpsc::{Receiver, channel};
 
 /// Lines from stdin in order. A single thread reads them, so that an abandoned
@@ -33,7 +35,8 @@ pub(crate) fn line() -> Option<String> {
 /// Whether an answer clearly means yes.
 pub(crate) fn is_yes(answer: &str) -> bool {
     let answer = answer.trim().to_lowercase();
-    ["y", "yes", "j", "ja"].contains(&answer.as_str())
+    let yes = ["y", "yes", "j", "ja", "o", "oui", "s", "si", "sì"];
+    yes.contains(&answer.as_str())
 }
 
 /// Like [`ask`], but without echoing the input.
@@ -41,7 +44,15 @@ pub(crate) fn is_yes(answer: &str) -> bool {
 pub(crate) async fn ask_hidden(question: &str) -> anyhow::Result<Option<String>> {
     let echo = |mode: &str| std::process::Command::new("/bin/stty").arg(mode).status();
     // Don't ask for a password if it would be visible.
-    anyhow::ensure!(echo("-echo")?.success(), "can't hide the password input");
+    anyhow::ensure!(
+        echo("-echo")?.success(),
+        tr!(
+            en: "can't hide the password input",
+            de: "Die Passworteingabe lässt sich nicht verbergen",
+            fr: "impossible de masquer la saisie du mot de passe",
+            it: "impossibile nascondere l'immissione della password",
+        )
+    );
     let answer = ask(question).await;
     echo("echo")?;
     eprintln!();
@@ -68,7 +79,7 @@ mod tests {
 
     #[test]
     fn requires_a_clear_yes() {
-        for answer in ["y\n", " YES ", "j", "Ja\n"] {
+        for answer in ["y\n", " YES ", "j", "Ja\n", "o", "Oui", "s", "Sì"] {
             assert!(is_yes(answer), "{answer}");
         }
         for answer in ["", "\n", "n", "yeah", "yes no"] {

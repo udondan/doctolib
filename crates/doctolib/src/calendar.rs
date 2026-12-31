@@ -4,6 +4,7 @@ use std::io::Write;
 
 use anyhow::Context as _;
 use doctolib_core::model::{Address, OwnAppointment};
+use doctolib_core::{Lang, tr};
 use jiff::Timestamp;
 
 /// Duration used if Doctolib doesn't provide an end time.
@@ -19,10 +20,14 @@ pub(crate) fn write(
     now: Timestamp,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let product = concat!("-//doctolib//", env!("CARGO_PKG_VERSION"), "//EN");
+    let product = format!(
+        "-//doctolib//{}//{}",
+        env!("CARGO_PKG_VERSION"),
+        Lang::current().code().to_uppercase()
+    );
     line("BEGIN", "VCALENDAR", out)?;
     line("VERSION", "2.0", out)?;
-    line("PRODID", product, out)?;
+    line("PRODID", &product, out)?;
     for own in entries {
         event(own, times_only, now, out)?;
     }
@@ -35,7 +40,12 @@ fn event(
     now: Timestamp,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let start: Timestamp = own.start.parse().context("the start time is invalid")?;
+    let start: Timestamp = own.start.parse().context(tr!(
+        en: "the start time is invalid",
+        de: "Die Anfangszeit ist ungültig",
+        fr: "l'heure de début n'est pas valide",
+        it: "l'ora di inizio non è valida",
+    ))?;
     let end = own.end.as_ref().and_then(|end| end.parse().ok());
     // Keep the ID stable, so that calendars update the existing entry.
     let id = own.id.clone().unwrap_or_else(|| utc(start));
@@ -54,7 +64,13 @@ fn event(
     }
     line("STATUS", status, out)?;
     if times_only {
-        line("SUMMARY", "Appointment", out)?;
+        let title = tr!(
+            en: "Appointment",
+            de: "Termin",
+            fr: "Rendez-vous",
+            it: "Appuntamento",
+        );
+        line("SUMMARY", &title, out)?;
         return line("END", "VEVENT", out);
     }
     let title = match &own.patient {
@@ -64,7 +80,14 @@ fn event(
     line("SUMMARY", &escaped(&title), out)?;
     let place = own.address.as_ref().map_or_else(String::new, address);
     let substitute = own.substitute.as_ref();
-    let substitute = substitute.map(|name| format!("Substitute: {name}"));
+    let substitute = substitute.map(|name| {
+        tr!(
+            en: "Substitute: {name}",
+            de: "Vertretung: {name}",
+            fr: "Remplaçant : {name}",
+            it: "Sostituto: {name}",
+        )
+    });
     let details = [&own.specialty, &own.appointment_type, &substitute, &own.url];
     let details: Vec<&str> = details.into_iter().flatten().map(|text| &**text).collect();
     for (name, text) in [("LOCATION", place), ("DESCRIPTION", details.join("\n"))] {
@@ -195,5 +218,22 @@ mod tests {
         let mut out = Vec::new();
         let written = write(&[&own], false, Timestamp::UNIX_EPOCH, &mut out);
         assert!(written.is_err());
+    }
+
+    #[test]
+    fn writes_its_own_texts_in_the_users_language() {
+        for (lang, title, label) in [
+            (Lang::De, "Termin", "Vertretung: "),
+            (Lang::Fr, "Rendez-vous", "Remplaçant : "),
+            (Lang::It, "Appuntamento", "Sostituto: "),
+        ] {
+            let text = lang.within(|| written(&[&own()], true));
+            assert!(text.contains(&format!("SUMMARY:{title}\r\n")), "{text}");
+            let code = lang.code().to_uppercase();
+            assert!(text.contains(&format!("//{code}\r\n")), "{text}");
+            let text = lang.within(|| written(&[&own()], false));
+            let text = text.replace("\r\n ", "");
+            assert!(text.contains(&format!("{label}Dr. Max Beispiel")), "{text}");
+        }
     }
 }
