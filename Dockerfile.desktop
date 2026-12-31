@@ -1,0 +1,27 @@
+# Builds the binary for Linux desktops, which has the sign-in window:
+#   docker build -f Dockerfile.desktop --output dist .
+# WebKitGTK can't be linked statically, and the binary doesn't run on systems
+# with an older glibc than the one it was built with. This therefore uses the
+# oldest supported distribution, with the toolchain from the Rust image.
+FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS rust
+
+
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS build
+
+# The build needs the distribution's current packages, not particular versions.
+# hadolint ignore=DL3008
+RUN echo 'Acquire::Retries "5";' >/etc/apt/apt.conf.d/retries \
+    && apt-get update -qq --error-on=any \
+    && apt-get install -qq -y --no-install-recommends \
+        build-essential ca-certificates cmake libwebkit2gtk-4.1-dev pkg-config
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p doctolib --features window
+
+
+FROM scratch
+COPY --from=build /src/target/release/doctolib /doctolib

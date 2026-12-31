@@ -114,6 +114,12 @@ set.ignored = true
 match.rules = ["yamllint:line-length"]
 set.ignored = true
 
+# Only builds a binary, and nothing ever runs in the final image.
+[[triage]]
+match.rules = ["trivy:DS-0002", "trivy:DS-0026"]
+match.file_patterns = ["Dockerfile.desktop"]
+set.ignored = true
+
 # Our workflows use a single space before inline comments. yamllint expects two
 # by default.
 [[triage]]

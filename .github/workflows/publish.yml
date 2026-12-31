@@ -118,7 +118,7 @@ jobs:
             release:
               - .github/workflows/publish.yml
               - .github/scripts/**
-              - Dockerfile
+              - Dockerfile*
               - release-please-config.json
               # Partly only builds on macOS or Windows, which no other check
               # covers.
@@ -242,7 +242,7 @@ jobs:
       - name: Build for desktops
         if: matrix.desktop && env.PUBLISHED != 'true'
         run: |
-          .github/scripts/build-desktop.sh "$TARGET"
+          docker build -f Dockerfile.desktop --output "target/$TARGET/release" .
           # To run it below.
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0
