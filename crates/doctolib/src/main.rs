@@ -8,17 +8,19 @@ mod blocklist;
 mod booking;
 mod calendar;
 mod completion;
+mod credentials;
 mod documents;
 mod firefox;
 mod help;
 mod logging;
 mod mcp;
 mod output;
+mod pause;
 mod settings;
 mod terminal;
 mod text;
 mod watch;
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(window), path = "no_window.rs")]
 mod window;
 
 use std::io::{self, IsTerminal as _, Write as _};
@@ -348,8 +350,9 @@ struct LoginArgs {
     /// Use the session from this browser, which must be running.
     #[arg(long, value_enum, value_name = "BROWSER")]
     from: Option<Browser>,
-    /// Sign in without a terminal, for AI agents (macOS only). Uses your saved
-    /// credentials. Enable it with `doctolib config set agent_login on`.
+    /// Sign in without a terminal, for AI agents (macOS and Docker only). Uses
+    /// your saved credentials. Enable it with `doctolib config set agent_login
+    /// on`.
     #[arg(long, conflicts_with = "from")]
     agent: bool,
     /// Continue a sign-in started with `--agent`, using the code Doctolib
@@ -906,20 +909,26 @@ async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Res
         return output::show(&result, format, out, text::signed_in);
     }
     if args.window {
-        agent::allowed(&env, settings::AGENT_LOGIN)?;
-        #[cfg(target_os = "macos")]
-        window::serve(&config, Keychain::open(&env)).await?;
-        return Ok(());
+        let piped = !io::stdin().is_terminal();
+        let with = piped.then(|| agent::given(io::stdin())).transpose()?;
+        let with = with.flatten();
+        if with.is_none() {
+            agent::allowed(&env, settings::AGENT_LOGIN)?;
+        }
+        return window::serve(&config, Keychain::open(&env), with).await;
     }
     if let Some(Browser::Firefox) = args.from {
         let cookie = firefox::sign_in(&env)?;
         return account::login(&config, Keychain::open(&env), &cookie, format, out).await;
     }
     let (keychain, terminal) = (Keychain::open(&env), io::stdin().is_terminal());
-    #[cfg(target_os = "macos")]
+    let window = terminal && window::check(&env).is_ok();
+    if window && window::screenless(&env) {
+        let result = agent::from_terminal().await?;
+        return output::show(&result, format, out, text::signed_in);
+    }
     if let Ok(keychain) = &keychain
-        && terminal
-        && window::possible(&env)
+        && window
     {
         let cookie = window::sign_in(&config.base_url, keychain).await?;
         return account::login(&config, Ok(keychain.clone()), &cookie, format, out).await;
@@ -998,39 +1007,41 @@ fn show_own(list: &Appointments, times_only: bool, format: Format) -> anyhow::Re
 }
 
 /// Runs a command that needs an account. If the session has expired and
-/// someone is at the terminal, signs in and runs the command again. That's
-/// safe, because nothing can have changed without a session. `run` must open
-/// the account itself, since an account that's already open keeps the expired
-/// session.
-#[cfg(target_os = "macos")]
+/// someone is at the terminal, or has provided their credentials in files,
+/// signs in and runs the command again. That's safe, because nothing can have
+/// changed without a session. `run` must open the account itself, since an
+/// account that's already open keeps the expired session.
 async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Result<T> {
     let error = match run().await {
         Err(error) => error,
         done => return done,
     };
-    let required = matches!(error.downcast_ref(), Some(Error::LoginRequired));
+    if !matches!(error.downcast_ref(), Some(Error::LoginRequired)) {
+        return Err(error);
+    }
     let there = io::stdin().is_terminal() && io::stderr().is_terminal();
     let given = env(doctolib_core::account::ENV_SESSION).is_some_and(|given| !given.is_empty());
-    let can = required && there && !given && window::possible(&env);
-    let Some(keychain) = Keychain::open(&env).ok().filter(|_| can) else {
-        return Err(error);
-    };
+    if !there || given || window::check(&env).is_err() {
+        agent::renew(&env).await?;
+        return run().await;
+    }
     let text = tr!(
         en: "Your Doctolib session has expired.",
         de: "Ihre Doctolib-Sitzung ist abgelaufen.",
         fr: "Votre session Doctolib a expiré.",
         it: "La tua sessione Doctolib è scaduta.",
     );
+    if window::screenless(&env) {
+        eprintln!("\n{text}");
+        agent::from_terminal().await?;
+        return run().await;
+    }
+    let keychain = Keychain::open(&env).map_err(|_| error)?;
     eprintln!("\n{text}");
     let config = account_config(Country::Germany)?;
     let cookie = window::sign_in(&config.base_url, &keychain).await?;
     Account::login(&Client::new(&config)?, &config, &keychain, &cookie).await?;
-    run().await
-}
-
-/// Other systems have no sign-in window.
-#[cfg(not(target_os = "macos"))]
-async fn signed_in<T>(run: impl AsyncFn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    pause::clear();
     run().await
 }
 

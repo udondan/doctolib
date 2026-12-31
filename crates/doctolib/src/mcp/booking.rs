@@ -97,10 +97,14 @@ fn stopped(context: &RequestContext<RoleServer>) -> Result<(), Error> {
 impl Server {
     /// Renews the session if Doctolib ended it. Returns true if the caller
     /// should retry, which is safe because nothing was changed.
-    async fn renewed<T>(&self, result: &Result<T, Error>) -> Result<bool, Error> {
+    async fn reopened<T>(&self, result: &Result<T, Error>) -> Result<bool, Error> {
         let ended = matches!(result, Err(Error::LoginRequired));
         if ended {
-            self.account.appointments(false).await?;
+            let mut open = self.account.appointments(false).await;
+            if self.renewed(&mut open).await {
+                open = self.account.appointments(false).await;
+            }
+            open?;
         }
         Ok(ended)
     }
@@ -133,7 +137,7 @@ impl Server {
         let _alone = self.changes.lock().await;
         stopped(context)?;
         let mut reserved = self.account.reserve(&client, &order).await;
-        if self.renewed(&reserved).await? {
+        if self.reopened(&reserved).await? {
             reserved = self.account.reserve(&client, &order).await;
         }
         let reservation = reserved?;
@@ -162,7 +166,7 @@ impl Server {
         agent::allowed(&crate::env, AGENT_BOOKING)?;
         let _alone = self.changes.lock().await;
         let mut done = self.cancel_once(&params, context).await;
-        if self.renewed(&done).await? {
+        if self.reopened(&done).await? {
             done = self.cancel_once(&params, context).await;
         }
         done

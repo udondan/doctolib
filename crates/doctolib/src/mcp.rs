@@ -401,6 +401,18 @@ impl Server {
         self.client.for_country(country)
     }
 
+    /// Signs in again if the session has expired and the user has provided
+    /// their credentials in files. Returns true if the caller should retry,
+    /// which is safe because nothing was changed. If signing in fails, the
+    /// result says why.
+    async fn renewed<T: Send>(&self, result: &mut Result<T, Error>) -> bool {
+        if !matches!(result, Err(Error::LoginRequired)) {
+            return false;
+        }
+        let renewed = agent::renew(&crate::env).await;
+        renewed.map_err(|error| *result = Err(error)).is_ok()
+    }
+
     /// The country from the call, or the user's default.
     fn country(&self, country: Option<Country>) -> Country {
         country.unwrap_or(self.context.country)
@@ -697,14 +709,18 @@ impl Server {
         output_schema = schema_for_output::<People>()
     )]
     async fn doctolib_people(&self) -> CallToolResult {
-        respond(self.account.people().await, |found| {
+        let mut found = self.account.people().await;
+        if self.renewed(&mut found).await {
+            found = self.account.people().await;
+        }
+        respond(found, |found| {
             amount(found.people.len(), "person", "people")
         })
     }
 
     #[tool(
         title = "Sign in to Doctolib",
-        description = "Signs in to the user's German Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own. macOS only.",
+        description = "Signs in to the user's German Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own. Only works on macOS and in Docker.",
         annotations(
             title = "Sign in to Doctolib",
             read_only_hint = false,
@@ -740,7 +756,10 @@ impl Server {
         &self,
         Parameters(params): Parameters<AppointmentsParams>,
     ) -> CallToolResult {
-        let found = self.account.appointments(params.past).await;
+        let mut found = self.account.appointments(params.past).await;
+        if self.renewed(&mut found).await {
+            found = self.account.appointments(params.past).await;
+        }
         let found = found.and_then(|found| match &params.person {
             Some(person) => found.only_for(person),
             None => Ok(found),

@@ -1,6 +1,7 @@
-# Runs a static doctolib binary on Alpine. Builds it from source by default.
-# Releases pass `--build-arg BINARY=prebuilt` to copy the release's musl
-# binaries from dist/<arch>/doctolib, which avoids compiling Rust under
+# Runs doctolib on Alpine, with WebKitGTK and a virtual screen for signing in.
+# Builds it from source by default. Releases build the binary on a machine of
+# each architecture with `--target export --output dist/<arch>`, and then pass
+# `--build-arg BINARY=prebuilt` to copy it, which avoids compiling Rust under
 # emulation. `--build-arg PROFILE=dev` skips optimizations and builds much
 # faster.
 ARG BINARY=source
@@ -8,20 +9,29 @@ ARG BINARY=source
 FROM rust:1.100-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS source
 
 # aws-lc-rs requires a C compiler and the musl headers.
-RUN apk add --no-cache musl-dev
+RUN apk add --no-cache musl-dev webkit2gtk-4.1-dev
+# WebKitGTK is only available as a shared library. The release archives contain
+# static binaries without it.
+ENV RUSTFLAGS="-C target-feature=-crt-static"
 
 ARG PROFILE=release
 WORKDIR /src
 COPY . .
 # Cargo writes dev builds to target/debug.
-RUN cargo build --profile "$PROFILE" --locked -p doctolib \
+RUN cargo build --profile "$PROFILE" --locked -p doctolib --features window \
     && dir=$([ "$PROFILE" = dev ] && echo debug || echo "$PROFILE") \
     && cp "target/$dir/doctolib" /usr/local/bin/doctolib
 
 
+# Contains only the binary.
+FROM scratch AS export
+COPY --from=source /usr/local/bin/doctolib /doctolib
+
+
 FROM scratch AS prebuilt
 ARG TARGETARCH
-COPY dist/${TARGETARCH}/doctolib /usr/local/bin/doctolib
+# The upload between the jobs loses the permissions.
+COPY --chmod=755 dist/${TARGETARCH}/doctolib /usr/local/bin/doctolib
 
 
 # BuildKit only builds the stage that is needed.
@@ -36,8 +46,10 @@ LABEL com.docker.desktop.mcp.name="doctolib"
 # server.
 LABEL io.modelcontextprotocol.server.name="io.github.udondan/doctolib"
 
-# apk upgrade installs fixes released after the base image was built.
+# apk upgrade installs fixes released after the base image was built. tini
+# cleans up after the browser's processes.
 RUN apk upgrade --no-cache \
+    && apk add --no-cache font-noto tini webkit2gtk-4.1 xvfb \
     && adduser -D -H -u 10001 doctolib \
     && install -d -o 10001 /state
 COPY --from=binary /usr/local/bin/doctolib /usr/local/bin/doctolib
@@ -50,5 +62,5 @@ ENV XDG_CONFIG_HOME=/state
 
 # Starts the MCP server by default, as the Docker MCP Toolkit expects. `docker
 # run udondan/doctolib <command>` runs the CLI.
-ENTRYPOINT ["doctolib"]
+ENTRYPOINT ["/sbin/tini", "--", "doctolib"]
 CMD ["mcp"]

@@ -3,7 +3,6 @@
 use std::io::{self, Write as _};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-#[cfg(target_os = "macos")]
 use doctolib_core::tr;
 use tokio::sync::mpsc::{Receiver, channel};
 
@@ -26,7 +25,7 @@ fn lines() -> &'static Mutex<Receiver<String>> {
 }
 
 /// Returns the next line if one is already available.
-#[cfg(target_os = "macos")]
+#[cfg(window)]
 pub(crate) fn line() -> Option<String> {
     let mut lines = lines().lock().unwrap_or_else(PoisonError::into_inner);
     lines.try_recv().ok()
@@ -39,20 +38,21 @@ pub(crate) fn is_yes(answer: &str) -> bool {
     yes.contains(&answer.as_str())
 }
 
+fn visible() -> String {
+    tr!(
+        en: "can't hide the password input",
+        de: "Die Passworteingabe lässt sich nicht verbergen",
+        fr: "impossible de masquer la saisie du mot de passe",
+        it: "impossibile nascondere l'immissione della password",
+    )
+}
+
 /// Like [`ask`], but without echoing the input.
-#[cfg(target_os = "macos")]
 pub(crate) async fn ask_hidden(question: &str) -> anyhow::Result<Option<String>> {
     let echo = |mode: &str| std::process::Command::new("/bin/stty").arg(mode).status();
     // Don't ask for a password if it would be visible.
-    anyhow::ensure!(
-        echo("-echo")?.success(),
-        tr!(
-            en: "can't hide the password input",
-            de: "Die Passworteingabe lässt sich nicht verbergen",
-            fr: "impossible de masquer la saisie du mot de passe",
-            it: "impossibile nascondere l'immissione della password",
-        )
-    );
+    let hidden = echo("-echo")?.success();
+    anyhow::ensure!(hidden, visible());
     let answer = ask(question).await;
     echo("echo")?;
     eprintln!();
@@ -76,6 +76,11 @@ pub(crate) async fn ask(question: &str) -> anyhow::Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explains_why_it_does_not_ask() {
+        assert_eq!(visible(), "can't hide the password input");
+    }
 
     #[test]
     fn requires_a_clear_yes() {

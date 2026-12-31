@@ -1,15 +1,19 @@
-//! Sign-in window based on macOS's built-in web engine.
+//! Sign-in window based on the system's web engine: WebKit on macOS, WebKitGTK
+//! on Linux. Without a screen, the window opens on a virtual one.
 //!
 //! The window shows Doctolib's own sign-in page. Like a password manager,
 //! `window.js` fills in the email, password and code, each only once. Anything
 //! else, such as a captcha, is left to the user, who can also do everything by
 //! hand. The window closes as soon as it has the cookie that keeps a browser
 //! signed in. Nothing is written to disk. The cookies that let Doctolib
-//! recognize the device are kept in the keychain.
+//! recognize the device are kept with the session.
 
 mod device;
 mod exchange;
+mod page;
 mod progress;
+#[cfg(target_os = "linux")]
+mod screen;
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -18,17 +22,27 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use doctolib_core::{Account, Client, Config, Credentials, Error, Keychain, Lang, dirs, tr};
+#[cfg(target_os = "macos")]
 use muda::{Menu, PredefinedMenuItem, Submenu};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
+#[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS as _};
 use tao::platform::run_return::EventLoopExtRunReturn as _;
+#[cfg(target_os = "linux")]
+use tao::platform::unix::WindowExtUnix as _;
 use tao::window::{Window, WindowBuilder};
+#[cfg(target_os = "linux")]
+use wry::WebViewBuilderExtUnix as _;
 use wry::{WebView, WebViewBuilder};
 
-use crate::{agent, settings, terminal};
+use crate::credentials::{self, interrupted, noted};
+use crate::{agent, pause, settings, terminal};
 use exchange::Exchange;
+use page::Page;
+#[cfg(target_os = "linux")]
+use page::report_refusals;
 use progress::Progress;
 
 /// The cookie that keeps a browser signed in.
@@ -36,12 +50,42 @@ const IDENTITY: &str = "KEYCLOAK_IDENTITY";
 /// The session cookie, which is set last.
 const TOKEN: &str = "_doctolib_idp_access_token";
 
-/// Whether a window can be opened. Not possible in a remote shell.
-pub(crate) fn possible(env: &impl Fn(&str) -> Option<String>) -> bool {
-    env("SSH_CONNECTION").is_none()
+/// Explains why no window can be opened, if so.
+pub(crate) fn check(env: &impl Fn(&str) -> Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let problem = env("SSH_CONNECTION").map(|_| {
+        tr!(
+            en: "can't open a window in a remote shell",
+            de: "In einer Remote-Shell lässt sich kein Fenster öffnen",
+            fr: "impossible d'ouvrir une fenêtre dans un shell distant",
+            it: "impossibile aprire una finestra in una shell remota",
+        )
+    });
+    #[cfg(target_os = "linux")]
+    let problem = (screen::needed(env) && !screen::available(env)).then(|| {
+        tr!(
+            en: "there is no screen, and Xvfb isn't installed",
+            de: "Es gibt keinen Bildschirm, und Xvfb ist nicht installiert",
+            fr: "il n'y a pas d'écran et Xvfb n'est pas installé",
+            it: "non c'è uno schermo e Xvfb non è installato",
+        )
+    });
+    problem.map_or(Ok(()), Err)
+}
+
+/// Whether there is no screen, so that nobody would see the window.
+#[cfg(target_os = "linux")]
+pub(crate) fn screenless(env: &impl Fn(&str) -> Option<String>) -> bool {
+    screen::needed(env) || screen::hidden(env)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn screenless(_: &impl Fn(&str) -> Option<String>) -> bool {
+    false
 }
 
 /// Creates the menu. Copy and paste shortcuts don't work without one.
+#[cfg(target_os = "macos")]
 fn menu() -> Result<Menu, muda::Error> {
     let edit = tr!(en: "Edit", de: "Bearbeiten", fr: "Édition", it: "Modifica");
     let quit = tr!(en: "Quit", de: "Beenden", fr: "Quitter", it: "Esci");
@@ -87,20 +131,17 @@ fn signed_in(page: &WebView, host: &str) -> Option<SignIn> {
     })
 }
 
-/// Script that runs on the sign-in page.
-const SCRIPT: &str = include_str!("window.js");
 /// Events in the window's event loop.
 enum Message {
     /// Time to check the page again.
     Tick,
     /// The input the page is asking for, reported by the script.
     Page(String),
+    /// Doctolib refused a request.
+    #[cfg(target_os = "linux")]
+    Refused,
     /// Ctrl-C in the terminal.
     Interrupt,
-}
-
-fn interrupted() -> String {
-    tr!(en: "interrupted", de: "Abgebrochen", fr: "interrompu", it: "interrotto")
 }
 
 /// Returns the credentials to use and whether they're new.
@@ -114,33 +155,7 @@ async fn credentials(keychain: &Keychain) -> anyhow::Result<Option<(Credentials,
         fr: "Adresse e-mail Doctolib (laissez vide pour vous connecter dans la fenêtre) :",
         it: "Email di Doctolib (lascia vuoto per accedere dalla finestra):",
     );
-    let email = terminal::ask(&question).await?;
-    let email = email.with_context(interrupted)?.trim().to_owned();
-    if email.is_empty() {
-        return Ok(None);
-    }
-    let question = tr!(en: "Password:", de: "Passwort:", fr: "Mot de passe :", it: "Password:");
-    let password = terminal::ask_hidden(&question).await?;
-    let password = password.with_context(interrupted)?;
-    anyhow::ensure!(
-        !password.is_empty(),
-        tr!(
-            en: "the password is empty",
-            de: "Das Passwort ist leer",
-            fr: "le mot de passe est vide",
-            it: "la password è vuota",
-        )
-    );
-    Ok(Some((Credentials::new(email, password), true)))
-}
-
-/// Reports a failure without aborting: completing the sign-in matters more
-/// than saving data for the next one.
-fn noted<T: Default>(result: Result<T, doctolib_core::Error>) -> T {
-    result.unwrap_or_else(|error| {
-        eprintln!("{error}");
-        T::default()
-    })
+    Ok(credentials::ask(&question).await?.map(|with| (with, true)))
 }
 
 /// Signs in to the Doctolib site at `base_url` in a window and returns the
@@ -152,53 +167,63 @@ pub(crate) async fn sign_in(base_url: &str, keychain: &Keychain) -> anyhow::Resu
     let known = noted(keychain.device()).unwrap_or_default();
     let with_these = with.as_ref().map(|(with, _)| with);
     let done = open(base_url, &known, with_these, &mut progress, lang);
-    if progress.refused && noted(keychain.delete_credentials()) {
-        // Otherwise the next sign-in would use the wrong credentials again.
-        let text = tr!(
-            en: "Removed your saved email and password from the keychain.",
-            de: "Ihre gespeicherte E-Mail-Adresse und Ihr Passwort wurden aus dem Schlüsselbund entfernt.",
-            fr: "Votre adresse e-mail et votre mot de passe ont été supprimés du trousseau.",
-            it: "L'email e la password salvate sono state rimosse dal portachiavi.",
-        );
-        eprintln!("{text}");
-    }
+    // Otherwise the next sign-in would use the wrong credentials again.
+    let removed = progress.refused && noted(keychain.delete_credentials());
+    let text = tr!(
+        en: "Removed your saved email and password from the keychain.\n",
+        de: "Ihre gespeicherte E-Mail-Adresse und Ihr Passwort wurden aus dem Schlüsselbund entfernt.\n",
+        fr: "Votre adresse e-mail et votre mot de passe ont été supprimés du trousseau.\n",
+        it: "L'email e la password salvate sono state rimosse dal portachiavi.\n",
+    );
+    eprint!("{}", if removed { &*text } else { "" });
     let SignIn { identity, device } = done?;
     noted(keychain.set_device(&device));
     if let Some((with, true)) = with
         && !progress.refused
     {
-        let question = tr!(
-            en: "Save your email and password in the keychain? Next time you'll need a code at most. [y/N]",
-            de: "E-Mail-Adresse und Passwort im Schlüsselbund speichern? Beim nächsten Mal brauchen Sie dann höchstens einen Code. [j/N]",
-            fr: "Enregistrer votre adresse e-mail et votre mot de passe dans le trousseau ? La prochaine fois, il vous faudra tout au plus un code. [o/N]",
-            it: "Salvare email e password nel portachiavi? La prossima volta ti servirà al massimo un codice. [s/N]",
-        );
-        let keep = terminal::ask(&question).await?.unwrap_or_default();
-        if terminal::is_yes(&keep) {
-            noted(keychain.set_credentials(&with));
-        }
+        credentials::offer_to_save(keychain, &with, terminal::ask).await?;
     }
     Ok(identity)
 }
 
-/// Signs in on behalf of an agent. The window stays hidden unless the user is
-/// needed. The agent is kept up to date over a socket.
+/// Signs in on behalf of another process, with these credentials or the saved
+/// ones. The window stays hidden unless the user is needed. The other process
+/// is kept up to date over a socket.
 pub(crate) async fn serve(
     config: &Config,
     keychain: Result<Keychain, Error>,
+    with: Option<Credentials>,
 ) -> anyhow::Result<()> {
-    // Agents get English messages, but the user may see the window.
+    let env = &crate::env;
+    #[cfg(target_os = "linux")]
+    let done = if screen::needed(env) {
+        Some(screen::run(with.as_ref()).await)
+    } else {
+        None
+    };
+    #[cfg(target_os = "macos")]
+    let done = None;
+    if let Some(Ok(())) = done {
+        return Ok(());
+    }
+    let hidden = screenless(env);
     let lang = Lang::current();
-    Lang::En.set();
+    if !hidden {
+        // Agents get English messages, but the user may see the window.
+        Lang::En.set();
+    }
     let dir = dirs::state().context(settings::homeless())?;
     let Some(agent) = Exchange::listen(&dir.join(agent::SOCKET))? else {
         return Ok(());
     };
-    let done = sign_in_for(config, keychain, &agent, lang).await;
+    let done = match done {
+        Some(failed) => failed,
+        None => sign_in_for(config, keychain, with, &agent, lang).await,
+    };
     let stay = match &done {
         // In case the agent asks again after the user has finished signing in.
-        Ok(()) => 30,
-        Err(_) => 2,
+        Ok(()) if !hidden => 30,
+        _ => 2,
     };
     agent.tell(&done.map_or_else(
         |error| format!("{error:#}"),
@@ -212,49 +237,44 @@ pub(crate) async fn serve(
 async fn sign_in_for(
     config: &Config,
     keychain: Result<Keychain, Error>,
+    given: Option<Credentials>,
     agent: &Arc<Exchange>,
     lang: Lang,
 ) -> anyhow::Result<()> {
     let keychain = keychain?;
-    let with = keychain.credentials()?.context(
-        "no saved email and password: the user has to run `doctolib login` in a terminal and save \
-         them",
-    )?;
-    let mut progress = Progress::for_agent(Arc::clone(agent));
+    let with = match given {
+        Some(with) => with,
+        None => keychain.credentials()?.with_context(|| {
+            tr!(
+                en: "no saved email and password: the user has to run `doctolib login` in a terminal and save them",
+                de: "Es sind keine Zugangsdaten gespeichert. Der Nutzer muss `doctolib login` in einem Terminal ausführen und sie speichern",
+                fr: "aucun identifiant enregistré : l'utilisateur doit lancer `doctolib login` dans un terminal et les enregistrer",
+                it: "nessuna credenziale salvata: l'utente deve eseguire `doctolib login` in un terminale e salvarle",
+            )
+        })?,
+    };
+    let hidden = screenless(&crate::env);
+    let mut progress = Progress::for_agent(Arc::clone(agent), hidden);
     let known = noted(keychain.device()).unwrap_or_default();
     let done = open(&config.base_url, &known, Some(&with), &mut progress, lang);
     agent.work();
+    let client = Client::new(config)?;
     if progress.refused {
         noted(keychain.delete_credentials());
     }
-    let SignIn { identity, device } = done?;
-    noted(keychain.set_device(&device));
-    Account::login(&Client::new(config)?, config, &keychain, &identity).await?;
-    Ok(())
-}
-
-/// The web page in the window.
-struct Page {
-    view: WebView,
-    /// URL prefix of Doctolib's sign-in pages.
-    sign_in: String,
-    host: String,
-}
-
-impl Page {
-    /// Runs the script, but only on Doctolib's sign-in pages. The script
-    /// checks the URL again, because the page may change before it runs.
-    fn run(&self, step: Option<(&str, String)>) {
-        let there = |url: String| url.starts_with(&self.sign_in);
-        if self.view.url().is_ok_and(there) {
-            let there = serde_json::Value::from(&*self.sign_in);
-            let step = step.map_or(String::new(), |(step, text)| {
-                format!(", \"{step}\", {}", serde_json::Value::from(text))
-            });
-            let script = format!("{}({there}{step})", SCRIPT.trim_end());
-            let _ = self.view.evaluate_script(&script);
+    let files = keychain.credentials_version();
+    if let Some(reason) = progress.failed().filter(|_| hidden || files.is_some()) {
+        match pause::Reason::of(reason) {
+            Some(reason) => pause::record(reason, files)?,
+            // Doctolib refused a request.
+            None => drop(client.refused()),
         }
     }
+    let SignIn { identity, device } = done?;
+    noted(keychain.set_device(&device));
+    Account::login(&client, config, &keychain, &identity).await?;
+    pause::clear();
+    Ok(())
 }
 
 /// Creates the window with its web page and restores the `known` cookies.
@@ -278,14 +298,7 @@ fn window(
         .with_inner_size(LogicalSize::new(520.0, 780.0))
         .with_visible(visible)
         .build(events)
-        .with_context(|| {
-            tr!(
-                en: "can't open a window",
-                de: "Das Fenster lässt sich nicht öffnen",
-                fr: "impossible d'ouvrir une fenêtre",
-                it: "impossibile aprire una finestra",
-            )
-        })?;
+        .with_context(agent::no_window)?;
     let sign_in = format!("{base_url}/authn/");
     let (pages, from) = (events.create_proxy(), sign_in.clone());
     let view = WebViewBuilder::new()
@@ -295,16 +308,15 @@ fn window(
             if request.uri().to_string().starts_with(&from) {
                 let _ = pages.send_event(Message::Page(request.body().clone()));
             }
-        })
-        .build(&window)
-        .with_context(|| {
-            tr!(
-                en: "can't open the sign-in page",
-                de: "Die Anmeldeseite lässt sich nicht öffnen",
-                fr: "impossible d'ouvrir la page de connexion",
-                it: "impossibile aprire la pagina di accesso",
-            )
-        })?;
+        });
+    #[cfg(target_os = "macos")]
+    let view = view.build(&window).with_context(agent::no_window)?;
+    #[cfg(target_os = "linux")]
+    let view = view
+        .build_gtk(window.default_vbox().with_context(agent::no_window)?)
+        .with_context(agent::no_window)?;
+    #[cfg(target_os = "linux")]
+    report_refusals(&view, base_url, events);
     let host = base_url.parse::<wry::http::Uri>()?;
     let host = host.host().unwrap_or_default().to_owned();
     for cookie in device::restore(known, &host) {
@@ -365,16 +377,9 @@ fn send_ticks(events: &EventLoop<Message>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Opens the window and waits until the user is signed in.
-fn open(
-    base_url: &str,
-    known: &str,
-    with: Option<&Credentials>,
-    progress: &mut Progress,
-    lang: Lang,
-) -> anyhow::Result<SignIn> {
-    let mut events: EventLoop<Message> = EventLoopBuilder::with_user_event().build();
-    let visible = progress.agent.is_none();
+/// Creates the menu, and an icon in the Dock if the window is visible.
+#[cfg(target_os = "macos")]
+fn set_up_app(events: &mut EventLoop<Message>, visible: bool, lang: Lang) -> anyhow::Result<Menu> {
     events.set_activation_policy(if visible {
         ActivationPolicy::Regular
     } else {
@@ -389,6 +394,22 @@ fn open(
         )
     })?;
     menu.init_for_nsapp();
+    Ok(menu)
+}
+
+/// Opens the window and waits until the user is signed in.
+fn open(
+    base_url: &str,
+    known: &str,
+    with: Option<&Credentials>,
+    progress: &mut Progress,
+    lang: Lang,
+) -> anyhow::Result<SignIn> {
+    let mut events: EventLoop<Message> = EventLoopBuilder::with_user_event().build();
+    // A virtual screen shows it to nobody.
+    let visible = progress.agent.is_none() || progress.hidden;
+    #[cfg(target_os = "macos")]
+    let _menu = set_up_app(&mut events, visible, lang)?;
     let (window, page) = window(base_url, known, visible, &events, lang)?;
     eprintln!(
         "{}",
@@ -429,6 +450,10 @@ fn open(
                 event: WindowEvent::CloseRequested,
                 ..
             } => done = true,
+            #[cfg(target_os = "linux")]
+            Event::UserEvent(Message::Refused) => {
+                progress.stopped = progress.hidden.then_some(agent::BLOCKED);
+            }
             Event::UserEvent(Message::Interrupt) => {
                 stopped.set(true);
                 eprintln!();
@@ -456,12 +481,30 @@ fn open(
     if let (None, Some(reason)) = (&cookie, progress.failed()) {
         anyhow::bail!(reason);
     }
-    cookie.with_context(|| {
-        tr!(
-            en: "the window was closed before the sign-in was complete",
-            de: "Das Fenster wurde geschlossen, bevor die Anmeldung abgeschlossen war",
-            fr: "la fenêtre a été fermée avant la fin de la connexion",
-            it: "la finestra è stata chiusa prima di completare l'accesso",
-        )
-    })
+    cookie.with_context(closed)
+}
+
+fn closed() -> String {
+    tr!(
+        en: "the window was closed before the sign-in was complete",
+        de: "Das Fenster wurde geschlossen, bevor die Anmeldung abgeschlossen war",
+        fr: "la fenêtre a été fermée avant la fin de la connexion",
+        it: "la finestra è stata chiusa prima di completare l'accesso",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explains_why_there_is_no_result() {
+        for text in [closed, agent::no_window] {
+            let all = Lang::ALL.map(|lang| lang.within(text));
+            assert!(
+                all[0].contains("window") && all[1].to_lowercase().contains("fenster"),
+                "{all:?}"
+            );
+        }
+    }
 }

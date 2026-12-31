@@ -79,6 +79,8 @@ Dr. Max Beispiel, Zahnarzt
   - [Let agents book and cancel](#let-agents-book-and-cancel)
   - [Let agents access documents](#let-agents-access-documents)
 - [Docker](#docker)
+  - [Sign in on a server](#sign-in-on-a-server)
+  - [Signatures](#signatures)
 - [Reference](#reference)
   - [Output formats](#output-formats)
   - [Errors](#errors)
@@ -443,7 +445,7 @@ Zahnarztpraxis am Markt, Zahnarzt
 | `weekdays` | days such as `mon,fri` | `earliest`, `slots` |
 | `lang` | `en`, `de`, `fr`, `it` | all commands, see [Language](#language) |
 | `output` | `text`, `json`, `yaml` | all commands |
-| `agent_login` | `on`, `off` | lets agents [sign in](#let-agents-sign-in) (macOS) |
+| `agent_login` | `on`, `off` | lets agents [sign in](#let-agents-sign-in) (macOS, Docker) |
 | `agent_booking` | `on`, `off` | lets agents [book and cancel](#let-agents-book-and-cancel) |
 | `agent_documents` | `on`, `off` | lets agents [access documents](#let-agents-access-documents) |
 
@@ -479,7 +481,8 @@ doctolib config set lang en
 | Settings, blocklist | `~/.config/doctolib` or `$XDG_CONFIG_HOME/doctolib` | `%APPDATA%\doctolib\config` |
 | Saved searches, request history, cached profiles | `~/.local/state/doctolib` or `$XDG_STATE_HOME/doctolib` | `%LOCALAPPDATA%\doctolib\data` |
 
-Your sign-in is never stored in a file, only in the system keychain.
+Your sign-in is stored in the system keychain. It's only kept in a file if you
+[turn that on](#sign-in-on-a-server).
 
 ## Your account
 
@@ -496,19 +499,22 @@ sign-in page, fills in your credentials and closes when you're done. If Doctolib
 you'll be asked for it. You can save your credentials in the keychain, so that next time you'll need
 a code at most. If you'd rather sign in manually in the window, leave the email empty.
 
+**Docker:** `doctolib` can sign in by itself in a container, see [Sign in on a server](#sign-in-on-a-server).
+
 **Linux and Windows:** Sign in to Doctolib in Firefox, keep it open, wait 30 seconds and run
 `doctolib login --from firefox`. With any other browser, or over SSH, copy the session cookie from
 your browser's developer tools. `doctolib login --help` walks you through it.
 
 Doctolib often ends sessions after less than an hour of inactivity. On macOS, commands you run in a
-terminal then sign in again automatically. Otherwise, they fail with `login_required` and you need to
-sign in again.
+terminal then sign in again automatically. In a container, `doctolib` can always do that if you
+[provide your credentials](#sign-in-on-a-server). Otherwise, commands fail with `login_required` and
+you need to sign in again.
 
 `doctolib logout` deletes your sign-in from the keychain, and `--all` also deletes your saved
 credentials. The session on Doctolib's side expires by itself.
 
-If you don't have a keychain, for example in a container, set `DOCTOLIB_SESSION` to the cookie. It
-takes precedence over the keychain, so update or unset it once it expires. Treat the cookie like a
+If you don't have a keychain, you can also set `DOCTOLIB_SESSION` to the cookie. It takes precedence
+over the keychain and `DOCTOLIB_SESSION_FILE`, so update or unset it once it expires. Treat the cookie like a
 password. [SECURITY.md](https://github.com/udondan/doctolib/blob/main/SECURITY.md) explains how your
 sign-in is protected.
 
@@ -519,7 +525,7 @@ offer more to patients they know. It also means that Doctolib can link your sear
 Searches in France and Italy are always anonymous.
 
 If your session has expired, searches still work, but anonymously. To search anonymously without signing
-out, set `DOCTOLIB_NO_KEYCHAIN=1`. If you use `DOCTOLIB_SESSION`, unset it.
+out, set `DOCTOLIB_NO_KEYCHAIN=1`. If you use `DOCTOLIB_SESSION` or `DOCTOLIB_SESSION_FILE`, unset it.
 
 ### Appointments
 
@@ -698,8 +704,9 @@ If your agent uses the CLI instead of MCP, give it the
 
 ### Let agents sign in
 
-On macOS, agents can renew an expired sign-in on their own. Run `doctolib login` once and save your
-credentials, then enable it:
+On macOS and in Docker, agents can renew an expired sign-in on their own. On macOS, run
+`doctolib login` once and save your credentials. In Docker,
+[provide them in files](#sign-in-on-a-server). Then enable it:
 
 ```sh
 doctolib config set agent_login on
@@ -751,6 +758,81 @@ To use your settings, mount the file:
 ```sh
 -v ~/.config/doctolib/config.toml:/config.toml:ro -e DOCTOLIB_CONFIG=/config.toml
 ```
+
+### Sign in on a server
+
+The image contains a browser engine (WebKitGTK), so `doctolib` can sign in to your account and stay
+signed in without a screen or a keychain. It needs your email and password in two files, and a file of
+its own to keep the session in. Create the files with your credentials:
+
+```sh
+mkdir -m 700 secrets
+$EDITOR secrets/email secrets/password
+```
+
+The container runs as user 10001, who has to be able to read them. Other users can't, because they have
+no access to the directory. Then create `compose.yml`:
+
+```yaml
+services:
+  doctolib:
+    image: udondan/doctolib
+    container_name: doctolib
+    stdin_open: true # keeps the MCP server running
+    restart: unless-stopped
+    volumes:
+      - doctolib:/state
+    secrets: [email, password]
+    environment:
+      DOCTOLIB_EMAIL_FILE: /run/secrets/email
+      DOCTOLIB_PASSWORD_FILE: /run/secrets/password
+      DOCTOLIB_SESSION_FILE: /state/session/session.json
+
+volumes:
+  doctolib:
+    name: doctolib
+
+secrets:
+  email:
+    file: ./secrets/email
+  password:
+    file: ./secrets/password
+```
+
+Start it, sign in for the first time and allow `doctolib` to sign in by itself from then on:
+
+```sh
+docker compose up -d
+docker exec -it doctolib doctolib login
+docker exec -it doctolib doctolib config set agent_login on
+```
+
+Doctolib usually emails you a code the first time, and rarely after that. Run all commands in this
+container, and let your MCP client start the server in it:
+
+```sh
+docker exec doctolib doctolib appointments
+docker exec -i doctolib doctolib mcp
+```
+
+- **When the session expires**, commands and MCP tools that need your account sign in again. That takes
+  about 15 seconds. Searches continue anonymously until then.
+- **If Doctolib wants a code**, they fail with `code_required`. Enter it within 10 minutes with
+  `doctolib login --code 123456`, or let your agent do that. This only works in a container that keeps
+  running, because the sign-in waits there for the code.
+- **If a sign-in fails**, `doctolib` doesn't try again by itself for an hour. After a rejected password or
+  several rejected codes, it waits until you correct the file or run `doctolib login`. This keeps your
+  account from being locked.
+- **To sign out**, run `doctolib logout` and set `agent_login` to `off`. Otherwise, `doctolib` signs in
+  again the next time you use your account.
+- **If Doctolib refuses the browser** or wants to check it, `doctolib` sends nothing for an hour. It
+  doesn't try to get around such checks.
+
+Without a container, the same works on Linux if you install Xvfb and build `doctolib` with
+`cargo install doctolib --features window`, which requires the development files of WebKitGTK 4.1. If the
+computer has a screen, the window opens there.
+
+### Signatures
 
 Images are signed with cosign:
 
@@ -839,7 +921,8 @@ $ doctolib -o json appointments
 | `not_released` | The slot may still be reserved; discard it on the website |
 | `not_canceled` | Doctolib didn't cancel the appointment |
 | `outcome_unknown` | The response was lost; check your appointments |
-| `keychain_error`, `state_error` | The keychain or the request history can't be accessed |
+| `keychain_error` | The keychain, or a file that replaces it, can't be accessed |
+| `state_error` | The request history can't be accessed |
 
 ### Rate limits
 
@@ -871,6 +954,8 @@ it again.
 | `DOCTOLIB_LANG` | Same as `--lang` |
 | `DOCTOLIB_CONFIG` | Path of the settings file |
 | `DOCTOLIB_SESSION` | Sign-in cookie, for systems without a keychain |
+| `DOCTOLIB_SESSION_FILE` | File to keep your session in instead of the keychain (not on Windows) |
+| `DOCTOLIB_EMAIL_FILE`, `DOCTOLIB_PASSWORD_FILE` | Files with your email and password, for [signing in on a server](#sign-in-on-a-server) |
 | `DOCTOLIB_NO_KEYCHAIN=1` | Disables the keychain |
 | `DOCTOLIB_LOG`, `DOCTOLIB_LOG_FILE` | Log level, e.g. `debug`, and a file to write the log to |
 

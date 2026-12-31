@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use crate::agent::{CODE_REFUSED, CODE_REQUIRED};
+use crate::agent::{CODE_REFUSED, CODE_REQUIRED, WORKING};
 
 /// Maximum time until a reply.
 const REPLY: Duration = Duration::from_secs(60);
@@ -35,13 +35,14 @@ pub(super) struct Exchange {
 impl Exchange {
     /// Starts listening. Returns `None` if another window already does.
     pub(super) fn listen(socket: &Path) -> std::io::Result<Option<Arc<Self>>> {
+        fs::create_dir_all(socket.parent().unwrap_or(Path::new("")))?;
+        // Two windows may open at the same time. Only one may continue.
+        let lock = fs::File::create(socket.with_extension("lock"))?;
+        lock.lock()?;
         if UnixStream::connect(socket).is_ok() {
             return Ok(None);
         }
         let _ = fs::remove_file(socket);
-        if let Some(dir) = socket.parent() {
-            fs::create_dir_all(dir)?;
-        }
         let listener = UnixListener::bind(socket)?;
         fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
         let exchange = Arc::new(Self {
@@ -87,8 +88,7 @@ impl Exchange {
         let working = |state: &mut State| state.reply.is_none();
         let waited = self.changed.wait_timeout_while(state, REPLY, working);
         let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
-        let late = "the sign-in is taking too long: try again in a minute";
-        state.reply.clone().unwrap_or_else(|| late.to_owned())
+        state.reply.clone().unwrap_or(WORKING.to_owned())
     }
 
     /// Requests a code. `again` means the last one was rejected.

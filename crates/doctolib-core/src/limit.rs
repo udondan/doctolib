@@ -127,9 +127,14 @@ impl Limiter {
         if !wait.is_zero() {
             tracing::debug!(?wait, "waiting before the next request");
             tokio::time::sleep(wait).await;
-            self.update(|state| state.check_block(self.limits.service, Timestamp::now()))??;
+            self.check()?;
         }
         Ok(())
+    }
+
+    /// Fails if requests are blocked.
+    pub fn check(&self) -> Result<(), Error> {
+        self.update(|state| state.check_block(self.limits.service, Timestamp::now()))?
     }
 
     /// Blocks all requests after a refusal, for `retry_after` or the default

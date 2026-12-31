@@ -281,6 +281,7 @@ impl Account {
             return Err(Error::InvalidInput(message));
         };
         let account = Self::new(client, config, Login::Given(given.clone()))?;
+        let _alone = keychain.exclusive().await?;
         let mut newest = None;
         account.renew(&mut newest).await?;
         let newest = newest.unwrap_or(given);
@@ -334,6 +335,11 @@ impl Account {
 
     /// Starts a new session and saves the rotated cookie.
     pub(crate) async fn start(&self, session: &mut Session) -> Result<(), Error> {
+        // Another process may be about to replace the cookie.
+        let _alone = match &self.login {
+            Login::Keychain(keychain) => keychain.exclusive().await?,
+            _ => None,
+        };
         let mut newest = session.newest.clone();
         let renewed = self.renew(&mut newest).await;
         match (&self.login, newest) {
@@ -501,6 +507,7 @@ fn elsewhere() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secrets::{ENV_NO_KEYCHAIN, ENV_SESSION_FILE};
 
     const VALUE: &str = "eyJhbGci.eyJleHAiOjE3OTg3NTYyMDB9.sig-na_ture";
 
@@ -539,16 +546,27 @@ mod tests {
 
     #[test]
     fn prefers_the_cookie_from_the_environment() {
-        let login = |session: &str| {
+        let from = |session: &str, file: &str| {
             Login::from_env(&|name| {
-                let value = if name == ENV_SESSION { session } else { "1" };
+                let value = match name {
+                    ENV_SESSION => session,
+                    ENV_SESSION_FILE => file,
+                    // Never open the keychain.
+                    ENV_NO_KEYCHAIN => "1",
+                    _ => "",
+                };
                 Some(value.to_owned())
             })
         };
+        let login = |session: &str| from(session, "");
         assert!(matches!(login(VALUE), Login::Given(_)));
         assert!(!format!("{:?}", login(VALUE)).contains("eyJ"));
         assert!(matches!(login("nonsense"), Login::None));
         // The keychain is disabled.
         assert!(matches!(login(""), Login::None));
+        // It comes before the file, which comes before the keychain.
+        assert!(matches!(from(VALUE, "/nowhere/x"), Login::Given(_)));
+        #[cfg(unix)]
+        assert!(matches!(from("", "/nowhere/x"), Login::Keychain(_)));
     }
 }

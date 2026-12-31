@@ -11,14 +11,15 @@ instead of opening a public issue.
 You can search without an account, in which case no cookies are sent. Once you're signed
 in, all requests to doctolib.de use your session, so Doctolib can link your searches to
 your account. To avoid that, sign out or set `DOCTOLIB_NO_KEYCHAIN=1`, and unset
-`DOCTOLIB_SESSION` if you use it. Your sign-in is never used for doctolib.fr or
+`DOCTOLIB_SESSION` and `DOCTOLIB_SESSION_FILE` if you use them. Your sign-in is never used for doctolib.fr or
 doctolib.it, even if you search there.
 
 `doctolib login` stores a single cookie, `KEYCLOAK_IDENTITY`. Treat it like a password,
 because it gives access to your Doctolib account.
 
 - It is stored in the system keychain (macOS Keychain, Windows Credential Manager, or
-  Secret Service on Linux), never in a file.
+  Secret Service on Linux). It is only stored in a file if you set
+  `DOCTOLIB_SESSION_FILE`, see [Servers and containers](#servers-and-containers).
 - It is only sent to Doctolib's identity service, and only over HTTPS. Redirects to
   other sites are not followed.
 - It is never logged. If you copy it from a browser, `doctolib` reads it from stdin, not
@@ -35,6 +36,8 @@ How `doctolib` gets this cookie depends on your system:
   engine. `doctolib` fills in the email, password and code you entered in the terminal,
   and only does so on doctolib.de's sign-in page. It doesn't read what you type into the
   window, and the window writes nothing to disk.
+- In the Docker image, the same window opens on a virtual screen that only `doctolib` can
+  access.
 - With `--from firefox`, `doctolib` reads the file that Firefox uses to restore its
   windows and extracts this one cookie. It never touches browser files unless you use
   this option.
@@ -56,6 +59,26 @@ them. `doctolib logout --all` deletes them too.
 Doctolib may not ask for a code on a device it recognizes. Anyone who can use your
 computer and its keychain could then sign in to your account, so don't save your
 password on a shared computer.
+
+### Servers and containers
+
+Servers usually have no keychain, so you can use files instead. This is off unless you
+set the environment variables.
+
+- `DOCTOLIB_SESSION_FILE` names a file for the sign-in cookie and the device cookies.
+  `doctolib` creates it so that only your user can access it, and refuses to use it if
+  others can. It isn't encrypted: anyone who can read it, such as an administrator or
+  someone with a backup of the volume, can access your account.
+- `DOCTOLIB_EMAIL_FILE` and `DOCTOLIB_PASSWORD_FILE` name files that you provide, such as
+  Docker secrets. `doctolib` only reads them, and never copies your password to another
+  file.
+- With these files and `agent_login` turned on, `doctolib` signs in by itself when the
+  session has expired. After a failure it waits, so that it can't lock your account.
+
+The Docker image runs as an unprivileged user. Its browser engine only opens Doctolib's
+pages and forgets everything when it closes. WebKitGTK's own sandbox is off, as is the
+default for apps, so the container is what isolates it from your system. `doctolib`
+doesn't hide that it's automated and doesn't try to get around bot protection.
 
 ### Sign-in by agents
 
@@ -102,7 +125,8 @@ Your appointments and documents are health data.
 
 ## Files on your computer
 
-None of these files contain passwords or cookies.
+None of these files contain passwords or cookies. The only one that does is the file you
+choose with `DOCTOLIB_SESSION_FILE`.
 
 | File | Contents | Access via MCP |
 | --- | --- | --- |
@@ -110,6 +134,7 @@ None of these files contain passwords or cookies.
 | Blocklist | Names and URLs of blocked profiles, and your notes | Read and write |
 | Saved searches | Specialties and locations you search for, and what was available at the last check | Read and write |
 | Request history | Request timestamps for rate limiting | None |
+| Last sign-in | Why and when the last sign-in failed, to avoid repeating it | None |
 | Locations | Locations you searched for, with coordinates | None |
 | Profiles | Details of profiles you or a search accessed in the last 24 hours. Those loaded with your session are kept separately and deleted when you sign out. With `DOCTOLIB_SESSION`, they aren't saved at all. | None |
 
