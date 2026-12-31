@@ -113,8 +113,8 @@ Errors are printed to stderr as JSON with a stable `status`:
 
 - `blocked`, `limit_reached`: nothing is sent until `retry_after`. Tell the user, don't retry
   earlier, and never try to get around the limit.
-- `login_required`: on macOS and in Docker, run `doctolib login --agent` and repeat the command. On
-  other systems, ask the user to run `doctolib login` in a terminal, or to update `DOCTOLIB_SESSION` if
+- `login_required`: on macOS, on Windows and in Docker, run `doctolib login --agent` and repeat the
+  command. On other systems, ask the user to run `doctolib login` in a terminal, or to update `DOCTOLIB_SESSION` if
   they use it. Sessions often expire after less than an hour, so this is normal.
 - `code_required`: Doctolib emailed the user a code. Ask for it, or read it from their email if you
   have access, and run `doctolib login --code <code>` within a few minutes.

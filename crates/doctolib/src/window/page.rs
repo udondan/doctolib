@@ -38,6 +38,9 @@ pub(super) struct Page {
     /// URL prefix of Doctolib's sign-in pages.
     pub(super) sign_in: String,
     pub(super) host: String,
+    /// Deleted after the view has closed.
+    #[cfg(windows)]
+    pub(super) _data: super::data::Data,
 }
 
 impl Page {

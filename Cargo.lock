@@ -862,7 +862,9 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "uds_windows",
  "webkit2gtk",
+ "winapi-util",
  "wry",
 ]
 

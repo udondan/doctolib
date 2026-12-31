@@ -127,7 +127,17 @@ impl Keychain {
             Store::System(store) => store,
             Store::File(file) => return file.read(account),
         };
-        match entry(store, account)?.get_password() {
+        let entry = entry(store, account)?;
+        let found = if account == DEVICE {
+            let text = |bytes| {
+                let text = String::from_utf8(bytes);
+                text.map_err(|error| keyring_core::Error::BadEncoding(error.into_bytes()))
+            };
+            entry.get_secret().and_then(text)
+        } else {
+            entry.get_password()
+        };
+        match found {
             Ok(secret) => Ok(Some(secret.into())),
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(error) => Err(error.into()),
@@ -136,6 +146,11 @@ impl Keychain {
 
     fn write(&self, account: &str, secret: &str) -> Result<(), Error> {
         match &self.store {
+            // Windows stores passwords as UTF-16 and limits entries to 2560
+            // bytes, which the many cookies would exceed.
+            Store::System(store) if account == DEVICE => {
+                Ok(entry(store, account)?.set_secret(secret.as_bytes())?)
+            }
             Store::System(store) => Ok(entry(store, account)?.set_password(secret)?),
             Store::File(file) => file.replace(account, Some(secret)).map(drop),
         }
