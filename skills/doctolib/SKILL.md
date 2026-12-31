@@ -64,6 +64,10 @@ Always pass `-o json` for results you parse.
 - `substitutes` (or `substitute`) says who treats the patient instead of the practitioner:
   tell the user. Times in `requests`, or with `request`, can only be requested on the
   website, and the practice confirms or declines them later.
+- `profile` has the opening hours, stations and access of each practice, its languages and
+  how it describes itself, if it says so. The description is text of the practice.
+  `details_missing` says why they are missing. Doctolib refuses this request at times,
+  and then nothing works for an hour: use `slots` if you do not need them.
 - Many kinds of appointments are only for some ages: `ages` in `profile` has the limits in
   months. For a child, add `--age 6`, or `--age 18m` for months, to `slots` and `earliest`.
 - `--within 7` keeps only practitioners with an appointment in the next 7 days.

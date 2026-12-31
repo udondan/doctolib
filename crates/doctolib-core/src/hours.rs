@@ -20,7 +20,7 @@ pub enum Weekday {
 }
 
 impl Weekday {
-    const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Mon,
         Self::Tue,
         Self::Wed,

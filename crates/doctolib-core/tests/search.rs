@@ -16,9 +16,43 @@ fn answer(parts: &Parts, body: &str) -> Response {
         "/search" => places(parts.uri.query().unwrap()),
         "/patient-health-search/api/v1/autocomplete" => keywords(body["query"].as_str().unwrap()),
         "/patient-health-search/api/v1/hcp/search" => found(&body),
+        "/profiles/erika-muster.json" => page(),
+        "/profiles/no-page.json" => json!({ "error": "none" }),
         _ => profile(),
     })
     .into_response()
+}
+
+/// The public page of the profile, with a practice that it does not know.
+fn page() -> Value {
+    let hours = |day: u32, ranges: Value, enabled: bool| json!({ "day": day, "ranges": ranges, "enabled": enabled });
+    json!({ "data": {
+        "profile": {
+            "bio": " Willkommen \n\n in der Praxis.", "website_url": "",
+            "languages": [{ "iso_code": "de" }, { "iso_code": "gb" }, {}],
+        },
+        "details": [
+            { "practice_id": 3, "payment_means": { "card": true, "cash": false } },
+            { "practice_id": 4, "payment_means": { "check": true } },
+        ],
+        "places": [
+            { "practice_ids": [4], "access_informations": ["Erdgeschoss"] },
+            {
+                "practice_ids": [3],
+                "opening_hours": [
+                    hours(0, json!([["10:00", "12:00"]]), true),
+                    hours(1, json!([["08:00", "12:00"], ["14:00", "18:00"]]), true),
+                    hours(2, json!([["08:00", "12:00"]]), false),
+                    hours(3, json!([]), true),
+                ],
+                "stations": [
+                    { "name": "U Musterplatz", "lines": ["U6", "M1"] },
+                    { "name": "Musterweg", "lines": null }, { "lines": ["9"] },
+                ],
+                "access_informations": ["1.OG ohne Aufzug\n", " "],
+            },
+        ],
+    } })
 }
 
 fn places(query: &str) -> Value {
@@ -372,6 +406,40 @@ async fn names_an_address_in_full() {
     let server = Server::start(answer).await;
     let place = server.client().place("Musterweg 1").await.unwrap();
     assert_eq!(place.town, "Musterstadt, Hessen, Deutschland");
+}
+
+#[tokio::test]
+async fn reads_the_page_of_a_profile() {
+    let server = Server::start(answer).await;
+    let client = server.client();
+    let found = client.profile_page("/x/y/erika-muster?pid=practice-3");
+    let found = found.await.unwrap();
+    assert_eq!(
+        found.description.as_deref(),
+        Some("Willkommen\nin der Praxis.")
+    );
+    assert_eq!(
+        (found.website, found.languages),
+        (None, vec!["de".into(), "en".into()])
+    );
+    let [practice] = &found.practices[..] else {
+        panic!("one practice")
+    };
+    assert_eq!(practice.payment, ["card"]);
+    assert_eq!(practice.stations, ["U Musterplatz (U6, M1)", "Musterweg"]);
+    assert_eq!(practice.access, ["1.OG ohne Aufzug"]);
+    let hours = practice.opening_hours.iter();
+    let hours: Vec<_> = hours
+        .map(|opening| (opening.day.name(), opening.ranges.join(" ")))
+        .collect();
+    let monday = "08:00-12:00 14:00-18:00".to_owned();
+    assert_eq!(hours, [("mon", monday), ("sun", "10:00-12:00".to_owned())]);
+
+    // The rest counts without the page.
+    let found = client.profile_page("/x/y/no-page").await.unwrap();
+    assert_eq!((found.languages.len(), found.visit_reasons.len()), (0, 2));
+    let missing = found.details_missing.unwrap();
+    assert!(missing.contains("/profiles/no-page.json"), "{missing}");
 }
 
 #[tokio::test]

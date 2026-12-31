@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::age::AgeLimit;
-use crate::{Age, Error, Gender, Hours, Insurance};
+use crate::{Age, Error, Gender, Hours, Insurance, Weekday};
 
 /// What a text can be searched with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -167,6 +167,14 @@ pub struct ProfileDetails {
     pub speciality: Option<String>,
     /// The page on Doctolib, where appointments are booked.
     pub url: String,
+    /// The languages they speak, codes like `de`. Empty if they do not say.
+    pub languages: Vec<String>,
+    pub website: Option<String>,
+    /// How they describe themselves, in their own words.
+    pub description: Option<String>,
+    /// Why there are no opening hours, languages and other details, if Doctolib
+    /// did not send them.
+    pub details_missing: Option<String>,
     pub practices: Vec<Practice>,
     pub visit_reasons: Vec<VisitReason>,
     /// Whether there can be appointments that the practice has to confirm.
@@ -180,6 +188,23 @@ pub struct Practice {
     pub name: Option<String>,
     pub address: Address,
     pub phone: Option<String>,
+    /// The ways to pay that it names. Few practices do.
+    pub payment: Vec<String>,
+    /// The days on which it is open. Appointments can be at other times.
+    pub opening_hours: Vec<Opening>,
+    /// Stations nearby with their lines.
+    pub stations: Vec<String>,
+    /// Hints like the floor, parking and access without barriers, in the
+    /// language of the country.
+    pub access: Vec<String>,
+}
+
+/// When a practice is open on a day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Opening {
+    pub day: Weekday,
+    /// Like `08:00-12:00`.
+    pub ranges: Vec<String>,
 }
 
 /// A kind of appointment that can be booked online.
