@@ -87,6 +87,7 @@ Dr. Max Beispiel, Zahnarzt
 - [Security](#security)
 - [Contributing](#contributing)
 - [License](#license)
+- [Disclaimer](#disclaimer)
 
 ## Installation
 
@@ -847,3 +848,12 @@ See [CONTRIBUTING.md](https://github.com/udondan/doctolib/blob/main/CONTRIBUTING
 ## License
 
 [Apache-2.0](https://github.com/udondan/doctolib/blob/main/LICENSE)
+
+## Disclaimer
+
+This is an unofficial, independent open source project. It is not affiliated with Doctolib. Doctolib is
+a trademark of its owner, and the name is only used to describe compatibility.
+
+Use this tool at your own risk. Doctolib may change its site, refuse requests or restrict accounts at any
+time. Booking and canceling affect real appointments, and practices may charge a fee for missed or late
+cancellations. Check important appointments on the Doctolib website.
