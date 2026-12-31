@@ -519,7 +519,7 @@ impl Server {
     ) -> Result<SignedIn, Error> {
         let mut code = params.code;
         loop {
-            let required = match agent::sign_in(&crate::env, code.take()).await {
+            let required = match agent::sign_in(&crate::env, code.take(), None).await {
                 Err(error @ Error::CodeRequired { .. }) if params.ask_user => error,
                 done => return done,
             };

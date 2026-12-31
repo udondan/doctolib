@@ -44,16 +44,22 @@ pub(crate) fn possible(env: &impl Fn(&str) -> Option<String>) -> bool {
 /// Creates the menu. Copy and paste shortcuts don't work without one.
 fn menu() -> Result<Menu, muda::Error> {
     let edit = tr!(en: "Edit", de: "Bearbeiten", fr: "Édition", it: "Modifica");
-    let app = Submenu::with_items("doctolib", true, &[&PredefinedMenuItem::quit(None)])?;
+    let quit = tr!(en: "Quit", de: "Beenden", fr: "Quitter", it: "Esci");
+    let undo = tr!(en: "Undo", de: "Widerrufen", fr: "Annuler", it: "Annulla");
+    let cut = tr!(en: "Cut", de: "Ausschneiden", fr: "Couper", it: "Taglia");
+    let copy = tr!(en: "Copy", de: "Kopieren", fr: "Copier", it: "Copia");
+    let paste = tr!(en: "Paste", de: "Einsetzen", fr: "Coller", it: "Incolla");
+    let all = tr!(en: "Select All", de: "Alles auswählen", fr: "Tout sélectionner", it: "Seleziona tutto");
+    let app = Submenu::with_items("doctolib", true, &[&PredefinedMenuItem::quit(Some(&quit))])?;
     let edit = Submenu::with_items(
         edit,
         true,
         &[
-            &PredefinedMenuItem::undo(None),
-            &PredefinedMenuItem::cut(None),
-            &PredefinedMenuItem::copy(None),
-            &PredefinedMenuItem::paste(None),
-            &PredefinedMenuItem::select_all(None),
+            &PredefinedMenuItem::undo(Some(&undo)),
+            &PredefinedMenuItem::cut(Some(&cut)),
+            &PredefinedMenuItem::copy(Some(&copy)),
+            &PredefinedMenuItem::paste(Some(&paste)),
+            &PredefinedMenuItem::select_all(Some(&all)),
         ],
     )?;
     Menu::with_items(&[&app, &edit])

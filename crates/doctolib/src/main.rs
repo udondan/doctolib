@@ -555,7 +555,9 @@ impl SearchArgs {
             page,
             ..SearchQuery::default()
         };
-        let Context { settings, country } = context;
+        let Context {
+            settings, country, ..
+        } = context;
         let used = settings.search(filters, *country, &mut query)?;
         if !self.include_blocked {
             query.blocked = Blocklist::load()?.slugs(*country);
@@ -630,6 +632,9 @@ struct CancelArgs {
 struct Context {
     settings: Settings,
     country: Country,
+    /// Whether texts are in the language of the site, because the user hasn't
+    /// chosen one.
+    follows_site: bool,
 }
 
 impl Context {
@@ -662,6 +667,9 @@ async fn watched(command: WatchCommand, context: &Context, format: Format) -> an
         WatchCommand::List => output::show(&watch::list()?, format, out, text::watches),
         WatchCommand::Check { id } => {
             let country = watch::country(id)?.unwrap_or(context.country);
+            if context.follows_site {
+                Lang::from(country).set();
+            }
             let found = watch::check(&client(country).await?, id).await?;
             output::show(&found, format, out, text::news)?;
             let failed = found.results.iter().any(|result| result.error.is_some());
@@ -788,7 +796,10 @@ impl From<Insurance> for doctolib_core::Insurance {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    help::language(std::env::args().skip(1), &env).set();
+    // Paths don't have to be valid UTF-8.
+    let args = std::env::args_os().skip(1);
+    let args = args.map(|arg| arg.to_string_lossy().into_owned());
+    help::language(args, &env).set();
     completion::complete(|| help::texts(Cli::command()));
     let cli: Cli = help::parse();
     if let Some(lang) = cli.global.lang {
@@ -808,7 +819,12 @@ async fn main() -> ExitCode {
     let result = match start {
         Ok(settings) => {
             let country = settings.country(cli.global.country);
-            run(cli.command, Context { settings, country }, format).await
+            let context = Context {
+                follows_site: cli.global.lang.or(settings.lang).is_none(),
+                settings,
+                country,
+            };
+            run(cli.command, context, format).await
         }
         Err(error) => Err(error),
     };
@@ -886,7 +902,7 @@ async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Res
     let out = &mut io::stdout();
     let config = account_config(country)?;
     if args.agent || args.code.is_some() {
-        let result = agent::sign_in(&env, args.code).await?;
+        let result = agent::sign_in(&env, args.code, Some(Lang::current())).await?;
         return output::show(&result, format, out, text::signed_in);
     }
     if args.window {

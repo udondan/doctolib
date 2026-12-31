@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use doctolib_core::model::SignedIn;
-use doctolib_core::{Error, dirs, tr};
+use doctolib_core::{Error, Lang, dirs, tr};
 
 use crate::settings::{self, AGENT_BOOKING, AGENT_DOCUMENTS, AGENT_LOGIN, Settings};
 
@@ -59,6 +59,7 @@ pub(crate) fn allowed(env: &impl Fn(&str) -> Option<String>, setting: &str) -> R
 pub(crate) async fn sign_in(
     env: &impl Fn(&str) -> Option<String>,
     code: Option<String>,
+    lang: Option<Lang>,
 ) -> Result<SignedIn, Error> {
     allowed(env, AGENT_LOGIN)?;
     if env(doctolib_core::account::ENV_SESSION).is_some_and(|given| !given.is_empty()) {
@@ -82,7 +83,7 @@ pub(crate) async fn sign_in(
     }
     let homeless = settings::homeless();
     let dir = dirs::state().ok_or_else(|| failed(homeless))?;
-    let ask = move || exchange(&dir.join(SOCKET), code.as_deref());
+    let ask = move || exchange(&dir.join(SOCKET), code.as_deref(), lang);
     let reply = tokio::task::spawn_blocking(ask).await;
     let quit = tr!(
         en: "the sign-in process quit unexpectedly",
@@ -103,7 +104,7 @@ pub(crate) fn failed(reason: String) -> Error {
 
 /// Asks the window process for its status or passes the code to it. Starts one
 /// if none is running.
-fn exchange(socket: &Path, code: Option<&str>) -> Result<SignedIn, Error> {
+fn exchange(socket: &Path, code: Option<&str>, lang: Option<Lang>) -> Result<SignedIn, Error> {
     let reply = match (talk(socket, code.unwrap_or_default()), code) {
         (Some(reply), _) => reply,
         (None, Some(_)) => {
@@ -114,7 +115,7 @@ fn exchange(socket: &Path, code: Option<&str>) -> Result<SignedIn, Error> {
                 it: "nessun accesso è in attesa di un codice: avviane uno nuovo senza codice",
             )));
         }
-        (None, None) => start(socket)?,
+        (None, None) => start(socket, lang)?,
     };
     match reply.trim() {
         SIGNED_IN => Ok(SignedIn { signed_in: true }),
@@ -152,7 +153,7 @@ fn talk(_: &Path, _: &str) -> Option<String> {
 
 /// Starts the window process and returns its first reply.
 #[cfg(target_os = "macos")]
-fn start(socket: &Path) -> Result<String, Error> {
+fn start(socket: &Path, lang: Option<Lang>) -> Result<String, Error> {
     use std::os::unix::process::CommandExt as _;
     use std::process::{Command, Stdio};
 
@@ -170,6 +171,7 @@ fn start(socket: &Path) -> Result<String, Error> {
             // Accounts are always German, regardless of the country being
             // searched.
             .args(["--country", "de", "login", "--window"])
+            .args(lang.iter().flat_map(|lang| ["--lang", lang.code()]))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -208,7 +210,7 @@ fn start(socket: &Path) -> Result<String, Error> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn start(_: &Path) -> Result<String, Error> {
+fn start(_: &Path, _: Option<Lang>) -> Result<String, Error> {
     Err(failed(tr!(
         en: "this only works on macOS: the user has to run `doctolib login` in a terminal",
         de: "Das funktioniert nur unter macOS. Der Nutzer muss `doctolib login` in einem Terminal ausführen",

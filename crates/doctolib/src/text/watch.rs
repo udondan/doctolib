@@ -84,12 +84,11 @@ pub(crate) fn news(result: &Results, out: &mut impl Write) -> anyhow::Result<()>
             writeln!(out, "{id}  {title}{text}")?;
         } else if !new.is_empty() {
             let count = new.len();
-            let text = tr!(
-                en: "{count} new",
-                de: "{count} neu",
-                fr: "{count} nouveaux",
-                it: "{count} nuovi",
-            );
+            let text = if count == 1 {
+                tr!(en: "1 new", de: "1 neu", fr: "1 nouveau", it: "1 nuovo")
+            } else {
+                tr!(en: "{count} new", de: "{count} neu", fr: "{count} nouveaux", it: "{count} nuovi")
+            };
             writeln!(out, "{id}  {title}{text}")?;
         }
         for found in new.iter().take(NEWS) {
@@ -113,12 +112,11 @@ pub(crate) fn news(result: &Results, out: &mut impl Write) -> anyhow::Result<()>
         }
         let more = new.len().saturating_sub(NEWS);
         if more > 0 {
-            let text = tr!(
-                en: "and {more} more",
-                de: "und {more} weitere",
-                fr: "et {more} de plus",
-                it: "e altri {more}",
-            );
+            let text = if more == 1 {
+                tr!(en: "and 1 more", de: "und 1 weiterer", fr: "et 1 de plus", it: "e un altro")
+            } else {
+                tr!(en: "and {more} more", de: "und {more} weitere", fr: "et {more} de plus", it: "e altri {more}")
+            };
             writeln!(out, "  {text}")?;
         }
     }
@@ -130,6 +128,42 @@ mod tests {
     use super::super::tests::printed;
     use super::*;
     use crate::watch::News;
+    use doctolib_core::Lang;
+
+    #[test]
+    fn counts_new_appointments() {
+        let last_lines = |count: usize| {
+            let new = News {
+                time: "2027-01-21T13:30".to_owned(),
+                name: "Dr. Muster".to_owned(),
+                appointment_type: None,
+                on_request: false,
+                address: None,
+                distance: None,
+                url: None,
+            };
+            let results = vec![Checked {
+                id: 1,
+                title: "Zahnarzt".to_owned(),
+                new: vec![new; count],
+                over: false,
+                error: None,
+            }];
+            let text = printed(|out| news(&Results { results }, out));
+            let (first, last) = (text.lines().next(), text.lines().last());
+            (
+                first.unwrap().to_owned(),
+                last.unwrap().trim_start().to_owned(),
+            )
+        };
+        Lang::It.within(|| {
+            assert_eq!(last_lines(1).0, "1  Zahnarzt: 1 nuovo");
+            assert_eq!(last_lines(11).1, "e un altro");
+            let (first, last) = last_lines(12);
+            assert_eq!(first, "1  Zahnarzt: 12 nuovi");
+            assert_eq!(last, "e altri 2");
+        });
+    }
 
     #[test]
     fn prints_new_appointments() {

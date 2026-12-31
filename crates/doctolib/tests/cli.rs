@@ -71,6 +71,19 @@ fn dentist() -> Value {
 }
 
 #[test]
+fn accepts_paths_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let state = tempfile::tempdir().unwrap();
+    let args = ["documents", "download", "--to"];
+    let mut command = command(state.path(), "http://127.0.0.1:1", &args);
+    let output = command.arg(OsStr::from_bytes(b"\xff")).output().unwrap();
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["status"], "invalid_input");
+}
+
+#[test]
 fn prints_the_version() {
     let output = offline(&["--version"]);
     assert!(output.status.success());
@@ -675,6 +688,29 @@ async fn prints_only_new_appointments() {
     std::fs::write(file, "nonsense").unwrap();
     let (_, error) = doctolib(&url, &[]).await;
     assert!(error.contains("is invalid"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_a_saved_search_in_the_language_of_its_site() {
+    let (url, _) = practice(false, false).await;
+    let state = tempfile::tempdir().unwrap();
+    let add = ["watch", "add", "/x/praxis-muster", "--type", "Kontrolle"];
+    assert!(
+        run(command(state.path(), &url, &add))
+            .await
+            .status
+            .success()
+    );
+    let file = state.path().join("doctolib/watches.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let french = text.replace(r#""country": "de""#, r#""country": "fr""#);
+    assert_ne!(text, french);
+    std::fs::write(&file, french).unwrap();
+
+    let mut check = command(state.path(), &url, &["-o", "text", "watch", "check"]);
+    check.env_remove("DOCTOLIB_LANG");
+    let text = String::from_utf8(run(check).await.stdout).unwrap();
+    assert!(text.contains(": 1 nouveau\n  20/01/2099 09:00"), "{text}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

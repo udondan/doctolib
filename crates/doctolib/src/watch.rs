@@ -19,7 +19,7 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
 use crate::blocklist::Blocklist;
-use crate::{settings, text};
+use crate::settings;
 
 /// Number of days to watch a profile unless an end date is set.
 const DAYS: u32 = 60;
@@ -207,7 +207,7 @@ pub(crate) async fn add(
         What::Search { query, wanted, .. } => {
             query.page = 1;
             let found = client.search(query).await?;
-            let kinds = wanted.appointment_types.join(&text::or());
+            let kinds = wanted.appointment_types.join(" / ");
             let parts = [&found.specialty.name, &query.location, &kinds];
             let parts = parts.into_iter().filter(|part| !part.is_empty());
             parts.cloned().collect::<Vec<_>>().join(", ")
