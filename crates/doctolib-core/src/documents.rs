@@ -39,6 +39,8 @@ struct Patient {
 impl Item {
     fn document(self) -> Document {
         let own = self.is_created_by_self.unwrap_or(false);
+        // Doctolib sends "-" if there is no sender.
+        let named = |text: &String| text.chars().any(char::is_alphanumeric);
         let patient = self
             .master_patient
             .map(|p| full_name(&[p.first_name, p.last_name]));
@@ -46,8 +48,8 @@ impl Item {
             id: self.id,
             created: self.created_at,
             kind: self.kind,
-            title: self.title.filter(|title| !title.trim().is_empty()),
-            from: self.creator_label,
+            title: self.title.filter(named),
+            from: self.creator_label.filter(named),
             patient: patient.filter(|name| !name.is_empty()),
             content_type: self.content_type,
             unread: self.viewed_at.is_none() && !own,

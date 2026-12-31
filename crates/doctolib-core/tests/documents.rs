@@ -44,7 +44,7 @@ fn doctolib(parts: &Parts, _: &str) -> Response {
         }
         "/account/documents.json" => {
             let own = json!({
-                "is_created_by_self": true, "viewed_at": null, "title": " ",
+                "is_created_by_self": true, "viewed_at": null, "title": " ", "creator_label": "-",
                 "created_at": "2026-01-01T10:00:00.000Z", "master_patient": null,
                 "content_type": "image/png",
             });
@@ -97,6 +97,7 @@ async fn lists_the_documents_that_fit() {
     assert!(mia.unread && !mia.uploaded);
     // Whoever uploads something knows it.
     assert!(!own.unread && own.uploaded && own.title.is_none() && own.patient.is_none());
+    assert_eq!(own.from, None);
 
     let filter = DocumentFilter {
         person: Some("mia".to_owned()),
