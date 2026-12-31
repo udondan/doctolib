@@ -1,14 +1,35 @@
 {
-  "extends": ["github>udondan/renovate-config"],
+  "extends": [
+    "github>udondan/renovate-config"
+  ],
   "customManagers": [
     {
       "customType": "regex",
       "description": "Updates the pinned release-please-dedupe-changelog version in the Release Please workflow",
-      "managerFilePatterns": ["/^\\.github/workflows/release-please\\.yml$/"],
+      "managerFilePatterns": [
+        "/^\\.github/workflows/release-please\\.yml$/"
+      ],
       "matchStrings": [
         "repository: (?<depName>udondan/release-please-dedupe-changelog)\\s+ref: (?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\S+)"
       ],
       "datasourceTemplate": "github-tags"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The binary for Linux desktops is built on the oldest supported Ubuntu on purpose, because it doesn't run on systems with an older glibc. Only take updated images of the same version.",
+      "matchFileNames": [
+        "Dockerfile.desktop"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
     }
   ]
 }

@@ -2,7 +2,8 @@
 #   docker build -f Dockerfile.desktop --output dist .
 # WebKitGTK can't be linked statically, and the binary doesn't run on systems
 # with an older glibc than the one it was built with. This therefore uses the
-# oldest supported distribution, with the toolchain from the Rust image.
+# oldest supported distribution, with the toolchain from the Rust image. Renovate
+# leaves its version alone, see renovate.json.
 FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS rust
 
 
