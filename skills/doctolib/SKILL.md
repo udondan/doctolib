@@ -5,10 +5,11 @@ description: Find doctors, dentists, therapists and other practitioners on Docto
 
 # doctolib
 
-You can search Doctolib without signing in. If the user is signed in, searches in Germany use
-their session. Commands for their own appointments and documents require them to be signed in and
-only work in Germany. If the user isn't signed in,
-give them the `url` from the result so that they can book on the website.
+You can search Doctolib without signing in. Commands for the user's own appointments and documents
+require them to be signed in. Each country's site has its own sign-in for the same account, which
+searches there use too; choose it with `--country`. Booking and canceling only work in Germany. If
+the user can't book with `doctolib`, give them the `url` from the result so that they can do it on
+the website.
 
 ## Commands
 

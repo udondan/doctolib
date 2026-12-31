@@ -39,7 +39,7 @@ use crate::settings::{Given, clock};
 const INSTRUCTIONS: &str = "Finds doctors, dentists and other practitioners on Doctolib in Germany, \
                             France and Italy, along with their available appointments. It can \
                             also manage the user's own appointments and documents if they have \
-                            signed in to their German account. Searches in Germany then use their session. Which tool to use: \
+                            signed in. Each country's site has its own sign-in, which searches there use too. Which tool to use: \
                             doctolib_earliest finds the earliest appointment near a location. \
                             For a specific practice, start with doctolib_search, then use \
                             doctolib_profile for its appointment types and doctolib_slots for \
@@ -60,13 +60,13 @@ const INSTRUCTIONS: &str = "Finds doctors, dentists and other practitioners on D
 /// Runs the server until the client disconnects.
 pub(crate) async fn serve(
     client: Client,
-    account: Account,
+    accounts: Vec<(Country, Account)>,
     context: Context,
 ) -> anyhow::Result<()> {
-    let account = Arc::new(account);
+    let accounts = Arc::new(accounts);
     let server = Server {
         client: Arc::new(client),
-        account: Arc::clone(&account),
+        accounts: Arc::clone(&accounts),
         context: Arc::new(context),
         changes: Arc::default(),
         tool_router: Server::tool_router()
@@ -79,7 +79,9 @@ pub(crate) async fn serve(
     let server = server.context("can't start the MCP server")?;
     let ended = server.waiting().await;
     // The client may disconnect in the middle of a booking.
-    account.release().await?;
+    for (_, account) in accounts.iter() {
+        account.release().await?;
+    }
     ended.context("the MCP server failed")?;
     Ok(())
 }
@@ -87,7 +89,8 @@ pub(crate) async fn serve(
 #[derive(Debug, Clone)]
 struct Server {
     client: Arc<Client>,
-    account: Arc<Account>,
+    /// The user's sign-in on each country's site.
+    accounts: Arc<Vec<(Country, Account)>>,
     context: Arc<Context>,
     /// Held while changing appointments, so that this happens one at a time.
     changes: Arc<tokio::sync::Mutex<()>>,
@@ -161,6 +164,9 @@ struct ProfileParams {
 /// Input of `doctolib_appointments`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AppointmentsParams {
+    /// Country whose site to use: `de` (Germany), `fr` (France) or `it`
+    /// (Italy). Defaults to the user's setting, then `de`.
+    country: Option<Country>,
     /// Lists all past appointments instead of upcoming ones. Defaults to
     /// false.
     #[serde(default)]
@@ -170,9 +176,20 @@ struct AppointmentsParams {
     person: Option<String>,
 }
 
+/// Input of `doctolib_people`.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PeopleParams {
+    /// Country whose site to use: `de` (Germany), `fr` (France) or `it`
+    /// (Italy). Defaults to the user's setting, then `de`.
+    country: Option<Country>,
+}
+
 /// Input of `doctolib_login`.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct LoginParams {
+    /// Country whose site to use: `de` (Germany), `fr` (France) or `it`
+    /// (Italy). Defaults to the user's setting, then `de`.
+    country: Option<Country>,
     /// The code Doctolib emailed to the user. Only needed after a
     /// `code_required` error.
     code: Option<String>,
@@ -392,24 +409,29 @@ fn day(text: Option<&str>) -> Result<Option<Date>, Error> {
 }
 
 impl Server {
-    /// Client for a country. In Germany, it uses the user's session if they are
-    /// signed in.
+    /// Client for a country. Uses the user's session if they are signed in
+    /// there.
     async fn client(&self, country: Country) -> Result<Client, Error> {
-        if country == Country::Germany {
-            return Ok(self.account.reader(&self.client).await?.client());
-        }
-        self.client.for_country(country)
+        let client = self.client.for_country(country)?;
+        Ok(self.account(country)?.reader(&client).await?.client())
+    }
+
+    /// The user's account on a country's site.
+    fn account(&self, country: Country) -> Result<&Account, Error> {
+        let found = self.accounts.iter().find(|(own, _)| *own == country);
+        let missing = Error::NotFound(country.code().to_owned());
+        found.map(|(_, account)| account).ok_or(missing)
     }
 
     /// Signs in again if the session has expired and the user has provided
     /// their credentials in files. Returns true if the caller should retry,
     /// which is safe because nothing was changed. If signing in fails, the
     /// result says why.
-    async fn renewed<T: Send>(&self, result: &mut Result<T, Error>) -> bool {
+    async fn renewed<T: Send>(&self, country: Country, result: &mut Result<T, Error>) -> bool {
         if !matches!(result, Err(Error::LoginRequired)) {
             return false;
         }
-        let renewed = agent::renew(&crate::env).await;
+        let renewed = agent::renew(&crate::env, country).await;
         renewed.map_err(|error| *result = Err(error)).is_ok()
     }
 
@@ -529,9 +551,10 @@ impl Server {
         peer: &Peer<RoleServer>,
         params: LoginParams,
     ) -> Result<SignedIn, Error> {
+        let country = self.country(params.country);
         let mut code = params.code;
         loop {
-            let required = match agent::sign_in(&crate::env, code.take(), None).await {
+            let required = match agent::sign_in(&crate::env, country, code.take(), None).await {
                 Err(error @ Error::CodeRequired { .. }) if params.ask_user => error,
                 done => return done,
             };
@@ -698,7 +721,7 @@ impl Server {
 
     #[tool(
         title = "List people in the account",
-        description = "Lists the people in the user's German Doctolib account, such as the user (`account_holder`) and their children, with insurance and age. Use it to find the name for `person` in doctolib_book and doctolib_appointments, or the age for a search. Takes no input. Fails with `login_required` if the user isn't signed in; call doctolib_login in that case.",
+        description = "Lists the people in the user's Doctolib account, such as the user (`account_holder`) and their children, with insurance and age. Use it to find the name for `person` in doctolib_book and doctolib_appointments, or the age for a search. Fails with `login_required` if the user isn't signed in; call doctolib_login in that case.",
         annotations(
             title = "List people in the account",
             read_only_hint = true,
@@ -708,19 +731,27 @@ impl Server {
         ),
         output_schema = schema_for_output::<People>()
     )]
-    async fn doctolib_people(&self) -> CallToolResult {
-        let mut found = self.account.people().await;
-        if self.renewed(&mut found).await {
-            found = self.account.people().await;
-        }
-        respond(found, |found| {
+    async fn doctolib_people(
+        &self,
+        Parameters(params): Parameters<PeopleParams>,
+    ) -> CallToolResult {
+        let country = self.country(params.country);
+        let found = async {
+            let account = self.account(country)?;
+            let mut found = account.people().await;
+            if self.renewed(country, &mut found).await {
+                found = account.people().await;
+            }
+            found
+        };
+        respond(found.await, |found| {
             amount(found.people.len(), "person", "people")
         })
     }
 
     #[tool(
         title = "Sign in to Doctolib",
-        description = "Signs in to the user's German Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own.",
+        description = "Signs in to the user's Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own.",
         annotations(
             title = "Sign in to Doctolib",
             read_only_hint = false,
@@ -742,7 +773,7 @@ impl Server {
 
     #[tool(
         title = "List the user's appointments",
-        description = "Lists the appointments in the user's German Doctolib account with time, practitioner, specialty and patient: confirmed ones, requests the practice hasn't confirmed yet (`pending`), or past ones if `past` is set. This is health data, so only use it if the task requires it. To find new appointments, use doctolib_earliest or doctolib_slots. Fails with `login_required` if the user isn't signed in; call doctolib_login, or ask the user to run `doctolib login` in a terminal.",
+        description = "Lists the appointments in the user's Doctolib account with time, practitioner, specialty and patient: confirmed ones, requests the practice hasn't confirmed yet (`pending`), or past ones if `past` is set. This is health data, so only use it if the task requires it. To find new appointments, use doctolib_earliest or doctolib_slots. Fails with `login_required` if the user isn't signed in; call doctolib_login, or ask the user to run `doctolib login` in a terminal.",
         annotations(
             title = "List the user's appointments",
             read_only_hint = true,
@@ -756,11 +787,16 @@ impl Server {
         &self,
         Parameters(params): Parameters<AppointmentsParams>,
     ) -> CallToolResult {
-        let mut found = self.account.appointments(params.past).await;
-        if self.renewed(&mut found).await {
-            found = self.account.appointments(params.past).await;
-        }
-        let found = found.and_then(|found| match &params.person {
+        let country = self.country(params.country);
+        let found = async {
+            let account = self.account(country)?;
+            let mut found = account.appointments(params.past).await;
+            if self.renewed(country, &mut found).await {
+                found = account.appointments(params.past).await;
+            }
+            found
+        };
+        let found = found.await.and_then(|found| match &params.person {
             Some(person) => found.only_for(person),
             None => Ok(found),
         });

@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 
-use doctolib_core::{Account, Client, Config, Error, Keychain, tr};
+use doctolib_core::{Account, Client, Config, Country, Error, Keychain, tr};
 use serde::Serialize;
 
 use crate::output::{self, Format};
@@ -207,11 +207,15 @@ pub(crate) fn logout(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let keychain = keychain?;
-    if all {
-        keychain.delete_device()?;
+    let countries = Country::ALL.into_iter();
+    let mut removed = false;
+    for country in countries.filter(|country| all || *country == config.country) {
+        let keychain = keychain.clone().for_country(country);
+        removed |= keychain.delete()?;
+        let _ = all.then(|| keychain.delete_device()).transpose()?;
     }
     let result = SignedOut {
-        removed: keychain.delete()?,
+        removed,
         password_removed: all && keychain.delete_credentials()?,
     };
     let forgotten = Client::new(config)?.forget_account();
@@ -223,7 +227,7 @@ pub(crate) fn logout(
 mod tests {
     use std::io;
 
-    use doctolib_core::{Country, Credentials};
+    use doctolib_core::Credentials;
     use keyring_core::mock;
 
     use super::*;

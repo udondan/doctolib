@@ -213,7 +213,7 @@ pub(crate) async fn serve(
     let env = &crate::env;
     #[cfg(target_os = "linux")]
     let done = if screen::needed(env) {
-        Some(screen::run(with.as_ref()).await)
+        Some(screen::run(config.country, with.as_ref()).await)
     } else {
         None
     };
@@ -229,7 +229,7 @@ pub(crate) async fn serve(
         Lang::En.set();
     }
     let dir = dirs::state().context(settings::homeless())?;
-    let Some(agent) = Exchange::listen(&dir.join(agent::SOCKET))? else {
+    let Some(agent) = Exchange::listen(&dir.join(agent::socket(config.country)))? else {
         return Ok(());
     };
     let done = match done {

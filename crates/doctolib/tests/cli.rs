@@ -384,7 +384,7 @@ fn requires_a_sign_in_for_appointments() {
         (&["appointments"][..], "login_required"),
         (&["logout"], "keychain_error"),
         (&["login"], "invalid_input"),
-        (&["--country", "fr", "appointments"], "invalid_input"),
+        (&["--country", "fr", "appointments"], "login_required"),
         (&["login", "--from", "firefox"], "invalid_input"),
     ] {
         let output = offline(args);

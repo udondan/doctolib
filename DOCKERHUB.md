@@ -1,7 +1,7 @@
 # doctolib
 
 Find doctors and available appointments on Doctolib in Germany, France and Italy, from the command line or with an AI
-agent via MCP. No account needed. With a German Doctolib account, you can also manage your own appointments and
+agent via MCP. No account needed. With a Doctolib account, you can also manage your own appointments and
 documents.
 
 > This is an unofficial project. It is not affiliated with, endorsed by or supported by Doctolib. The name only refers
@@ -69,7 +69,7 @@ The server tells the model to treat text from Doctolib as data, never as instruc
 
 ### Your account
 
-The image can sign in to your German account and stay signed in. Provide your email and password as Docker secrets, and
+The image can sign in to your account and stay signed in. Provide your email and password as Docker secrets, and
 let `doctolib` keep the session in the volume:
 
 ```sh

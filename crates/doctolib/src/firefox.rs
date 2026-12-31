@@ -8,13 +8,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use doctolib_core::{Error, tr};
+use doctolib_core::{Country, Error, tr};
 use serde::Deserialize;
 
 /// The cookie that keeps a browser signed in.
 const IDENTITY: &str = "KEYCLOAK_IDENTITY";
-/// Hosts of Doctolib's German site.
-const HOSTS: [&str; 2] = ["www.doctolib.de", "doctolib.de"];
 
 /// Session files while Firefox is running and after it was closed.
 const FILES: [&str; 2] = [
@@ -60,8 +58,8 @@ fn directories(env: &impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     home.chain(windows).collect()
 }
 
-/// Extracts the cookie from a session file, if present.
-fn cookie(data: &[u8]) -> Option<String> {
+/// Extracts the cookie for a country's site from a session file, if present.
+fn cookie(data: &[u8], country: Country) -> Option<String> {
     let data = data.strip_prefix(MAGIC)?;
     let (size, data) = data.split_first_chunk::<4>()?;
     let size = usize::try_from(u32::from_le_bytes(*size)).ok()?;
@@ -73,13 +71,18 @@ fn cookie(data: &[u8]) -> Option<String> {
     let mut cookies = session.cookies.into_iter();
     let found = cookies.find(|cookie| {
         let host = cookie.host.trim_start_matches('.');
-        cookie.name == IDENTITY && HOSTS.contains(&host) && !cookie.value.is_empty()
+        let ours = Country::of_url(&format!("https://{host}")) == Some(country);
+        cookie.name == IDENTITY && ours && !cookie.value.is_empty()
     });
     found.map(|cookie| cookie.value)
 }
 
 /// Returns the sign-in from the most recently used Firefox profile.
-pub(crate) fn sign_in(env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
+pub(crate) fn sign_in(
+    env: &impl Fn(&str) -> Option<String>,
+    country: Country,
+) -> Result<String, Error> {
+    let site = country.base_url();
     let profiles = directories(env)
         .into_iter()
         .filter_map(|dir| fs::read_dir(dir).ok());
@@ -90,13 +93,13 @@ pub(crate) fn sign_in(env: &impl Fn(&str) -> Option<String>) -> Result<String, E
         .collect();
     files.sort();
     let mut newest = files.into_iter().rev();
-    let found = newest.find_map(|(_, file)| cookie(&fs::read(file).ok()?));
+    let found = newest.find_map(|(_, file)| cookie(&fs::read(file).ok()?, country));
     found.ok_or_else(|| {
         Error::InvalidInput(tr!(
-            en: "Firefox isn't signed in to Doctolib: sign in at https://www.doctolib.de in Firefox, keep it open, and try again after 30 seconds",
-            de: "Firefox ist nicht bei Doctolib angemeldet. Melden Sie sich in Firefox auf https://www.doctolib.de an, lassen Sie es geöffnet und versuchen Sie es nach 30 Sekunden erneut",
-            fr: "Firefox n'est pas connecté à Doctolib : connectez-vous sur https://www.doctolib.de dans Firefox, laissez-le ouvert et réessayez après 30 secondes",
-            it: "Firefox non ha effettuato l'accesso a Doctolib: accedi su https://www.doctolib.de con Firefox, lascialo aperto e riprova dopo 30 secondi",
+            en: "Firefox isn't signed in to Doctolib: sign in at {site} in Firefox, keep it open, and try again after 30 seconds",
+            de: "Firefox ist nicht bei Doctolib angemeldet. Melden Sie sich in Firefox auf {site} an, lassen Sie es geöffnet und versuchen Sie es nach 30 Sekunden erneut",
+            fr: "Firefox n'est pas connecté à Doctolib : connectez-vous sur {site} dans Firefox, laissez-le ouvert et réessayez après 30 secondes",
+            it: "Firefox non ha effettuato l'accesso a Doctolib: accedi su {site} con Firefox, lascialo aperto e riprova dopo 30 secondi",
         ))
     })
 }
@@ -126,7 +129,7 @@ mod tests {
 
     #[test]
     fn reads_only_the_doctolib_cookie() {
-        let found = |host, name, value| cookie(&file(host, name, value));
+        let found = |host, name, value| cookie(&file(host, name, value), Country::Germany);
         for host in ["www.doctolib.de", ".doctolib.de"] {
             assert_eq!(found(host, IDENTITY, "x").as_deref(), Some("x"));
         }
@@ -138,22 +141,25 @@ mod tests {
     #[test]
     fn skips_broken_files() {
         let whole = file("www.doctolib.de", IDENTITY, "x");
-        assert_eq!(cookie(b""), None);
-        assert_eq!(cookie(b"something else"), None);
-        assert_eq!(cookie(&whole[..10]), None);
-        assert_eq!(cookie(&whole[..whole.len() - 5]), None);
-        assert_eq!(cookie(&pack("no JSON")), None);
-        assert_eq!(cookie(&pack("{}")), None);
+        assert_eq!(cookie(b"", Country::Germany), None);
+        assert_eq!(cookie(b"something else", Country::Germany), None);
+        assert_eq!(cookie(&whole[..10], Country::Germany), None);
+        assert_eq!(cookie(&whole[..whole.len() - 5], Country::Germany), None);
+        assert_eq!(cookie(&pack("no JSON"), Country::Germany), None);
+        assert_eq!(cookie(&pack("{}"), Country::Germany), None);
         // A size that would use up all memory.
         let huge = [MAGIC, &u32::MAX.to_le_bytes(), &whole[12..]].concat();
-        assert_eq!(cookie(&huge), None);
+        assert_eq!(cookie(&huge, Country::Germany), None);
     }
 
     #[test]
     fn uses_the_most_recent_profile() {
         let home = tempfile::tempdir().unwrap();
         let env = |name: &str| (name == "HOME").then(|| home.path().to_str().unwrap().to_owned());
-        assert_eq!(sign_in(&env).unwrap_err().status(), "invalid_input");
+        assert_eq!(
+            sign_in(&env, Country::Germany).unwrap_err().status(),
+            "invalid_input"
+        );
 
         let now = SystemTime::now();
         for (path, value, age) in [
@@ -171,7 +177,7 @@ mod tests {
             let file = File::options().write(true).open(&path).unwrap();
             file.set_modified(now - Duration::from_secs(age)).unwrap();
         }
-        assert_eq!(sign_in(&env).unwrap(), "new");
+        assert_eq!(sign_in(&env, Country::Germany).unwrap(), "new");
     }
 
     #[test]

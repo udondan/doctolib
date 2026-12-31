@@ -34,8 +34,8 @@ pub struct Client {
     pub(crate) profiles: Option<PathBuf>,
     /// Whether to load profiles again even if they are cached.
     pub(crate) refresh: bool,
-    /// Doctolib's German site with the user's session, if they are signed in.
-    session: Option<Http>,
+    /// The site the user is signed in to, with their session.
+    session: Option<(Country, Http)>,
     config: Config,
 }
 
@@ -70,9 +70,9 @@ impl Client {
     }
 
     /// Returns the same client with the user's session.
-    pub(crate) fn with_session(&self, session: Http) -> Result<Self, Error> {
+    pub(crate) fn with_session(&self, country: Country, session: Http) -> Result<Self, Error> {
         let mut client = self.for_country(self.country)?;
-        client.session = Some(session);
+        client.session = Some((country, session));
         client.for_country(self.country)
     }
 
@@ -95,19 +95,20 @@ impl Client {
         self.doctolib.limiter().block(None)
     }
 
-    /// Whether requests include the user's session. That's never the case
-    /// outside Germany.
+    /// Whether requests include the user's session. It's only used for the site
+    /// they signed in to.
     pub fn is_signed_in(&self) -> bool {
-        self.country == Country::Germany && self.session.is_some()
+        let session = self.session.as_ref();
+        session.is_some_and(|(country, _)| *country == self.country)
     }
 
     /// Returns a client for another country that shares this one's rate
-    /// limits. The user's session is only used for Germany.
+    /// limits. The user's session is only used for the site they signed in to.
     pub fn for_country(&self, country: Country) -> Result<Self, Error> {
         let config = self.config.for_country(country);
         let session = self.session.clone();
         let doctolib = match &session {
-            Some(session) if country == Country::Germany => session.clone(),
+            Some((own, session)) if country == *own => session.clone(),
             _ => self.doctolib.with(&config, &config.base_url, USER_AGENT)?,
         };
         Ok(Self {

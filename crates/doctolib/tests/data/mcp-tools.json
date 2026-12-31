@@ -2,10 +2,43 @@
   {
     "name": "doctolib_appointments",
     "title": "List the user's appointments",
-    "description": "Lists the appointments in the user's German Doctolib account with time, practitioner, specialty and patient: confirmed ones, requests the practice hasn't confirmed yet (`pending`), or past ones if `past` is set. This is health data, so only use it if the task requires it. To find new appointments, use doctolib_earliest or doctolib_slots. Fails with `login_required` if the user isn't signed in; call doctolib_login, or ask the user to run `doctolib login` in a terminal.",
+    "description": "Lists the appointments in the user's Doctolib account with time, practitioner, specialty and patient: confirmed ones, requests the practice hasn't confirmed yet (`pending`), or past ones if `past` is set. This is health data, so only use it if the task requires it. To find new appointments, use doctolib_earliest or doctolib_slots. Fails with `login_required` if the user isn't signed in; call doctolib_login, or ask the user to run `doctolib login` in a terminal.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Country whose site to use: `de` (Germany), `fr` (France) or `it`\n(Italy). Defaults to the user's setting, then `de`."
+        },
         "past": {
           "default": false,
           "description": "Lists all past appointments instead of upcoming ones. Defaults to\nfalse.",
@@ -309,7 +342,7 @@
   {
     "name": "doctolib_book",
     "title": "Book an appointment",
-    "description": "Books a real appointment at a practice through the user's German Doctolib account, for the user or someone else in their account. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
+    "description": "Books a real appointment at a practice through the user's Doctolib account (Germany only), for the user or someone else in their account. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
     "inputSchema": {
       "$defs": {
         "Insurance": {
@@ -682,7 +715,7 @@
   {
     "name": "doctolib_cancel",
     "title": "Cancel an appointment",
-    "description": "Cancels an upcoming appointment in the user's German Doctolib account. This can't be undone, and the slot may be taken by someone else right away. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
+    "description": "Cancels an upcoming appointment in the user's Doctolib account (Germany only). This can't be undone, and the slot may be taken by someone else right away. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -1074,10 +1107,43 @@
   {
     "name": "doctolib_documents",
     "title": "List the user's documents",
-    "description": "Lists the documents in the user's German Doctolib account, such as prescriptions and invoices, with date, type, sender and patient, but not their contents. This is health data, so only use it if the task requires it. To read a document, download it with doctolib_download_documents. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in; call doctolib_login in that case.",
+    "description": "Lists the documents in the user's Doctolib account, such as prescriptions and invoices, with date, type, sender and patient, but not their contents. This is health data, so only use it if the task requires it. To read a document, download it with doctolib_download_documents. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in; call doctolib_login in that case.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Country whose site to use: `de` (Germany), `fr` (France) or `it`\n(Italy). Defaults to the user's setting, then `de`."
+        },
         "kind": {
           "description": "Only documents of this type, using a value from the `kind` field, e.g.\n`prescription`.",
           "type": [
@@ -1202,10 +1268,43 @@
   {
     "name": "doctolib_download_documents",
     "title": "Download the user's documents",
-    "description": "Downloads documents from the user's German Doctolib account to a directory on the computer running this server and returns the file paths. Get the IDs from doctolib_documents. Existing files are never overwritten. Doctolib may mark downloaded documents as read. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in.",
+    "description": "Downloads documents from the user's Doctolib account to a directory on the computer running this server and returns the file paths. Get the IDs from doctolib_documents. Existing files are never overwritten. Doctolib may mark downloaded documents as read. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Country whose site to use: `de` (Germany), `fr` (France) or `it`\n(Italy). Defaults to the user's setting, then `de`."
+        },
         "directory": {
           "description": "Absolute path of the target directory. Created if it doesn't exist.",
           "type": "string"
@@ -1999,8 +2098,30 @@
   {
     "name": "doctolib_login",
     "title": "Sign in to Doctolib",
-    "description": "Signs in to the user's German Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own.",
+    "description": "Signs in to the user's Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own.",
     "inputSchema": {
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "ask_user": {
@@ -2014,6 +2135,17 @@
             "string",
             "null"
           ]
+        },
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Country whose site to use: `de` (Germany), `fr` (France) or `it`\n(Italy). Defaults to the user's setting, then `de`."
         }
       },
       "type": "object"
@@ -2178,9 +2310,44 @@
   {
     "name": "doctolib_people",
     "title": "List people in the account",
-    "description": "Lists the people in the user's German Doctolib account, such as the user (`account_holder`) and their children, with insurance and age. Use it to find the name for `person` in doctolib_book and doctolib_appointments, or the age for a search. Takes no input. Fails with `login_required` if the user isn't signed in; call doctolib_login in that case.",
+    "description": "Lists the people in the user's Doctolib account, such as the user (`account_holder`) and their children, with insurance and age. Use it to find the name for `person` in doctolib_book and doctolib_appointments, or the age for a search. Fails with `login_required` if the user isn't signed in; call doctolib_login in that case.",
     "inputSchema": {
-      "properties": {},
+      "$defs": {
+        "Country": {
+          "description": "A country with its own Doctolib site.",
+          "oneOf": [
+            {
+              "const": "de",
+              "description": "Germany, <https://www.doctolib.de>.",
+              "type": "string"
+            },
+            {
+              "const": "fr",
+              "description": "France, <https://www.doctolib.fr>.",
+              "type": "string"
+            },
+            {
+              "const": "it",
+              "description": "Italy, <https://www.doctolib.it>.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "country": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Country"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Country whose site to use: `de` (Germany), `fr` (France) or `it`\n(Italy). Defaults to the user's setting, then `de`."
+        }
+      },
       "type": "object"
     },
     "outputSchema": {

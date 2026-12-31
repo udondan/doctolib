@@ -54,8 +54,13 @@ enum Who {
 #[cfg(windows)]
 const DETACHED: u32 = 0x8 | 0x200;
 
-/// Name of the socket in the state directory.
-pub(crate) const SOCKET: &str = "login.sock";
+/// Name of the socket in the state directory. Each site has its own sign-in.
+pub(crate) fn socket(country: Country) -> String {
+    if country == Country::Germany {
+        return "login.sock".to_owned();
+    }
+    format!("login-{}.sock", country.code())
+}
 
 /// Checks that the user has enabled `setting` for agents.
 pub(crate) fn allowed(env: &impl Fn(&str) -> Option<String>, setting: &str) -> Result<(), Error> {
@@ -98,17 +103,20 @@ fn set(env: &impl Fn(&str) -> Option<String>, name: &str) -> bool {
 
 /// Signs in again after the session has expired, if the user has provided
 /// files with their credentials and allows it.
-pub(crate) async fn renew(env: &impl Fn(&str) -> Option<String>) -> Result<(), Error> {
+pub(crate) async fn renew(
+    env: &impl Fn(&str) -> Option<String>,
+    country: Country,
+) -> Result<(), Error> {
     let given = set(env, ENV_EMAIL_FILE) && set(env, ENV_PASSWORD_FILE);
     let possible = given && !set(env, ENV_SESSION) && window::check(env).is_ok();
     if !possible || allowed(env, AGENT_LOGIN).is_err() {
         return Err(Error::LoginRequired);
     }
-    talk_to_window(Who::Nobody, None).await.map(drop)
+    talk_to_window(country, Who::Nobody, None).await.map(drop)
 }
 
 /// Signs in for the user in a terminal on a computer without a screen.
-pub(crate) async fn from_terminal() -> anyhow::Result<SignedIn> {
+pub(crate) async fn from_terminal(country: Country) -> anyhow::Result<SignedIn> {
     let keychain = storage()?;
     let saved = keychain.credentials()?;
     let new = saved.is_none();
@@ -132,7 +140,7 @@ pub(crate) async fn from_terminal() -> anyhow::Result<SignedIn> {
     eprintln!("{text}");
     let mut code = None;
     let done = loop {
-        let refused = match talk_to_window(Who::User(with.clone()), code).await {
+        let refused = match talk_to_window(country, Who::User(with.clone()), code).await {
             Err(Error::CodeRequired { refused }) => refused,
             done => break done?,
         };
@@ -183,6 +191,7 @@ fn storage() -> Result<Keychain, Error> {
 /// Signs in with the saved credentials, or continues a sign-in with a code.
 pub(crate) async fn sign_in(
     env: &impl Fn(&str) -> Option<String>,
+    country: Country,
     code: Option<String>,
     lang: Option<Lang>,
 ) -> Result<SignedIn, Error> {
@@ -206,14 +215,18 @@ pub(crate) async fn sign_in(
             it: "il codice deve essere un numero",
         )));
     }
-    talk_to_window(Who::Agent(lang), code).await
+    talk_to_window(country, Who::Agent(lang), code).await
 }
 
 /// Runs [`exchange`], which blocks, on another thread.
-async fn talk_to_window(who: Who, code: Option<String>) -> Result<SignedIn, Error> {
+async fn talk_to_window(
+    country: Country,
+    who: Who,
+    code: Option<String>,
+) -> Result<SignedIn, Error> {
     let homeless = settings::homeless();
     let dir = dirs::state().ok_or_else(|| failed(homeless))?;
-    let ask = move || exchange(&dir.join(SOCKET), &who, code.as_deref());
+    let ask = move || exchange(country, &dir.join(socket(country)), &who, code.as_deref());
     let reply = tokio::task::spawn_blocking(ask).await;
     let quit = tr!(
         en: "the sign-in process quit unexpectedly",
@@ -234,7 +247,12 @@ pub(crate) fn failed(reason: String) -> Error {
 
 /// Asks the window process for its status or passes the code to it. Starts one
 /// if none is running.
-fn exchange(socket: &Path, who: &Who, code: Option<&str>) -> Result<SignedIn, Error> {
+fn exchange(
+    country: Country,
+    socket: &Path,
+    who: &Who,
+    code: Option<&str>,
+) -> Result<SignedIn, Error> {
     let reply = match (talk(socket, code.unwrap_or_default()), code) {
         (Some(reply), _) => reply,
         (None, Some(_)) => {
@@ -245,7 +263,7 @@ fn exchange(socket: &Path, who: &Who, code: Option<&str>) -> Result<SignedIn, Er
                 it: "nessun accesso è in attesa di un codice: avviane uno nuovo senza codice",
             )));
         }
-        (None, None) => begin(socket, who)?,
+        (None, None) => begin(country, socket, who)?,
     };
     // Each reply takes up to a minute.
     let second = (reply == WORKING).then(|| talk(socket, "").unwrap_or_default());
@@ -261,7 +279,7 @@ fn exchange(socket: &Path, who: &Who, code: Option<&str>) -> Result<SignedIn, Er
             it: "la finestra di accesso non risponde",
         ))),
         BLOCKED => {
-            let refusal = client()?.check_allowed().err();
+            let refusal = client(country)?.check_allowed().err();
             Err(refusal.unwrap_or(failed(BLOCKED.to_owned())))
         }
         reason => Err(failed(explained(reason, who))),
@@ -319,9 +337,8 @@ fn explained(reply: &str, who: &Who) -> String {
     }
 }
 
-/// Accounts are always German, regardless of the country being searched.
-fn client() -> Result<Client, Error> {
-    Client::new(&Config::new(Country::Germany, &crate::env))
+fn client(country: Country) -> Result<Client, Error> {
+    Client::new(&Config::new(country, &crate::env))
 }
 
 /// Sends a line and returns the reply, or `None` if nothing is listening.
@@ -341,11 +358,11 @@ fn talk(socket: &Path, line: &str) -> Option<String> {
 }
 
 /// Starts the window process if that's all right, and returns its first reply.
-fn begin(socket: &Path, who: &Who) -> Result<String, Error> {
+fn begin(country: Country, socket: &Path, who: &Who) -> Result<String, Error> {
     window::check(&crate::env).map_err(failed)?;
     let screenless = window::screenless(&crate::env);
     if screenless {
-        client()?.check_allowed()?;
+        client(country)?.check_allowed()?;
         storage()?;
     }
     let files = Keychain::open(&crate::env).ok();
@@ -353,19 +370,17 @@ fn begin(socket: &Path, who: &Who) -> Result<String, Error> {
     if (screenless || files.is_some()) && !matches!(who, Who::User(_)) {
         pause::check(matches!(who, Who::Nobody), files.as_deref())?;
     }
-    start(socket, who)
+    start(country, socket, who)
 }
 
-fn start(socket: &Path, who: &Who) -> Result<String, Error> {
+fn start(country: Country, socket: &Path, who: &Who) -> Result<String, Error> {
     use std::process::{Command, Stdio};
 
     let program = std::env::current_exe();
     let child = program.and_then(|program| {
         let mut window = Command::new(program);
         window
-            // Accounts are always German, regardless of the country being
-            // searched.
-            .args(["--country", "de", "login", "--window"])
+            .args(["--country", country.code(), "login", "--window"])
             .args(match who {
                 Who::Agent(Some(lang)) => vec!["--lang", lang.code()],
                 _ => Vec::new(),
