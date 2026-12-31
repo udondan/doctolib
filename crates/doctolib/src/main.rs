@@ -8,6 +8,7 @@ mod blocklist;
 mod booking;
 mod calendar;
 mod completion;
+mod documents;
 mod firefox;
 mod logging;
 mod mcp;
@@ -20,14 +21,15 @@ mod watch;
 mod window;
 
 use std::io::{self, IsTerminal as _, Write as _};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{ArgAction, Args, CommandFactory as _, Parser, Subcommand};
 use doctolib_core::model::{Address, Appointments};
 use doctolib_core::{
-    Account, Age, CANCEL_REASONS, Client, Config, Country, Error, Hours, Keychain, Login, Order,
-    SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
+    Account, Age, CANCEL_REASONS, Client, Config, Country, DocumentFilter, Error, Hours, Keychain,
+    Login, Order, SECTORS, SearchQuery, SlotsQuery, Wanted, Weekday,
 };
 use jiff::Timestamp;
 use jiff::civil::{Date, Time};
@@ -186,6 +188,11 @@ enum Command {
     ///
     /// Use their names with `book --for` and `appointments --for`.
     People,
+    /// List or save the documents in your account (requires `doctolib login`).
+    ///
+    /// For example prescriptions and invoices. Listing them does not open them.
+    #[command(args_conflicts_with_subcommands = true)]
+    Documents(DocumentsArgs),
     /// Book a free appointment (requires `doctolib login`).
     ///
     /// Reserves the time slot, shows the details and asks you to confirm. If you
@@ -217,7 +224,8 @@ enum Command {
     /// insurance (public, private), languages (e.g. en,tr), place, radius
     /// (in km), after and before (e.g. 17:00), weekdays (e.g. mon,fri), sectors (France only) and output (text, json, yaml). `agent_login on` lets
     /// agents sign in with the saved email and password, and `agent_booking on`
-    /// lets them book and cancel over MCP.
+    /// lets them book and cancel over MCP. `agent_documents on` lets them list
+    /// and save your documents over MCP.
     Config {
         #[command(subcommand)]
         command: Option<ConfigCommand>,
@@ -234,6 +242,64 @@ enum Command {
         /// The shell, by name or by path like `$SHELL`.
         #[arg(value_parser = completion::ShellParser, env = "SHELL", hide_env_values = true, allow_hyphen_values = true)]
         shell: completion::Shell,
+    },
+}
+
+#[derive(Debug, Args)]
+struct DocumentsArgs {
+    #[command(flatten)]
+    filter: FilterArgs,
+    #[command(subcommand)]
+    command: Option<DocumentsCommand>,
+}
+
+/// Which documents.
+#[derive(Debug, Args)]
+struct FilterArgs {
+    /// Only documents for this person, e.g. `Mia`.
+    #[arg(long = "for", value_name = "NAME")]
+    person: Option<String>,
+    /// Only this kind, as shown in the list, e.g. `prescription`.
+    #[arg(long)]
+    kind: Option<String>,
+    /// Only documents from this day on, e.g. 2027-01-31.
+    #[arg(long, value_name = "DAY")]
+    since: Option<Date>,
+    /// Only documents you have not opened yet.
+    #[arg(long)]
+    unread: bool,
+}
+
+impl From<FilterArgs> for DocumentFilter {
+    fn from(args: FilterArgs) -> Self {
+        Self {
+            person: args.person,
+            kind: args.kind,
+            since: args.since,
+            unread: args.unread,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum DocumentsCommand {
+    /// Save documents as files that only you can read.
+    ///
+    /// Name them by their ids, or choose them with the options. Files that are
+    /// there already stay as they are. Doctolib may mark the documents as read.
+    Download {
+        /// The ids of the documents, or the start of each, as shown in the
+        /// list.
+        #[arg(value_name = "ID")]
+        ids: Vec<String>,
+        #[command(flatten)]
+        filter: FilterArgs,
+        /// Save every document.
+        #[arg(long, conflicts_with = "ids")]
+        all: bool,
+        /// Directory for the files. It is created if needed.
+        #[arg(long, value_name = "DIRECTORY", default_value = ".")]
+        to: PathBuf,
     },
 }
 
@@ -741,6 +807,43 @@ async fn appointments(
     Ok(result)
 }
 
+/// Lists the people in the account.
+async fn people(country: Country, format: Format) -> anyhow::Result<()> {
+    let run = async || Ok(account(country)?.1.people().await?);
+    let found = signed_in(run).await?;
+    output::show(&found, format, &mut io::stdout(), text::people)
+}
+
+/// Lists documents, or saves them.
+async fn documents(args: DocumentsArgs, country: Country, format: Format) -> anyhow::Result<()> {
+    let out = &mut io::stdout();
+    let Some(DocumentsCommand::Download {
+        ids,
+        filter,
+        all,
+        to,
+    }) = args.command
+    else {
+        let filter = args.filter.into();
+        let run = async || Ok(account(country)?.1.documents(&filter).await?);
+        return output::show(&signed_in(run).await?, format, out, text::documents);
+    };
+    let filter = DocumentFilter::from(filter);
+    if ids.is_empty() && filter.is_empty() && !all {
+        let message = "name the documents to save, or choose them with an option like --unread";
+        return Err(Error::InvalidInput(message.to_owned()).into());
+    }
+    let run = async || {
+        let (_, account) = account(country)?;
+        let mut found = account.documents(&filter).await?;
+        if !ids.is_empty() {
+            found = found.chosen(&ids)?;
+        }
+        Ok(documents::save(&account, &found, &to).await?)
+    };
+    output::show(&signed_in(run).await?, format, out, text::saved_files)
+}
+
 /// Prints appointments, also as a calendar.
 fn show_own(list: &Appointments, discreet: bool, format: Format) -> anyhow::Result<()> {
     let out = &mut io::stdout();
@@ -932,10 +1035,8 @@ async fn run(command: Command, context: Context, format: Format) -> anyhow::Resu
             let list = appointments(past, person.as_deref(), country).await?;
             show_own(&list, discreet, format)
         }
-        Command::People => {
-            let run = async || Ok(account(country)?.1.people().await?);
-            output::show(&signed_in(run).await?, format, out, text::people)
-        }
+        Command::People => people(country, format).await,
+        Command::Documents(args) => documents(args, country, format).await,
         Command::Login(args) => login(args, country, format).await,
         Command::Logout { all } => account::logout(Keychain::open(&env), all, format, out),
         Command::Book(args) => book(args, &context, format).await,

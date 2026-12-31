@@ -35,6 +35,9 @@ pub(crate) struct Step {
     pub cookies: Vec<(String, String)>,
 }
 
+/// The most answers on the way to a file.
+const REDIRECTS: usize = 5;
+
 /// The header with the token that requests that change something need.
 const CSRF: &str = "x-csrf-token";
 
@@ -253,6 +256,40 @@ impl Http {
     ) -> Result<T, Error> {
         self.send(self.client.get(self.url(path)).query(query), path)
             .await
+    }
+
+    /// Reads a file, which can be on another server. The cookies go only to
+    /// this service.
+    pub async fn download(&self, mut url: Url) -> Result<Vec<u8>, Error> {
+        // The address of the file belongs in no log.
+        let path = "a file";
+        for _ in 0..REDIRECTS {
+            if !confidential(&url) {
+                break;
+            }
+            let request = self.client.get(url.clone()).header(header::ACCEPT, "*/*");
+            let response = self.answer(request, path).await?;
+            let status = response.status();
+            if status.is_redirection() {
+                let next = response.headers().get(header::LOCATION);
+                let next = next.and_then(|next| url.join(next.to_str().ok()?).ok());
+                url = next.ok_or_else(|| self.unavailable(status, path))?;
+                continue;
+            }
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(Error::LoginRequired);
+            }
+            if !status.is_success() {
+                return Err(self.unavailable(status, path));
+            }
+            let content = response.bytes().await;
+            let content = content.map_err(|e| Error::from_reqwest(self.service, e))?;
+            return Ok(content.to_vec());
+        }
+        Err(Error::UnexpectedAnswer {
+            path: path.to_owned(),
+            reason: "it leads elsewhere".to_owned(),
+        })
     }
 
     pub fn url(&self, path: &str) -> Url {

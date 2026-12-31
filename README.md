@@ -28,7 +28,9 @@ terminal, or let an AI agent do it.
 - **Wait for a free one:** save a search, and see only what is new since the last check.
 - **Your own appointments:** list, book and cancel them, for yourself and your family, and
   put them into your calendar. In Germany, with your Doctolib account.
-- **For agents:** an MCP server with 17 tools, and JSON output for scripts. Agents can book
+- **Your documents:** list and save prescriptions, invoices and what else practices share
+  with you.
+- **For agents:** an MCP server with 19 tools, and JSON output for scripts. Agents can book
   only after you allowed it.
 
 ```console
@@ -70,10 +72,12 @@ Dr. Max Beispiel, Zahnarzt
   - [Show your appointments](#show-your-appointments)
   - [People in your account](#people-in-your-account)
   - [Calendar](#calendar)
+  - [Documents](#documents)
   - [Book and cancel](#book-and-cancel)
 - [MCP server](#mcp-server)
   - [Let agents sign in](#let-agents-sign-in)
   - [Let agents book and cancel](#let-agents-book-and-cancel)
+  - [Let agents read documents](#let-agents-read-documents)
 - [Docker](#docker)
 - [Output and errors](#output-and-errors)
   - [Limits](#limits)
@@ -115,6 +119,7 @@ The examples show made-up data. Every command takes `--help`.
 | [`block`, `unblock`](#blocklist) | Hide a profile from the searches |
 | [`login`, `logout`](#sign-in) | Sign in to your account |
 | [`appointments`](#show-your-appointments), [`people`](#people-in-your-account) | Show your appointments, and whom you can book for |
+| [`documents`](#documents) | List and save your documents, like prescriptions |
 | [`book`, `cancel`](#book-and-cancel) | Book and cancel appointments |
 | [`config`](#settings) | Set defaults, like your place and insurance |
 | [`mcp`](#mcp-server) | Run the MCP server |
@@ -438,6 +443,7 @@ Zahnarztpraxis am Markt, Zahnarzt
 | `output`    | `text`, `json`, `yaml`       | the output of all commands               |
 | `agent_login` | `on`, `off`                | [sign-in by agents](#let-agents-sign-in), on macOS |
 | `agent_booking` | `on`, `off`              | [booking by agents](#let-agents-book-and-cancel) over MCP |
+| `agent_documents` | `on`, `off`            | [documents for agents](#let-agents-read-documents) over MCP |
 
 An option wins over an environment variable, and that over the settings.
 `--no-config` ignores them for one command. `place` applies only in the country of
@@ -452,18 +458,19 @@ or `%APPDATA%`. `DOCTOLIB_CONFIG` names another file. It never has your sign-in.
 
 ```console
 $ doctolib config
-country        de  (default)
-insurance      public  (file)
-languages      -
-place          Musterstadt  (file)
-radius         -
-after          -
-before         -
-weekdays       -
-sectors        -
-output         -
-agent_login    -
-agent_booking  -
+country          de  (default)
+insurance        public  (file)
+languages        -
+place            Musterstadt  (file)
+radius           -
+after            -
+before           -
+weekdays         -
+sectors          -
+output           -
+agent_login      -
+agent_booking    -
+agent_documents  -
 ```
 
 ## Your own appointments
@@ -577,6 +584,30 @@ With `--discreet`, each entry is just called "Appointment", for calendars that o
 see. If you import the file again, calendars that support it update the entries. If Doctolib
 does not say when an appointment ends, its entry takes 30 minutes.
 
+### Documents
+
+Practices share prescriptions, invoices and other documents through Doctolib:
+
+```console
+$ doctolib documents
+1a2b3c4d  2027-01-07  prescription, Dr. Erika Muster, for Mia Beispiel, unread
+5e6f7a8b  2026-06-09  invoice, Zahnreinigung, Dr. Erika Muster, for Alex Beispiel
+
+$ doctolib documents download 1a2b --to ~/documents
+Saved: /home/me/documents/2027-01-07 prescription Dr Erika Muster 1a2b3c4d.pdf
+```
+
+`--for Mia`, `--kind prescription`, `--since 2027-01-31` and `--unread` choose some of them.
+`download` takes the start of an id, several of them, the same options, or `--all`:
+
+```sh
+doctolib documents download --since 2027-01-01 --to ~/documents
+```
+
+Each file gets the day, the kind and the practice as its name. Only you can read it, and a
+file that is there already stays as it is. Doctolib may mark a document as read when you
+save it.
+
 ### Book and cancel
 
 Take the time from `slots` or `earliest`:
@@ -671,6 +702,7 @@ Then ask, for example:
 | `doctolib_block`, `doctolib_unblock`, `doctolib_blocklist` | Change and show the blocklist |
 | `doctolib_appointments` | Lists your appointments, after `doctolib login` |
 | `doctolib_people` | Lists whom your account can book for, after `doctolib login` |
+| `doctolib_documents`, `doctolib_download_documents` | List and save your documents, if you [allow it](#let-agents-read-documents) |
 | `doctolib_login` | Signs in again, if you [allow it](#let-agents-sign-in) |
 | `doctolib_book`, `doctolib_cancel` | Book and cancel, if you [allow it](#let-agents-book-and-cancel) |
 
@@ -715,6 +747,19 @@ Then they book and cancel right away. Whether an agent asks you first is up to y
 instructions to it. With `preview`, both only show what they would do: `doctolib_book`
 the appointment with the price and the notices of the practice, `doctolib_cancel` the
 appointment and whether it is so late that the practice may charge a fee.
+
+### Let agents read documents
+
+Documents say more about you than appointments, so the tools `doctolib_documents` and
+`doctolib_download_documents` do nothing until you allow it in a terminal:
+
+```sh
+doctolib config set agent_documents on
+```
+
+The first one passes the list to the model you use: day, kind, practice and person. The
+second one saves files on your computer. If the agent opens such a file, the model gets what
+is in it.
 
 ## Docker
 

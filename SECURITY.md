@@ -88,5 +88,11 @@ for those. It can also limit them to one person of the account. Without a sign-i
 that tool returns nothing. `doctolib_people` passes on the names of the people of the
 account, their insurance and their age, but no dates of birth.
 
+`doctolib documents` lists the documents of your account without opening them, and
+`doctolib documents download` stores them as files where you say, readable only by you.
+They are not encrypted, so delete them when you do not need them any more. A file can be on a
+server other than doctolib.de; it does not get your cookies. The tools of the MCP server do
+this only after `doctolib config set agent_documents on`, which needs a terminal.
+
 A calendar file (`-o ics`) contains your appointments too. With `--discreet`, it names
 only their times.

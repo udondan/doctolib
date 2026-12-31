@@ -10,7 +10,7 @@ use std::path::Path;
 use doctolib_core::model::SignedIn;
 use doctolib_core::{Error, dirs};
 
-use crate::settings::{AGENT_BOOKING, AGENT_LOGIN, Settings};
+use crate::settings::{AGENT_BOOKING, AGENT_DOCUMENTS, AGENT_LOGIN, Settings};
 
 /// The replies of the window. Everything else is why it failed.
 pub(crate) const SIGNED_IN: &str = "signed_in";
@@ -27,10 +27,10 @@ pub(crate) fn allowed(env: &impl Fn(&str) -> Option<String>, setting: &str) -> R
     if settings.allows(setting) {
         return Ok(());
     }
-    let what = if setting == AGENT_BOOKING {
-        "book or cancel"
-    } else {
-        "sign in"
+    let what = match setting {
+        AGENT_BOOKING => "book or cancel",
+        AGENT_DOCUMENTS => "read documents",
+        _ => "sign in",
     };
     Err(Error::NotEnabled(format!(
         "agents are not allowed to {what}: the user can allow it in a terminal with \

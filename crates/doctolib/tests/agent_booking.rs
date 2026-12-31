@@ -151,3 +151,32 @@ async fn changes_nothing_unless_the_user_allows_it() {
     assert_eq!(refused["status"], "not_enabled");
     assert_eq!(*state.lock().unwrap(), (0, false, false));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_documents_once_the_user_allows_it() {
+    let (url, _) = practice(false, false).await;
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join("files");
+    let mia = json!({ "person": "Mia" });
+    let save = json!({ "ids": ["1a2b3c4d-1"], "directory": directory });
+
+    let session = Session::start(&url, ON).await;
+    for (tool, arguments) in [
+        ("doctolib_documents", mia.clone()),
+        ("doctolib_download_documents", save.clone()),
+    ] {
+        let refused = session.call(tool, arguments).await;
+        assert_eq!(refused["status"], "not_enabled", "{refused}");
+    }
+    assert!(!directory.exists());
+
+    let session = Session::start(&url, "agent_documents = true\n").await;
+    let found = session.call("doctolib_documents", mia).await;
+    assert_eq!(found["documents"][0]["unread"], true, "{found}");
+    let saved = session.call("doctolib_download_documents", save).await;
+    let path = saved["files"][0]["path"].as_str().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"%PDF-1.7");
+    let wrong = json!({ "ids": ["1a2b3c4d-1"], "directory": "files" });
+    let wrong = session.call("doctolib_download_documents", wrong).await;
+    assert_eq!(wrong["status"], "invalid_input");
+}

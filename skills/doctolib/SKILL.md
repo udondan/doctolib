@@ -95,6 +95,9 @@ Always pass `-o json` for results you parse.
   the names for `--for`.
 - `appointments -o ics` writes a calendar file, and `book -o ics` one with the new
   appointment. `--discreet` leaves out everything but the times.
+- `documents` lists prescriptions, invoices and the like, with `--for`, `--kind`, `--since`
+  and `--unread`. `documents download <id> --to <directory>` saves one and prints the path.
+  Documents are health data: open one only if the task needs it.
 - `appointments` shows health data: call it only if the task needs it.
 
 ## Errors

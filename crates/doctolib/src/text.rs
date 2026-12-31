@@ -1,6 +1,7 @@
 //! The results as text for a terminal.
 
 mod booking;
+mod documents;
 mod slots;
 mod watch;
 
@@ -16,6 +17,7 @@ use doctolib_core::model::{
 };
 
 pub(crate) use booking::{appointments, booked, canceled, own, people, plan};
+pub(crate) use documents::{documents, saved_files};
 pub(crate) use slots::{earliest, slots};
 pub(crate) use watch::{news, removed, saved, watches};
 

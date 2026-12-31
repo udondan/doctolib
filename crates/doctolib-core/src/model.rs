@@ -405,17 +405,51 @@ impl Appointments {
         if name.trim().is_empty() {
             return Err(Error::InvalidInput("the name is empty".to_owned()));
         }
-        let name = name.to_lowercase();
-        let fits = |own: &OwnAppointment| {
-            let patient = own.patient.as_deref().unwrap_or_default().to_lowercase();
-            name.split_whitespace()
-                .all(|word| patient.split_whitespace().any(|part| part == word))
-        };
+        let fits = |own: &OwnAppointment| called(own.patient.as_deref(), name);
         for list in [&mut self.confirmed, &mut self.pending, &mut self.past] {
             list.retain(fits);
         }
         Ok(self)
     }
+}
+
+/// Whether somebody has this name, or this part of it, in whole words.
+pub(crate) fn called(person: Option<&str>, name: &str) -> bool {
+    let person = person.unwrap_or_default().to_lowercase();
+    let name = name.to_lowercase();
+    name.split_whitespace()
+        .all(|word| person.split_whitespace().any(|part| part == word))
+}
+
+/// Documents of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Documents {
+    pub documents: Vec<Document>,
+}
+
+/// A document of the account, without what is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Document {
+    /// Its id, to save it.
+    pub id: String,
+    /// When it was shared or uploaded.
+    pub created: String,
+    /// What it is, as Doctolib names it, like `prescription`.
+    pub kind: Option<String>,
+    pub title: Option<String>,
+    /// Who shared it.
+    pub from: Option<String>,
+    /// Whom it is for.
+    pub patient: Option<String>,
+    /// The type of the file, like `application/pdf`.
+    pub content_type: Option<String>,
+    /// Whether nobody has opened it yet.
+    pub unread: bool,
+    /// Whether the user uploaded it.
+    pub uploaded: bool,
+    /// Where the file is.
+    #[serde(skip)]
+    pub path: Option<String>,
 }
 
 /// An appointment of the account.

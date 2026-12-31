@@ -51,6 +51,15 @@ pub async fn practice_that_ends(
                 *booked = false;
                 json!({})
             }
+            "/account/documents.json" => json!({ "last_page": true, "documents": [{
+                "id": "1a2b3c4d-1", "created_at": "2027-01-31T10:00:00.000Z",
+                "kind": "prescription", "creator_label": "Dr. Erika Muster",
+                "content_type": "application/pdf", "download_path": "/file",
+                "master_patient": { "first_name": "Mia" },
+            }, {
+                "id": "5e6f7a8b-2", "created_at": "soon", "is_created_by_self": true,
+            }] }),
+            "/file" => return "%PDF-1.7".into_response(),
             "/account/master_patients.json" => {
                 json!([{ "uuid": "u", "kind": "main", "first_name": "Erika" }])
             }
