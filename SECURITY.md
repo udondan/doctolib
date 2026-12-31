@@ -110,7 +110,7 @@ None of these files contain passwords or cookies.
 | Saved searches | Specialties and locations you search for, and what was available at the last check | Read and write |
 | Request history | Request timestamps for rate limiting | None |
 | Locations | Locations you searched for, with coordinates | None |
-| Profiles | Details of profiles you or a search accessed in the last 24 hours. Those loaded with your session are kept separately and deleted when you sign out. | None |
+| Profiles | Details of profiles you or a search accessed in the last 24 hours. Those loaded with your session are kept separately and deleted when you sign out. With `DOCTOLIB_SESSION`, they aren't saved at all. | None |
 
 Your settings, blocklist and saved searches are never sent to Doctolib. Looking up a
 location sends its name to [Nominatim](https://nominatim.openstreetmap.org).

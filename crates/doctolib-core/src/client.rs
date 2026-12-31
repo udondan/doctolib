@@ -76,6 +76,13 @@ impl Client {
         client.for_country(self.country)
     }
 
+    /// Returns the same client without the user's session.
+    pub(crate) fn anonymous(&self) -> Result<Self, Error> {
+        let mut client = self.for_country(self.country)?;
+        client.session = None;
+        client.for_country(self.country)
+    }
+
     /// Whether requests include the user's session. That's never the case
     /// outside Germany.
     pub fn is_signed_in(&self) -> bool {

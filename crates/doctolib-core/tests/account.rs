@@ -337,11 +337,13 @@ async fn searches_with_the_session_if_signed_in() {
     let mut server = Server::start(practice).await;
     let state = tempfile::tempdir().unwrap();
     server.config.state_dir = Some(state.path().to_owned());
-    let account = account(&server, Login::Given(token("good", LATER).into()));
+    let keychain = mock_keychain();
+    keychain.set(&token("good", LATER).into()).unwrap();
+    let kept = account(&server, Login::Keychain(keychain));
     let anonymous = server.client();
     // The second time, the session is reused.
     for sessions in [1, 1] {
-        let reader = account.reader(&anonymous).await.unwrap();
+        let reader = kept.reader(&anonymous).await.unwrap();
         assert!(matches!(reader, Reader::SignedIn(_)));
         let client = reader.client();
         assert_eq!(practice_name(&client).await, "Praxis Muster");
@@ -367,6 +369,18 @@ async fn searches_with_the_session_if_signed_in() {
     assert_eq!(files(), 3);
     anonymous.forget_account().unwrap();
     assert_eq!(files(), 2);
+
+    // A fixed cookie may belong to a different account each time.
+    let given = account(&server, Login::Given(token("good", LATER).into()));
+    let client = given.reader(&anonymous).await.unwrap().client();
+    assert_eq!(practice_name(&client).await, "Praxis Muster");
+    assert_eq!(files(), 2);
+
+    // Without a sign-in, a client from another account becomes anonymous.
+    let nobody = account(&server, Login::None);
+    let client = nobody.reader(&client).await.unwrap().client();
+    assert!(!client.is_signed_in());
+    assert_eq!(practice_name(&client).await, "Praxis");
 }
 
 #[tokio::test]

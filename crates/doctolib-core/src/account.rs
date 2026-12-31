@@ -350,15 +350,25 @@ impl Account {
         Ok(session)
     }
 
+    /// Adds the session to a client. A fixed cookie may belong to a different
+    /// account each time, so profiles loaded with it aren't cached.
+    fn signed_in(&self, client: &Client) -> Result<Client, Error> {
+        let mut client = client.with_session(self.http.clone())?;
+        client.profiles = client
+            .profiles
+            .filter(|_| !matches!(self.login, Login::Given(_)));
+        Ok(client)
+    }
+
     /// Returns a client for searches that uses the user's session if they are
     /// signed in. Otherwise, or if the session can't be renewed, it is
     /// anonymous. Fails only if no requests are allowed at the moment.
     pub async fn reader(&self, client: &Client) -> Result<Reader, Error> {
         let mut session = self.session.lock().await;
         if session.fresh() {
-            return Ok(Reader::SignedIn(client.with_session(self.http.clone())?));
+            return Ok(Reader::SignedIn(self.signed_in(client)?));
         }
-        let anonymous = client.for_country(client.country)?;
+        let anonymous = client.anonymous()?;
         let Ok(Some(identity)) = self.identity(session.newest.as_ref()) else {
             return Ok(Reader::Anonymous(anonymous));
         };
@@ -368,7 +378,7 @@ impl Account {
             return Ok(Reader::Expired(anonymous));
         }
         match self.start(&mut session).await {
-            Ok(()) => Ok(Reader::SignedIn(client.with_session(self.http.clone())?)),
+            Ok(()) => Ok(Reader::SignedIn(self.signed_in(client)?)),
             Err(error @ (Error::Blocked { .. } | Error::LimitReached { .. } | Error::State(_))) => {
                 Err(error)
             }
