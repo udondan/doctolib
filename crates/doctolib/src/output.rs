@@ -1,21 +1,21 @@
-//! How commands print their results: as text, JSON or YAML.
+//! Output formats: text, JSON, YAML and iCalendar.
 //!
-//! JSON and YAML quote the strings from Doctolib, so that they cannot change
-//! the structure of the document.
+//! JSON and YAML quote all strings from Doctolib, so they can't change the
+//! document's structure.
 
 use std::io::Write;
 
 use doctolib_core::model::ErrorBody;
 use serde::{Deserialize, Serialize};
 
-/// How to print the result.
+/// Output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Format {
     Text,
     Json,
     Yaml,
-    /// A calendar, for `appointments` and `book` only.
+    /// iCalendar, for `appointments` and `book` only.
     Ics,
 }
 
@@ -29,13 +29,13 @@ impl Format {
         }
     }
 
-    /// Text for a terminal, else JSON.
+    /// Text in a terminal, otherwise JSON.
     pub(crate) fn for_terminal(terminal: bool) -> Self {
         if terminal { Self::Text } else { Self::Json }
     }
 }
 
-/// Prints `value` as JSON or YAML, or as text with `text`.
+/// Prints `value` as JSON or YAML, or calls `text` to print it as text.
 pub(crate) fn show<T: Serialize, W: Write>(
     value: &T,
     format: Format,
@@ -43,7 +43,8 @@ pub(crate) fn show<T: Serialize, W: Write>(
     text: impl FnOnce(&T, &mut W) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     match format {
-        // A calendar has no messages, so errors are text next to it.
+        // iCalendar has no way to express messages, so those are printed as
+        // text.
         Format::Text | Format::Ics => text(value, out)?,
         Format::Json => {
             serde_json::to_writer_pretty(&mut *out, value)?;
@@ -54,7 +55,8 @@ pub(crate) fn show<T: Serialize, W: Write>(
     Ok(())
 }
 
-/// An error for machines: its message and a stable status like `blocked`.
+/// A machine-readable error with its message and a stable status such as
+/// `blocked`.
 pub(crate) fn failure(error: &anyhow::Error) -> ErrorBody {
     match error.downcast_ref::<doctolib_core::Error>() {
         Some(core) => core.body(),
@@ -82,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_formats_like_the_option() {
+    fn format_names_match_the_option() {
         for format in Format::value_variants() {
             let value = format.to_possible_value().unwrap();
             assert_eq!(value.get_name(), format.name());
@@ -126,11 +128,11 @@ mod tests {
     }
 
     #[test]
-    fn describes_errors_for_machines() {
-        let body = failure(&anyhow::anyhow!("denied").context("cannot write"));
+    fn describes_errors_in_a_machine_readable_way() {
+        let body = failure(&anyhow::anyhow!("denied").context("can't write"));
         assert_eq!(
             (&*body.status, &*body.error),
-            ("error", "cannot write: denied")
+            ("error", "can't write: denied")
         );
         let body = failure(&doctolib_core::Error::Timeout("Doctolib").into());
         assert_eq!(body.status, "timeout");

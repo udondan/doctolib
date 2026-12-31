@@ -1,4 +1,4 @@
-//! Saves documents of the account as files.
+//! Saves documents from the user's account as files.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -9,31 +9,31 @@ use doctolib_core::{Account, Error};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
-/// The files of documents.
+/// Result of a download.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Saved {
     pub(crate) files: Vec<SavedFile>,
 }
 
-/// The file of a document.
+/// A downloaded document.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct SavedFile {
-    /// The id of the document.
+    /// ID of the document.
     id: String,
     pub(crate) path: String,
-    /// Whether the file was there before, and was left as it is.
+    /// Whether the file already existed and was left unchanged.
     pub(crate) existed: bool,
 }
 
-/// Saves the documents in a directory, which it creates. Leaves files that are
-/// there as they are, without another request.
+/// Downloads documents to a directory, creating it if necessary. Skips files
+/// that already exist without sending a request.
 pub(crate) async fn save(
     account: &Account,
     documents: &Documents,
     directory: &Path,
 ) -> Result<Saved, Error> {
     let failed = |path: &Path, error: std::io::Error| {
-        Error::InvalidInput(format!("cannot write {}: {error}", path.display()))
+        Error::InvalidInput(format!("can't write {}: {error}", path.display()))
     };
     fs::create_dir_all(directory).map_err(|error| failed(directory, error))?;
     let mut files = Vec::new();
@@ -53,7 +53,8 @@ pub(crate) async fn save(
     Ok(Saved { files })
 }
 
-/// Writes a new file that only the user can read, and all of it or nothing.
+/// Creates a file that only the user can read. Removes it again if writing
+/// fails.
 fn write(path: &PathBuf, content: &[u8]) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -63,7 +64,8 @@ fn write(path: &PathBuf, content: &[u8]) -> std::io::Result<()> {
     written.inspect_err(|_| drop(fs::remove_file(path)))
 }
 
-/// A name like `2027-01-31 prescription Praxis Muster 1a2b3c4d.pdf`.
+/// Builds a file name like `2027-01-31 prescription Praxis Muster
+/// 1a2b3c4d.pdf`.
 fn file_name(document: &Document) -> String {
     let day = document.day().map(|day| day.to_string());
     let what = document.title.as_deref().or(document.kind.as_deref());
@@ -85,12 +87,12 @@ fn file_name(document: &Document) -> String {
     format!("{}{ending}", parts.join(" "))
 }
 
-/// The start of an id, which is enough to name a document.
+/// Shortens an ID to a prefix that's enough to identify a document.
 pub(crate) fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// A part of a file name on every system, and not too long.
+/// Makes text safe for file names on any system and limits its length.
 fn plain(text: &str) -> String {
     let fits = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
     let words = text.split(|c| !fits(c)).filter(|word| !word.is_empty());
@@ -119,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_files() {
+    fn builds_file_names() {
         let mut one = document();
         let name = "2027-02-01 prescription Dr Erika Muster Praxis 1a2b3c4d.pdf";
         assert_eq!(file_name(&one), name);
@@ -134,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn never_replaces_a_file() {
+    fn never_overwrites_a_file() {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("a.pdf");
         write(&path, b"one").unwrap();

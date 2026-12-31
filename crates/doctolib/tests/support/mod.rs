@@ -1,4 +1,4 @@
-//! What several end-to-end tests need.
+//! Shared helpers for end-to-end tests.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,8 +7,8 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse as _;
 use serde_json::json;
 
-/// A server with one free appointment, which can be booked and canceled. It
-/// counts the confirmations and whether a reservation is left.
+/// A server with one available slot that can be booked and canceled. Tracks
+/// the number of confirmations and whether a reservation is still open.
 pub async fn practice(
     stuck: bool,
     wants_address: bool,
@@ -16,8 +16,8 @@ pub async fn practice(
     practice_that_ends(stuck, wants_address, Arc::default()).await
 }
 
-/// Like [`practice`]. While `ends` is set, the session has ended, until the
-/// client starts a new one after it was refused.
+/// Like [`practice`], but the session counts as expired while `ends` is set,
+/// until the client starts a new one.
 pub async fn practice_that_ends(
     stuck: bool,
     wants_address: bool,

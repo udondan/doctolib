@@ -1,7 +1,7 @@
-//! Saved searches, and what is new since their last check.
+//! Saved searches and what's new since the last check.
 //!
-//! `doctolib watch check` searches once. Whoever wants that regularly starts it
-//! with cron, launchd or an agent.
+//! `doctolib watch check` runs them once. To check regularly, schedule it with
+//! cron, launchd or an agent.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::blocklist::Blocklist;
 use crate::settings;
 
-/// How many days ahead a profile is watched, unless there is a last day.
+/// Number of days to watch a profile unless an end date is set.
 const DAYS: u32 = 60;
 
 /// What to look for.
@@ -31,7 +31,8 @@ pub(crate) enum What {
     Search {
         query: SearchQuery,
         wanted: Wanted,
-        check: usize,
+        #[serde(alias = "check")]
+        limit: usize,
         /// Whether the blocklist applies.
         block: bool,
     },
@@ -44,53 +45,54 @@ pub(crate) enum What {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Watch {
     id: u32,
-    /// What it is, for people.
+    /// Human-readable title.
     title: String,
     country: Country,
     what: What,
-    /// The last day that matters.
+    /// Last day to consider.
     until: Option<Date>,
     checked: Option<Timestamp>,
-    /// The first time of each profile at the last check, for a search.
+    /// For a search: each profile's first slot at the last check.
     #[serde(default)]
     firsts: BTreeMap<String, First>,
-    /// All times at the last check, for a profile.
+    /// For a profile: all slots at the last check.
     #[serde(default)]
     times: BTreeSet<String>,
-    /// Those of them that could only be requested.
+    /// Those among them that could only be requested.
     #[serde(default)]
     requests: BTreeSet<String>,
-    /// The day after the last one of that check.
+    /// The day after the last one covered by that check.
     seen_until: Option<Date>,
 }
 
-/// The first time of somebody, and how far away they are in km.
+/// A practitioner's first slot and their distance in km.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct First {
     time: String,
     #[serde(default)]
-    request: bool,
+    #[serde(alias = "request")]
+    on_request: bool,
     distance: Option<f64>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Stored {
-    /// The last number that was given. A check that still runs must not take a
-    /// new search for a removed one.
+    /// The highest number assigned so far. Numbers are never reused, so that a
+    /// check in progress can't confuse a new search with a deleted one.
     #[serde(default)]
     last: u32,
     watches: Vec<Watch>,
 }
 
-/// A saved search in a list.
+/// Summary of a saved search.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Listed {
     pub(crate) id: u32,
     pub(crate) title: String,
-    /// The last day that matters, if there is one.
+    /// Last day to consider, if set.
     #[schemars(with = "Option<String>")]
     pub(crate) until: Option<Date>,
-    /// When it was checked last.
+    /// Time of the last check.
     #[schemars(with = "Option<String>")]
     pub(crate) checked: Option<Timestamp>,
 }
@@ -100,37 +102,37 @@ pub(crate) struct Watches {
     pub(crate) watches: Vec<Listed>,
 }
 
-/// A free appointment that was not there at the last check.
+/// An appointment that wasn't available at the last check.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub(crate) struct News {
-    /// In the local time of the practice.
+    /// Start time in the practice's local time.
     pub(crate) time: String,
-    /// The practitioner or the practice.
+    /// Name of the practitioner or practice.
     pub(crate) name: String,
-    /// The kind of appointment.
-    pub(crate) visit_reason: Option<String>,
-    /// Whether it can only be requested on the website, and the practice
-    /// confirms or declines it later.
-    pub(crate) request: bool,
+    /// Appointment type.
+    pub(crate) appointment_type: Option<String>,
+    /// True if the appointment can only be requested on the website. The
+    /// practice then accepts or declines the request.
+    pub(crate) on_request: bool,
     pub(crate) address: Option<Address>,
-    /// In km from the place of the search.
+    /// Distance from the search location in km.
     pub(crate) distance: Option<f64>,
-    /// The page on Doctolib, where appointments are booked.
+    /// Doctolib profile page, where appointments can be booked.
     pub(crate) url: Option<String>,
 }
 
-/// What a check of a saved search found.
+/// Result of checking a saved search.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Checked {
     pub(crate) id: u32,
     pub(crate) title: String,
-    /// The appointments that are new since the last check, the earliest first.
-    /// For a search, the first one of each practitioner, if it is new or
-    /// earlier than before.
+    /// Appointments that are new since the last check, sorted by time. For a
+    /// search, this is each practitioner's first slot if it's new or earlier
+    /// than before.
     pub(crate) new: Vec<News>,
-    /// Whether its last day has passed. It can be removed.
+    /// Whether the end date has passed. The search can be deleted.
     pub(crate) over: bool,
-    /// Why it could not be checked.
+    /// Why the check failed.
     pub(crate) error: Option<ErrorBody>,
 }
 
@@ -149,9 +151,9 @@ impl Stored {
         let path = path()?;
         let text = match fs::read_to_string(&path) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            text => text.with_context(|| format!("cannot read {}", path.display()))?,
+            text => text.with_context(|| format!("can't read {}", path.display()))?,
         };
-        serde_json::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
+        serde_json::from_str(&text).with_context(|| format!("{} is invalid", path.display()))
     }
 
     fn store(&self) -> anyhow::Result<()> {
@@ -170,7 +172,7 @@ impl From<&Watch> for Listed {
     }
 }
 
-/// The day of a time like `2027-01-21T13:30:00.000+01:00`.
+/// Extracts the date from a time such as `2027-01-21T13:30:00.000+01:00`.
 fn day(time: &str) -> &str {
     time.get(..10).unwrap_or(time)
 }
@@ -181,8 +183,7 @@ fn missing(id: u32) -> Error {
     ))
 }
 
-/// Saves a search. Looks for it once, so that a wrong name or address shows up
-/// now.
+/// Saves a search. Runs it once to catch a misspelled name or URL right away.
 pub(crate) async fn add(
     client: &Client,
     country: Country,
@@ -193,17 +194,17 @@ pub(crate) async fn add(
         What::Search { query, wanted, .. } => {
             query.page = 1;
             let found = client.search(query).await?;
-            let reasons = wanted.reasons.join(" or ");
-            let parts = [&found.speciality.name, &query.place, &reasons];
+            let kinds = wanted.appointment_types.join(" or ");
+            let parts = [&found.specialty.name, &query.location, &kinds];
             let parts = parts.into_iter().filter(|part| !part.is_empty());
             parts.cloned().collect::<Vec<_>>().join(", ")
         }
         What::Profile { query } => {
             (query.from, query.days) = (None, 1);
             let found = client.slots(query).await?;
-            // The name can fit others later.
-            query.reason = Some(found.visit_reason.id.to_string());
-            format!("{}, {}", found.name, found.visit_reason.name)
+            // Store the ID, because the name may match other types later.
+            query.appointment_type = Some(found.appointment_type.id.to_string());
+            format!("{}, {}", found.name, found.appointment_type.name)
         }
     };
     let mut stored = Stored::load()?;
@@ -240,7 +241,7 @@ pub(crate) fn remove(id: u32) -> anyhow::Result<Listed> {
     Ok(Listed::from(&watch))
 }
 
-/// Checks all saved searches, or one, and remembers what they found.
+/// Checks one or all saved searches and remembers the results.
 pub(crate) async fn check(client: &Client, only: Option<u32>) -> anyhow::Result<Results> {
     let mut watches = Stored::load()?.watches;
     watches.retain(|watch| only.is_none_or(|id| watch.id == id));
@@ -254,7 +255,7 @@ pub(crate) async fn check(client: &Client, only: Option<u32>) -> anyhow::Result<
             Err(error) => (Vec::new(), false, Some(error.body())),
         };
         if error.is_none() {
-            // Others can have changed the list since.
+            // Another process may have changed the list in the meantime.
             let mut stored = Stored::load()?;
             let same = stored.watches.iter_mut().filter(|old| old.id == watch.id);
             same.for_each(|old| old.clone_from(&watch));
@@ -272,7 +273,7 @@ pub(crate) async fn check(client: &Client, only: Option<u32>) -> anyhow::Result<
 }
 
 impl Watch {
-    /// The days from today to the last one. `None` if that has passed.
+    /// Number of days from today to the end date, or `None` if it has passed.
     fn days(&self, today: Date, usual: u32) -> Option<u32> {
         let Some(until) = self.until else {
             return Some(usual);
@@ -281,7 +282,7 @@ impl Watch {
         u32::try_from(days).ok().filter(|days| *days > 0)
     }
 
-    /// What is new. `None` if the last day has passed.
+    /// Returns new appointments, or `None` if the end date has passed.
     async fn check(&mut self, client: &Client) -> Result<Option<Vec<News>>, Error> {
         let client = client.for_country(self.country)?;
         let Some(days) = self.days(client.today(), DAYS) else {
@@ -291,11 +292,12 @@ impl Watch {
             What::Search {
                 mut query,
                 wanted,
-                check,
+                limit,
                 block,
             } => {
-                // With a number of days, Doctolib names the nearest ones first,
-                // which `earlier` relies on. Without, the soonest ones.
+                // If the number of days is limited, Doctolib sorts by
+                // distance, which `earlier` relies on. Otherwise it sorts by
+                // availability.
                 let within = query.within.unwrap_or(MAX_WITHIN);
                 query.within = Some(within.min(days));
                 if block {
@@ -303,7 +305,7 @@ impl Watch {
                     let list = list.map_err(|error| Error::InvalidInput(format!("{error:#}")))?;
                     query.blocked = list.slugs(self.country);
                 }
-                let found = client.earliest(&query, check, None, &wanted).await?;
+                let found = client.earliest(&query, limit, None, &wanted).await?;
                 self.earlier(found)
             }
             What::Profile { mut query } => {
@@ -316,12 +318,13 @@ impl Watch {
         Ok(Some(new))
     }
 
-    /// The practitioners with a first time that is new or earlier than before.
+    /// Practitioners whose first slot is new or earlier than before.
     fn earlier(&mut self, found: Earliest) -> Vec<News> {
         let last = self.until.map(|day| day.to_string());
         let fits = |time: &str| last.as_ref().is_none_or(|last| day(time) <= &**last);
-        // Others took the place of those farther away than anybody who was
-        // checked. Whoever is nearer and missing has nothing free any more.
+        // Anyone farther away than the practitioners we checked may just have
+        // been pushed off the list, so keep their entry. Anyone closer who is
+        // missing no longer has availability.
         let mut firsts = std::mem::take(&mut self.firsts);
         let reach = found.reach.unwrap_or(f64::INFINITY);
         let before = firsts.clone();
@@ -334,15 +337,16 @@ impl Watch {
             }
             let key = who.url.clone().unwrap_or_else(|| who.name.clone());
             let distance = who.distance;
-            // One that could only be requested, and can be booked now, is new.
-            let request = found.request;
-            let better = |before: &First| time < before.time || (before.request && !request);
+            // A slot counts as new when it changes from request-only to
+            // bookable.
+            let on_request = found.on_request;
+            let better = |before: &First| time < before.time || (before.on_request && !on_request);
             if before.get(&key).is_none_or(better) {
                 new.push(News {
                     time: time.clone(),
                     name: who.name,
-                    visit_reason: who.visit_reason.map(|reason| reason.name),
-                    request,
+                    appointment_type: who.appointment_type.map(|kind| kind.name),
+                    on_request,
                     address: Some(who.address),
                     distance: who.distance,
                     url: who.url,
@@ -352,7 +356,7 @@ impl Watch {
                 key,
                 First {
                     time,
-                    request,
+                    on_request,
                     distance,
                 },
             );
@@ -361,8 +365,8 @@ impl Watch {
         new
     }
 
-    /// The times that were not free before. Days that the last check did not
-    /// reach are not new, only later.
+    /// Slots that weren't available before. Days beyond the last check's range
+    /// don't count as new.
     fn added(&mut self, found: Slots) -> Vec<News> {
         let reached = self.seen_until.map(|day| day.to_string());
         let known = |time: &str| reached.as_ref().is_some_and(|end| day(time) >= &**end);
@@ -375,8 +379,8 @@ impl Watch {
         let new = new.map(|time| News {
             time: time.clone(),
             name: found.name.clone(),
-            visit_reason: Some(found.visit_reason.name.clone()),
-            request: requests.contains(time),
+            appointment_type: Some(found.appointment_type.name.clone()),
+            on_request: requests.contains(time),
             address: None,
             distance: None,
             url: Some(found.url.clone()),
@@ -392,7 +396,7 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
-    use doctolib_core::model::{Appointment, Keyword, Place, ReasonName, SearchResult};
+    use doctolib_core::model::{Appointment, Location, SearchResult, SpecialtyName, TypeName};
     use jiff::civil::date;
 
     use super::*;
@@ -423,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_the_days_that_are_left() {
+    fn counts_the_remaining_days() {
         let today = date(2027, 1, 20);
         assert_eq!(watch(None).days(today, 60), Some(60));
         assert_eq!(watch(Some(date(2027, 1, 26))).days(today, 60), Some(7));
@@ -432,14 +436,14 @@ mod tests {
     }
 
     #[test]
-    fn tells_which_times_of_a_profile_are_new() {
+    fn reports_new_slots_of_a_profile() {
         let mut watch = watch(None);
-        // From 100 on, they can only be requested.
+        // Days from 100 onwards are request-only.
         let mut find = |from: i8, free: &[u32]| {
             let (slots, requests): (Vec<u32>, Vec<u32>) = free.iter().partition(|day| **day < 100);
             let new = watch.added(Slots {
                 name: "Praxis Muster".to_owned(),
-                visit_reason: ReasonName {
+                appointment_type: TypeName {
                     id: 1,
                     name: "Kontrolle".to_owned(),
                 },
@@ -457,12 +461,13 @@ mod tests {
         };
         assert_eq!(find(1, &[3, 5]), "03 05");
         assert_eq!(find(1, &[3, 5]), "");
-        // One is gone, and one is free now.
+        // One slot is gone, another has opened up.
         assert_eq!(find(1, &[4, 5]), "04");
         assert_eq!(find(1, &[3, 4, 5]), "03");
-        // The last check did not reach the 11th.
+        // The last check didn't cover the 11th.
         assert_eq!(find(2, &[3, 4, 5, 10, 11]), "10");
-        // A request is news once, and again when it can be booked.
+        // A request-only slot is reported once, and again when it becomes
+        // bookable.
         assert_eq!(find(2, &[106]), "06");
         assert_eq!(find(2, &[106]), "");
         assert_eq!(find(2, &[6]), "06");
@@ -470,22 +475,22 @@ mod tests {
     }
 
     #[test]
-    fn tells_which_practitioners_are_free_earlier() {
+    fn reports_practitioners_with_earlier_slots() {
         let mut watch = watch(Some(date(2027, 1, 20)));
         let mut find = |reach: Option<f64>, free: &[(&str, f64, u32)]| {
             let appointments = free.iter().map(|(name, distance, day)| Appointment {
-                // From 100 on, it can only be requested.
+                // Days from 100 onwards are request-only.
                 time: time(*day % 100),
                 substitute: None,
-                request: *day >= 100,
-                practitioner: somebody(name, *distance),
+                on_request: *day >= 100,
+                practitioner: practitioner(name, *distance),
             });
             let new = watch.earlier(Earliest {
-                speciality: Keyword {
+                specialty: SpecialtyName {
                     slug: "zahnmedizin".to_owned(),
                     name: "Zahnarzt".to_owned(),
                 },
-                place: place(),
+                location: location(),
                 checked: 2,
                 total: 2,
                 within: None,
@@ -494,38 +499,53 @@ mod tests {
                 insurance: None,
                 new_patient: false,
                 age: None,
-                reasons: Vec::new(),
+                appointment_types: Vec::new(),
                 hours: None,
                 until: None,
                 reach,
-                left_out: 0,
+                excluded: 0,
                 blocked: 0,
                 complete: true,
                 appointments: appointments.collect(),
             });
             days(&new).join(" ")
         };
-        // The last one is after the last day that matters.
+        // The last one is past the end date.
         let (a, b) = (("a", 1.0, 10), ("b", 2.0, 12));
         assert_eq!(find(None, &[a, b, ("c", 3.0, 21)]), "10 12");
-        // Later is no news, since only the first one was taken.
+        // A later slot isn't news: the first one was simply taken.
         assert_eq!(find(None, &[("a", 1.0, 11), b]), "");
         assert_eq!(find(None, &[a, b]), "10");
         assert_eq!(find(None, &[a]), "");
         assert_eq!(find(None, &[a, b]), "12");
-        // Now only one is checked, so nobody knows about the other.
+        // Only one practitioner is checked now, so the other's status is
+        // unknown.
         assert_eq!(find(Some(1.0), &[a]), "");
         assert_eq!(find(None, &[a, b]), "");
-        // The nearer one would have been checked, so nothing was free.
+        // The closer one would have been checked, so nothing was available.
         assert_eq!(find(Some(2.0), &[b]), "");
         assert_eq!(find(Some(1.0), &[a]), "10");
-        // A request at the same time as before is news when it can be booked.
+        // A slot at the same time is news once it becomes bookable.
         assert_eq!(find(None, &[("d", 1.0, 111)]), "11");
         assert_eq!(find(None, &[("d", 1.0, 111)]), "");
         assert_eq!(find(None, &[("d", 1.0, 11)]), "11");
     }
 
-    fn place() -> Place {
+    #[test]
+    fn reads_searches_saved_with_older_names() {
+        let old = serde_json::json!({ "search": {
+            "query": { "speciality": "Zahnarzt", "place": "Musterstadt" },
+            "wanted": { "reasons": ["Kontrolle"] }, "check": 5, "block": true,
+        } });
+        let read: What = serde_json::from_value(old).unwrap();
+        let new = serde_json::to_value(read).unwrap()["search"].take();
+        assert_eq!(new["query"]["specialty"], "Zahnarzt");
+        assert_eq!(new["query"]["location"], "Musterstadt");
+        assert_eq!(new["wanted"]["appointment_types"][0], "Kontrolle");
+        assert_eq!(new["limit"], 5);
+    }
+
+    fn location() -> Location {
         serde_json::from_value(serde_json::json!({
             "name": "Musterstadt", "town": "Musterstadt", "latitude": 50.1, "longitude": 8.1,
             "area": { "south": 50.0, "north": 50.2, "west": 8.0, "east": 8.2 },
@@ -533,17 +553,17 @@ mod tests {
         .unwrap()
     }
 
-    fn somebody(name: &str, distance: f64) -> SearchResult {
+    fn practitioner(name: &str, distance: f64) -> SearchResult {
         SearchResult {
             name: name.to_owned(),
-            speciality: None,
+            specialty: None,
             gender: None,
             address: Address::default(),
             distance: Some(distance),
             languages: Vec::new(),
             sector: None,
             telehealth: false,
-            visit_reason: None,
+            appointment_type: None,
             practice_id: None,
             url: None,
         }

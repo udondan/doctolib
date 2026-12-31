@@ -1,7 +1,7 @@
-//! The credential store of the operating system.
+//! The operating system's credential store.
 //!
-//! Excluded from coverage (see `codecov.yml`): CI has no keychain, and tests
-//! must never touch the keychain of a developer.
+//! Excluded from coverage (see `codecov.yml`), because CI has no keychain and
+//! tests must never touch a developer's.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use super::{ENV_NO_KEYCHAIN, Keychain};
 use crate::Error;
 
 impl Keychain {
-    /// The keychain of the operating system, unless `env` turns it off.
+    /// Opens the system keychain unless `env` disables it.
     pub fn open(env: &impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
         if env(ENV_NO_KEYCHAIN).is_some_and(|value| !value.is_empty()) {
             let reason = format!("{ENV_NO_KEYCHAIN} is set");

@@ -1,18 +1,19 @@
-//! Answers of the user on stdin.
+//! Prompts and user input on stdin.
 
 use std::io::{self, Write as _};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use tokio::sync::mpsc::{Receiver, channel};
 
-/// The lines of stdin, in order. One thread reads them, so that a question
-/// that nobody waits for any more takes no line from the next one.
+/// Lines from stdin in order. A single thread reads them, so that an abandoned
+/// prompt can't swallow input meant for the next one.
 fn lines() -> &'static Mutex<Receiver<String>> {
     static LINES: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
     LINES.get_or_init(|| {
-        // Endless input must not fill the memory.
+        // Bounded, so that endless input can't use up all memory.
         let (send, lines) = channel(16);
-        // Not a task of the runtime, which would wait for it at the end.
+        // Use a plain thread: the runtime would wait for a blocking task on
+        // shutdown.
         std::thread::spawn(move || {
             for line in io::stdin().lines().map_while(Result::ok) {
                 let _ = send.blocking_send(line);
@@ -22,33 +23,33 @@ fn lines() -> &'static Mutex<Receiver<String>> {
     })
 }
 
-/// The next line if there is one already.
+/// Returns the next line if one is already available.
 #[cfg(target_os = "macos")]
 pub(crate) fn line() -> Option<String> {
     let mut lines = lines().lock().unwrap_or_else(PoisonError::into_inner);
     lines.try_recv().ok()
 }
 
-/// Whether an answer is a clear yes.
+/// Whether an answer clearly means yes.
 pub(crate) fn is_yes(answer: &str) -> bool {
     let answer = answer.trim().to_lowercase();
     ["y", "yes", "j", "ja"].contains(&answer.as_str())
 }
 
-/// Like [`ask`], but the terminal does not show the answer.
+/// Like [`ask`], but without echoing the input.
 #[cfg(target_os = "macos")]
 pub(crate) async fn ask_hidden(question: &str) -> anyhow::Result<Option<String>> {
     let echo = |mode: &str| std::process::Command::new("/bin/stty").arg(mode).status();
-    // Better no password than one that everybody can see.
-    anyhow::ensure!(echo("-echo")?.success(), "cannot hide the password");
+    // Don't ask for a password if it would be visible.
+    anyhow::ensure!(echo("-echo")?.success(), "can't hide the password input");
     let answer = ask(question).await;
     echo("echo")?;
     eprintln!();
     answer
 }
 
-/// Asks, and waits for a line. It is empty at the end of the input, and
-/// `None` after an interrupt.
+/// Prints a prompt and waits for a line. Returns an empty string at the end of
+/// input and `None` if interrupted.
 pub(crate) async fn ask(question: &str) -> anyhow::Result<Option<String>> {
     eprint!("\n{question} ");
     io::stderr().flush()?;
@@ -66,7 +67,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn needs_a_clear_yes() {
+    fn requires_a_clear_yes() {
         for answer in ["y\n", " YES ", "j", "Ja\n"] {
             assert!(is_yes(answer), "{answer}");
         }

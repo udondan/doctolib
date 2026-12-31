@@ -1,10 +1,10 @@
-//! The age of a patient, and which ages a kind of appointment is for.
+//! Patient ages and the age limits of appointment types.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The age of a patient in months. Somebody of 6 years can be 72 to 83 months
-/// old.
+/// A patient's age as a range of months. A six-year-old is between 72 and 83
+/// months old.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Age {
     from: u32,
@@ -12,7 +12,7 @@ pub struct Age {
 }
 
 impl Age {
-    /// Reads an age in years, like `6`, or in months, like `18m`.
+    /// Parses an age in years (`6`) or months (`18m`).
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let digits = text.trim_end_matches(|c: char| !c.is_ascii_digit());
@@ -30,7 +30,7 @@ impl Age {
         }
     }
 
-    /// The age in words, like `6 years` or `18 months`.
+    /// The age in words, e.g. `6 years` or `18 months`.
     pub fn text(self) -> String {
         if self.from == self.to {
             counted(self.from, "month")
@@ -40,33 +40,34 @@ impl Age {
     }
 }
 
-/// A number with its unit, like `1 year` or `2 years`.
+/// Formats a number with its unit, e.g. `1 year` or `2 years`.
 pub fn counted(number: u32, unit: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
     format!("{number} {unit}{plural}")
 }
 
-/// Ages that a practice wants for a kind of appointment in some calendars.
+/// Age limit that applies to an appointment type in some calendars.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct AgeLimit {
-    /// `public` or `private`, if it is only for patients with this insurance.
+    /// `public` or `private` if the limit only applies to that insurance.
     pub insurance: Option<String>,
     pub agenda_ids: Vec<u64>,
-    /// The youngest age in months.
+    /// Minimum age in months.
     pub from_months: Option<u32>,
-    /// The oldest age in months. 227 is the last month before the 19th
+    /// Maximum age in months. 227 is the last month before a patient's 19th
     /// birthday.
     pub to_months: Option<u32>,
 }
 
 impl AgeLimit {
-    /// Whether somebody of this age cannot book, for sure.
+    /// Returns true only if a patient of this age definitely can't book.
     pub(crate) fn excludes(&self, age: Age) -> bool {
         self.from_months.is_some_and(|from| age.to < from)
             || self.to_months.is_some_and(|to| age.from > to)
     }
 
-    /// Reads who is refused, like `gt` 18 `years`: everybody older than 18.
+    /// Parses a rule that says who is refused: `gt` 18 `years` refuses
+    /// everyone older than 18.
     pub(crate) fn read(
         insurance: Option<String>,
         agenda_ids: Vec<u64>,
@@ -80,7 +81,7 @@ impl AgeLimit {
         let months = if years { rule.age * 12 } else { rule.age };
         let (from_months, to_months) = match rule.operator.as_str() {
             "lt" => (Some(months), None),
-            // The whole year still counts.
+            // Patients qualify until the end of that year.
             "gt" => (None, Some(if years { months + 11 } else { months })),
             _ => return None,
         };
@@ -93,7 +94,7 @@ impl AgeLimit {
     }
 }
 
-/// The age that a practice refuses, as Doctolib says it.
+/// An age that a practice refuses, in Doctolib's format.
 #[derive(Deserialize)]
 pub(crate) struct Refused {
     operator: String,
@@ -122,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn knows_who_is_refused() {
+    fn applies_age_limits() {
         let limit = |operator: &str, age, unit: &str| {
             let rule = Refused {
                 operator: operator.to_owned(),
@@ -133,13 +134,14 @@ mod tests {
         };
         let refused =
             |limit: Option<AgeLimit>, age: &str| limit.unwrap().excludes(Age::parse(age).unwrap());
-        // Older than 17 years, which is from the 18th birthday on.
+        // Refuses patients over 17, i.e. from their 18th birthday.
         assert!(!refused(limit("gt", 17, "years"), "17"));
         assert!(refused(limit("gt", 17, "years"), "18"));
-        // Younger than 35 years.
+        // Refuses patients under 35.
         assert!(refused(limit("lt", 35, "years"), "34"));
         assert!(!refused(limit("lt", 35, "years"), "35"));
-        // Older than 8 months. Not every baby in its first year is.
+        // Refuses babies over 8 months, which rules out only part of the first
+        // year.
         assert!(!refused(limit("gt", 8, "months"), "8m"));
         assert!(refused(limit("gt", 8, "months"), "9m"));
         assert!(!refused(limit("gt", 8, "months"), "0"));

@@ -1,16 +1,16 @@
-//! The practitioners and practices that the user does not want to see, and
-//! `doctolib block` and `doctolib unblock`, which change the list.
+//! The user's blocklist, and the `doctolib block` and `doctolib unblock`
+//! commands that edit it.
 //!
 //! ```toml
 //! [[blocked]]
 //! url = "https://www.doctolib.de/zahnmedizin/musterstadt/erika-muster"
 //! name = "Dr. Erika Muster"
-//! note = "only for self-payers"
+//! note = "private patients only"
 //! ```
 //!
-//! The file is in the directory of the settings and never leaves the computer.
-//! `DOCTOLIB_CONFIG` does not move it, since that can be a file that cannot be
-//! written, like one mounted into a container.
+//! The file sits next to the settings and never leaves the computer.
+//! `DOCTOLIB_CONFIG` doesn't affect its location, because that may point to a
+//! read-only file, e.g. one mounted into a container.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -27,10 +27,10 @@ use crate::settings;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
-    /// The page on Doctolib. It counts for all practices of the profile.
+    /// Doctolib profile page. Applies to all practices of the profile.
     pub(crate) url: String,
     pub(crate) name: String,
-    /// Why it is blocked.
+    /// Why the user blocked it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) note: Option<String>,
 }
@@ -48,21 +48,21 @@ fn path() -> anyhow::Result<PathBuf> {
 }
 
 impl Blocklist {
-    /// The list, empty without a file.
+    /// Loads the list. Empty if the file doesn't exist.
     pub(crate) fn load() -> anyhow::Result<Self> {
         let path = path()?;
         let text = match fs::read_to_string(&path) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            text => text.with_context(|| format!("cannot read {}", path.display()))?,
+            text => text.with_context(|| format!("can't read {}", path.display()))?,
         };
-        toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
+        toml::from_str(&text).with_context(|| format!("{} is invalid", path.display()))
     }
 
     fn store(&self) -> anyhow::Result<()> {
         settings::replace(&path()?, &toml::to_string(self)?)
     }
 
-    /// The profiles that a search in `country` leaves out.
+    /// Slugs of the profiles to exclude from searches in `country`.
     pub(crate) fn slugs(&self, country: Country) -> Vec<String> {
         let here = |entry: &&Entry| Country::of_url(&entry.url).is_none_or(|own| own == country);
         let entries = self.blocked.iter().filter(here);
@@ -71,7 +71,7 @@ impl Blocklist {
             .collect()
     }
 
-    /// The entry for a profile with this address.
+    /// Finds the entry for a profile URL.
     fn position(&self, url: &str) -> Option<usize> {
         let wanted = (profile_slug(url)?, Country::of_url(url));
         let is = |entry: &Entry| {
@@ -82,7 +82,7 @@ impl Blocklist {
         self.blocked.iter().position(is)
     }
 
-    /// Says that a profile is blocked, for those who ask for it anyway.
+    /// A note for users who access a blocked profile directly.
     pub(crate) fn note(&self, url: &str) -> Option<String> {
         let entry = &self.blocked[self.position(url)?];
         let why = entry.note.as_ref();
@@ -91,14 +91,14 @@ impl Blocklist {
     }
 }
 
-/// [`Blocklist::note`] of the stored list. One that cannot be read stops
-/// nothing that works without it.
+/// [`Blocklist::note`] for the saved list. Ignores an unreadable list, since
+/// the command works without it.
 pub(crate) fn note(url: &str) -> Option<String> {
     Blocklist::load().ok()?.note(url)
 }
 
-/// Blocks a profile, or changes its note. Reads the profile, so that only
-/// what exists gets on the list.
+/// Blocks a profile or updates its note. Loads the profile first, so that only
+/// existing profiles end up on the list.
 pub(crate) async fn block(
     client: &Client,
     url: &str,
@@ -120,10 +120,10 @@ pub(crate) async fn block(
     Ok(entry)
 }
 
-/// Takes a profile off the list.
+/// Removes a profile from the list.
 pub(crate) fn unblock(url: &str) -> anyhow::Result<Entry> {
     let mut list = Blocklist::load()?;
-    let missing = || Error::NotFound(format!("{url:?} is not on your blocklist"));
+    let missing = || Error::NotFound(format!("{url:?} isn't on your blocklist"));
     let entry = list.blocked.remove(list.position(url).ok_or_else(missing)?);
     list.store()?;
     Ok(entry)
@@ -134,7 +134,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_a_profile_by_its_address() {
+    fn finds_a_profile_by_url() {
         let entry = |url: &str, note: Option<&str>| Entry {
             url: url.to_owned(),
             name: "Dr. Erika Muster".to_owned(),

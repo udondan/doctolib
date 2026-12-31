@@ -1,7 +1,7 @@
-//! Runs the built binary against a server on loopback.
+//! Runs the built binary against a local server.
 //!
-//! Every test has its own state through `XDG_STATE_HOME`. Windows takes the
-//! directory from the system instead, so the tests do not run there.
+//! `XDG_STATE_HOME` gives each test its own state. Windows ignores it, so
+//! these tests don't run there.
 #![cfg(not(windows))]
 
 mod support;
@@ -25,13 +25,13 @@ fn command(state: &Path, url: &str, args: &[&str]) -> Command {
     command
         .args(args)
         .env_remove("COMPLETE")
-        // No profiles of browsers either.
+        // Keep it away from real browser profiles, too.
         .env("HOME", state)
         .env("XDG_STATE_HOME", state)
         .env("XDG_CONFIG_HOME", state.join("config"))
         .env("DOCTOLIB_BASE_URL", url)
         .env("DOCTOLIB_GEOCODER_URL", url)
-        // Tests never touch the keychain of the machine.
+        // Tests must never touch the machine's keychain.
         .env("DOCTOLIB_NO_KEYCHAIN", "1");
     command
 }
@@ -44,14 +44,14 @@ fn offline(args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// Runs the binary while the server of the test answers.
+/// Runs the binary while the test's server keeps responding.
 async fn run(mut command: Command) -> Output {
     tokio::task::spawn_blocking(move || command.output().unwrap())
         .await
         .unwrap()
 }
 
-/// A server with one answer, and the times of its requests.
+/// A server with a single response, which records the time of each request.
 async fn serve(status: StatusCode, body: Value) -> (String, Arc<Mutex<Vec<Instant>>>) {
     let times = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&times);
@@ -127,7 +127,7 @@ fn keeps_settings() {
         "{shown}"
     );
 
-    // Germany has insurances, and the option for the country wins.
+    // Germany has insurance types, and the country option takes precedence.
     let slots = ["--country", "de", "slots", "/x/erika-muster"];
     let (_, error) = doctolib(&slots);
     let note = "from your settings: insurance private\n";
@@ -140,15 +140,16 @@ fn keeps_settings() {
     assert!(error.starts_with("error: "), "{error}");
     for gender in ["female", "male"] {
         let (_, error) = doctolib(&["earliest", "dentiste", "--gender", gender]);
-        assert!(error.contains("no place given"), "{error}");
+        assert!(error.contains("no location specified"), "{error}");
     }
 
-    // A broken file can still be found, and nothing ignores it.
+    // Commands report a broken file instead of ignoring it, and its path can
+    // still be printed.
     std::fs::write(&file, "country = 'at'").unwrap();
     assert_eq!(doctolib(&["config", "path"]).0, path);
-    for args in [&["config"][..], &["-o", "text", "keywords", "x"]] {
+    for args in [&["config"][..], &["-o", "text", "lookup", "x"]] {
         let (_, error) = doctolib(args);
-        assert!(error.contains("is not a valid configuration"), "{error}");
+        assert!(error.contains("is not a valid settings file"), "{error}");
     }
 }
 
@@ -157,9 +158,9 @@ fn reports_a_log_it_cannot_write() {
     let state = tempfile::tempdir().unwrap();
     for (level, message) in [
         ("doctolib=loud", "error: invalid DOCTOLIB_LOG"),
-        ("debug", "error: cannot open the log file"),
+        ("debug", "error: can't open the log file"),
     ] {
-        let args = ["-o", "text", "keywords", "x"];
+        let args = ["-o", "text", "lookup", "x"];
         let output = command(state.path(), "http://127.0.0.1:1", &args)
             .env("DOCTOLIB_LOG", level)
             .env("DOCTOLIB_LOG_FILE", state.path().join("missing/log"))
@@ -172,7 +173,7 @@ fn reports_a_log_it_cannot_write() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn processes_share_the_limit() {
+async fn processes_share_the_rate_limit() {
     let state = tempfile::tempdir().unwrap();
     let (url, times) = serve(StatusCode::OK, dentist()).await;
     let file = state.path().join("doctolib.log");
@@ -182,18 +183,18 @@ async fn processes_share_the_limit() {
         run(command)
     };
     let (json, text) = tokio::join!(
-        start(&["keywords", "Geheim"]),
-        start(&["-vv", "-o", "text", "keywords", "Geheim"])
+        start(&["lookup", "Geheim"]),
+        start(&["-vv", "-o", "text", "lookup", "Geheim"])
     );
     let found: Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(found["keywords"][0]["slug"], "zahnmedizin");
+    assert_eq!(found["specialties"][0]["slug"], "zahnmedizin");
     assert_eq!(text.stdout, b"zahnmedizin  Zahnarzt\n");
     let log = String::from_utf8(text.stderr).unwrap();
     assert!(
         log.contains("autocomplete") && !log.contains("Geheim"),
         "{log}"
     );
-    // Both logs have times of their own.
+    // The two logs have different timestamps.
     let file = std::fs::read_to_string(file).unwrap();
     assert!(file.contains("autocomplete"), "{file}");
     let times = times.lock().unwrap();
@@ -202,11 +203,11 @@ async fn processes_share_the_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refusal_stops_the_next_process() {
+async fn a_refusal_blocks_other_processes() {
     let state = tempfile::tempdir().unwrap();
     let (url, times) = serve(StatusCode::FORBIDDEN, json!({})).await;
     for _ in 0..2 {
-        let output = run(command(state.path(), &url, &["keywords", "x"])).await;
+        let output = run(command(state.path(), &url, &["lookup", "x"])).await;
         assert_eq!(output.status.code(), Some(1));
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["status"], "blocked");
@@ -215,7 +216,7 @@ async fn a_refusal_stops_the_next_process() {
     assert_eq!(times.lock().unwrap().len(), 1);
 }
 
-/// Runs a command as text against one answer for every request.
+/// Runs a command in text mode with the same response for every request.
 async fn text(answer: Value, args: &[&str]) -> String {
     let state = tempfile::tempdir().unwrap();
     let (url, _) = serve(StatusCode::OK, answer).await;
@@ -230,7 +231,7 @@ async fn text(answer: Value, args: &[&str]) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn searches_and_shows_profiles() {
-    // Every request gets the answer of a search, which has no place.
+    // Every request returns a search result, which contains no location.
     let args = ["search", "zahnmedizin", "Musterstadt", "--language", "en"];
     let printed = text(dentist(), &args).await;
     assert!(
@@ -250,7 +251,7 @@ async fn searches_and_shows_profiles() {
     });
     let (url, _) = serve(StatusCode::OK, answer).await;
     let args = ["-o", "text", "search", "Zahnarzt", "Musterstadt"];
-    let args = [&args[..], &["--no-block"]].concat();
+    let args = [&args[..], &["--include-blocked"]].concat();
     let output = run(command(state.path(), &url, &args)).await;
     assert_eq!(output.stdout, b"Zahnarzt, Musterstadt: 0 results, page 1\n");
     let args = [
@@ -280,8 +281,8 @@ async fn searches_and_shows_profiles() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn lists_free_times() {
-    // One answer that is a profile and free times at once.
+async fn lists_available_slots() {
+    // A single response that works as both a profile and a list of slots.
     let answer = json!({
         "data": {
             "profile": { "name_with_title": "Dr. Erika Muster" }, "places": [],
@@ -305,7 +306,7 @@ async fn lists_free_times() {
             "{printed}"
         );
     }
-    // It is a Wednesday.
+    // That's a Wednesday.
     let args = ["slots", "/x/erika-muster", "--from", "2027-01-20"];
     let hours = ["--weekday", "wed,do", "--after", "9"];
     let printed = text(answer.clone(), &[&args[..], &hours].concat()).await;
@@ -316,7 +317,7 @@ async fn lists_free_times() {
         &[&args[..], &hours[2..], &["--weekday", "fri"]].concat(),
     )
     .await;
-    assert!(printed.contains("no free appointments"), "{printed}");
+    assert!(printed.contains("nothing available"), "{printed}");
     for wrong in [["--after", "noon"], ["--weekday", "x"], ["--age", "x"]] {
         let output = offline(&[&args[..], &wrong].concat());
         assert_eq!(output.status.code(), Some(2), "{wrong:?}");
@@ -324,7 +325,7 @@ async fn lists_free_times() {
 }
 
 #[test]
-fn needs_a_sign_in_for_own_appointments() {
+fn requires_a_sign_in_for_appointments() {
     for (args, status) in [
         (&["appointments"][..], "login_required"),
         (&["logout"], "keychain_error"),
@@ -353,7 +354,7 @@ async fn lists_own_appointments() {
     }] } });
     let app = axum::Router::new().fallback(move |uri: axum::http::Uri| async move {
         let mut answer = answer;
-        // More of those to come, but not of the past.
+        // There are more upcoming appointments, but no more past ones.
         answer["data"]["has_next_page"] = json!(uri.query().is_none());
         let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
         (session, axum::Json(answer))
@@ -378,7 +379,10 @@ async fn lists_own_appointments() {
         (text(output.stdout), text(output.stderr))
     };
     let (events, note) = calendar(&["-o", "ics", "appointments"]).await;
-    assert_eq!(note, "There are more appointments on the website.\n");
+    assert_eq!(
+        note,
+        "You have more upcoming appointments on the website.\n"
+    );
     let (past, note) = calendar(&["-o", "ics", "appointments", "--past"]).await;
     assert!(past.contains("DTSTART:20200121T123000Z\r\n"), "{past}");
     assert_eq!(note, "");
@@ -390,16 +394,16 @@ async fn lists_own_appointments() {
     ] {
         assert!(events.contains(&format!("{line}\r\n")), "{events}");
     }
-    let (events, _) = calendar(&["-o", "ics", "appointments", "--discreet"]).await;
+    let (events, _) = calendar(&["-o", "ics", "appointments", "--times-only"]).await;
     assert!(
         events.contains("SUMMARY:Appointment") && !events.contains("Muster"),
         "{events}"
     );
-    let (_, error) = calendar(&["appointments", "--discreet"]).await;
-    assert!(error.contains("with -o ics"), "{error}");
+    let (_, error) = calendar(&["appointments", "--times-only"]).await;
+    assert!(error.contains("requires -o ics"), "{error}");
     let (_, error) = calendar(&["-o", "ics", "cancel", "8", "--yes"]).await;
     assert!(
-        error.contains("only for `appointments` and `book`"),
+        error.contains("only available for `appointments` and `book`"),
         "{error}"
     );
     let output = run(command).await;
@@ -416,7 +420,7 @@ async fn lists_own_appointments() {
 }
 
 #[test]
-fn takes_over_the_sign_in_of_firefox() {
+fn uses_the_firefox_session() {
     let state = tempfile::tempdir().unwrap();
     let profile = state.path().join(".mozilla/firefox/x.default");
     std::fs::create_dir_all(&profile).unwrap();
@@ -430,7 +434,8 @@ fn takes_over_the_sign_in_of_firefox() {
     let output = command(state.path(), "http://127.0.0.1:1", &args)
         .output()
         .unwrap();
-    // The cookie was found; storing it needs a keychain, which tests lack.
+    // The cookie was found, but saving it requires a keychain, which tests
+    // don't have.
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["status"], "keychain_error");
 }
@@ -451,26 +456,26 @@ async fn reads_other_countries() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let args = ["--country", "it", "keywords", "dentista"];
+    let args = ["--country", "it", "lookup", "dentista"];
     assert!(
         run(command(state.path(), &url, &args))
             .await
             .status
             .success()
     );
-    // The address names its country. It is not that of the test server.
+    // The URL determines the country, which isn't the test server's.
     let args = ["profile", "https://www.doctolib.fr/x/erika-muster"];
     let output = run(command(state.path(), &url, &args)).await;
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["status"], "invalid_input");
     assert_eq!(*languages.lock().unwrap(), ["it"]);
     assert_eq!(
-        offline(&["--country", "at", "keywords", "x"]).status.code(),
+        offline(&["--country", "at", "lookup", "x"]).status.code(),
         Some(2)
     );
 }
 
-/// Runs a command with a sign-in, and answers its question, or interrupts it.
+/// Runs a command with a sign-in and answers its prompt or interrupts it.
 async fn answered(url: &str, args: &[&str], answer: Option<&str>) -> Output {
     let state = tempfile::tempdir().unwrap();
     let mut command = command(state.path(), url, args);
@@ -491,7 +496,7 @@ async fn answered(url: &str, args: &[&str], answer: Option<&str>) -> Output {
         if let Some(answer) = answer {
             stdin.write_all(answer.as_bytes()).unwrap();
         } else {
-            // It listens for the signal right after the question.
+            // The signal handler is installed right after the prompt.
             std::thread::sleep(Duration::from_millis(500));
             let id = child.id().to_string();
             Command::new("kill").args(["-INT", &id]).status().unwrap();
@@ -524,7 +529,7 @@ async fn keeps_a_blocklist() {
     assert_eq!(empty, "Your blocklist is empty.\n");
     let (done, _) = doctolib(&["block", page]).await;
     assert_eq!(done, "Blocked: Praxis Muster\n");
-    // Again, for the note.
+    // Block it again to add a note.
     doctolib(&["block", page, "--note", "Botox"]).await;
     let (list, _) = doctolib(&["block"]).await;
     let expected = format!("Praxis Muster\n  {url}/x/praxis-muster\n  note: Botox\n");
@@ -535,11 +540,11 @@ async fn keeps_a_blocklist() {
     let (done, _) = doctolib(&["unblock", "praxis-muster"]).await;
     assert_eq!(done, "Unblocked: Praxis Muster\n");
     let (_, error) = doctolib(&["unblock", page]).await;
-    assert!(error.contains("is not on your blocklist"), "{error}");
+    assert!(error.contains("isn't on your blocklist"), "{error}");
     let file = state.path().join("config/doctolib/blocklist.toml");
     std::fs::write(&file, "nonsense").unwrap();
     let (_, error) = doctolib(&["block"]).await;
-    assert!(error.contains("is not valid"), "{error}");
+    assert!(error.contains("is invalid"), "{error}");
     let (shown, _) = doctolib(&["profile", page]).await;
     assert!(shown.starts_with("Praxis Muster\n"), "{shown}");
 }
@@ -572,20 +577,20 @@ async fn lists_and_saves_documents() {
     let file = home.path().join("files").join(name);
     assert_eq!(std::fs::read(&file).unwrap(), b"%PDF-1.7");
     let (again, _) = doctolib(&["download", "--unread", "--to", to]).await;
-    assert_eq!(again, format!("Already there: {to}/{name}\n"));
+    assert_eq!(again, format!("Already exists: {to}/{name}\n"));
     let (none, _) = doctolib(&["download", "--kind", "invoice", "--to", to]).await;
     assert_eq!(none, "No documents.\n");
     let (_, error) = doctolib(&["download"]).await;
-    assert!(error.contains("name the documents to save"), "{error}");
+    assert!(error.contains("specify document IDs"), "{error}");
     let (_, error) = doctolib(&["download", "--all", "--to", to]).await;
-    assert!(error.contains("the document has no file"), "{error}");
+    assert!(error.contains("this document has no file"), "{error}");
     let file = file.to_str().unwrap();
     let (_, error) = doctolib(&["download", "--all", "--to", file]).await;
-    assert!(error.contains("cannot write"), "{error}");
+    assert!(error.contains("can't write"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn prints_only_what_is_new() {
+async fn prints_only_new_appointments() {
     let (url, _) = practice(false, false).await;
     let state = tempfile::tempdir().unwrap();
     let doctolib = async |url: &str, args: &[&str]| {
@@ -598,14 +603,7 @@ async fn prints_only_what_is_new() {
     let title = "Praxis Muster, Kontrolle";
     let none = ("No saved searches.\n".to_owned(), String::new());
     assert_eq!(doctolib(&url, &[]).await, none);
-    let args = [
-        "add",
-        page,
-        "--reason",
-        "Kontrolle",
-        "--until",
-        "2099-12-31",
-    ];
+    let args = ["add", page, "--type", "Kontrolle", "--until", "2099-12-31"];
     let (saved, error) = doctolib(&url, &args).await;
     assert_eq!(saved, format!("Saved as 1: {title}\n"), "{error}");
     let (list, _) = doctolib(&url, &["list"]).await;
@@ -614,7 +612,7 @@ async fn prints_only_what_is_new() {
     let (new, _) = doctolib(&url, &["check"]).await;
     let expected = format!("1  {title}: 1 new\n  2099-01-20 09:00  {title}\n    {url}{page}\n");
     assert_eq!(new, expected);
-    // Nothing at all, so that cron sends no mail.
+    // No output at all, so that cron doesn't send an email.
     let nothing = (String::new(), String::new());
     assert_eq!(doctolib(&url, &["check", "1"]).await, nothing);
     let (failed, error) = doctolib("http://127.0.0.1:1", &["check"]).await;
@@ -622,24 +620,24 @@ async fn prints_only_what_is_new() {
         failed.starts_with(&format!("1  {title}: Doctolib is unavailable")),
         "{failed}"
     );
-    assert!(error.contains("not every saved search"), "{error}");
+    assert!(error.contains("some saved searches"), "{error}");
 
     let (removed, _) = doctolib(&url, &["remove", "1"]).await;
-    assert_eq!(removed, format!("Removed 1: {title}\n"));
+    assert_eq!(removed, format!("Deleted 1: {title}\n"));
     for args in [&["remove", "1"][..], &["check", "1"]] {
         let (_, error) = doctolib(&url, args).await;
         assert!(error.contains("there is no saved search 1"), "{error}");
     }
     let (_, error) = doctolib(&url, &["add", page, "Musterstadt"]).await;
-    assert!(error.contains("a profile takes no place"), "{error}");
+    assert!(error.contains("leave out the location"), "{error}");
     let file = state.path().join("doctolib/watches.json");
     std::fs::write(file, "nonsense").unwrap();
     let (_, error) = doctolib(&url, &[]).await;
-    assert!(error.contains("is not valid"), "{error}");
+    assert!(error.contains("is invalid"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn books_only_after_a_yes() {
+async fn books_only_after_confirmation() {
     let no = async {
         let (url, state) = practice(false, false).await;
         let output = answered(&url, &BOOK, Some("n\n")).await;
@@ -691,7 +689,7 @@ async fn books_only_after_a_yes() {
         assert!(text.starts_with("Canceled: 2099-01-20 09:00"), "{text}");
         assert_eq!(*state.lock().unwrap(), (1, false, false));
     };
-    // It ends also if the reservation cannot be given back.
+    // Exits even if the reservation can't be released.
     let stuck = async {
         let (url, state) = practice(true, false).await;
         let output = answered(&url, &BOOK, None).await;
@@ -700,7 +698,7 @@ async fn books_only_after_a_yes() {
         assert!(text.contains("still be reserved"), "{text}");
         assert_eq!(*state.lock().unwrap(), (0, true, false));
     };
-    // Also before the question, while the appointment is held already.
+    // Also works before the prompt, while the slot is already reserved.
     let early = async {
         let (url, state) = practice(false, false).await;
         let home = tempfile::tempdir().unwrap();
@@ -720,7 +718,7 @@ async fn books_only_after_a_yes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn warns_before_a_late_cancellation() {
+async fn warns_about_late_cancellations() {
     let soon = jiff::Timestamp::now() + Duration::from_hours(3);
     let own = json!({ "id": 7, "start_date": soon.to_string() });
     let session = [("set-cookie", "_doctolib_idp_access_token=x; Path=/")];
@@ -735,7 +733,7 @@ async fn warns_before_a_late_cancellation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn asks_for_an_address_that_the_practice_wants() {
+async fn asks_for_a_required_address() {
     let book = async |input: &str, more: &[&str]| {
         let (url, state) = practice(false, true).await;
         let home = tempfile::tempdir().unwrap();

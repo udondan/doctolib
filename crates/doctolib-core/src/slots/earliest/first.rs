@@ -1,4 +1,4 @@
-//! The first free time in some calendars.
+//! Finds the first available slot in a set of calendars.
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -6,17 +6,16 @@ use jiff::civil::Date;
 use super::super::{Calendars, Day, Free, MIN_DAYS, WINDOW, day_of, instant};
 use crate::{Client, Error, Hours};
 
-/// The days on which to look for a first appointment. The last one matters only
-/// for hours.
+/// The search period. The last day only matters when filtering by hours.
 pub(super) struct Look {
     pub(super) from: Date,
     pub(super) until: Date,
-    /// When the time that the user gave ends.
+    /// Deadline from the user's query.
     pub(super) end: Option<Timestamp>,
 }
 
 impl Client {
-    /// The first free time in some calendars.
+    /// Finds the first available slot in these calendars.
     pub(super) async fn first(
         &self,
         calendars: &Calendars<'_>,
@@ -28,7 +27,7 @@ impl Client {
             substitute: None,
             request: false,
         };
-        // The next one can be long after the end.
+        // The next slot may be long after the deadline.
         let late = |time: &str| {
             let end = look.end;
             end.is_some_and(|end| instant(time).is_ok_and(|time| time > end))
@@ -38,17 +37,19 @@ impl Client {
             let free = answer.availabilities.into_iter().flat_map(Day::free);
             let (requests, mut slots): (Vec<_>, Vec<_>) = free.partition(|free| free.request);
             let first = slots.drain(..).next();
-            // What can be booked goes before what can only be requested.
+            // Prefer slots that can be booked over those that must be
+            // requested.
             let first = first.or_else(|| answer.next_slot.map(later));
             let first = first.filter(|free| !late(&free.time));
             let first = first.or_else(|| requests.into_iter().next());
-            // There can be a request after these days, which nothing names.
+            // There may be a slot on request later on, which Doctolib doesn't
+            // mention here.
             if first.is_some() || !calendars.on_request {
                 return Ok(first);
             }
         }
         let mut start = look.from;
-        // Shown only if nothing can be booked until the end.
+        // Only used if nothing can be booked within the whole period.
         let mut requested = None;
         while start < look.until {
             let left = start.until(look.until).map_or(0, |left| left.get_days());
@@ -57,7 +58,7 @@ impl Client {
             let window = self.windows(calendars, start, days).await?;
             let (empty, next) = (window.free.is_empty(), window.next);
             let found = window.free.into_iter().chain(next.clone().map(later));
-            // The next one can be after the last day.
+            // The next slot may be past the last day.
             let soon = |time: &str| day_of(time).is_none_or(|day| day < look.until);
             let soon = |time: &str| soon(time) && !late(time);
             let fits = |free: &Free| hours.fit(&free.time) && soon(&free.time);
@@ -67,7 +68,7 @@ impl Client {
                 return Ok(Some(free));
             }
             requested = requested.or_else(|| requests.into_iter().next());
-            // The days until the next time are empty.
+            // There is nothing before the next slot, so skip ahead.
             let day = next
                 .as_deref()
                 .and_then(day_of)

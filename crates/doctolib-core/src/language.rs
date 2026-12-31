@@ -1,10 +1,10 @@
-//! The codes of languages.
+//! Language codes.
 //!
-//! Doctolib names some languages by a country, like `gb` for English, and
-//! finds nothing for the usual code. The client uses the usual codes (ISO
-//! 639-1) and translates them.
+//! Doctolib uses country codes for some languages, such as `gb` for English,
+//! and finds nothing for the standard code. The client uses ISO 639-1 codes
+//! and translates them.
 
-/// The usual code, and the one of Doctolib where it differs.
+/// ISO code and Doctolib's code, where they differ.
 const CODES: [(&str, &str); 16] = [
     ("az", "aze"),
     ("cs", "cz"),
@@ -24,14 +24,14 @@ const CODES: [(&str, &str); 16] = [
     ("zh", "cn"),
 ];
 
-/// The code of Doctolib for a usual one.
+/// Converts an ISO code to Doctolib's.
 pub(crate) fn to_doctolib(code: &str) -> String {
     let code = code.trim().to_lowercase();
     let known = CODES.iter().find(|(usual, _)| *usual == code);
     known.map_or(code, |(_, theirs)| (*theirs).to_owned())
 }
 
-/// The usual code for one of Doctolib.
+/// Converts a Doctolib code to ISO.
 pub(crate) fn from_doctolib(code: String) -> String {
     let known = CODES.iter().find(|(_, theirs)| *theirs == code);
     known.map_or(code, |(usual, _)| (*usual).to_owned())
@@ -42,7 +42,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn translates_the_codes_that_differ() {
+    fn translates_differing_codes() {
         assert_eq!(to_doctolib(" EN "), "gb");
         assert_eq!(to_doctolib("tr"), "tr");
         assert_eq!(from_doctolib("gb".to_owned()), "en");

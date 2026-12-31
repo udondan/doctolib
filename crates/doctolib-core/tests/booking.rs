@@ -1,5 +1,5 @@
-//! Booking and cancelling, against a server that behaves like Doctolib as far
-//! as its website shows, with people and practices made up.
+//! Booking and cancellation tests against a fake server that mimics what
+//! Doctolib's website does. All people and practices are made up.
 
 mod common;
 
@@ -15,54 +15,55 @@ use serde_json::{Value, json};
 
 const TIME: &str = "2099-01-20T09:00:00.000+01:00";
 
-/// What the server does differently from a booking that works.
+/// How the server deviates from a successful booking.
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Fine,
-    /// The time is gone.
+    /// The slot is gone.
     Taken,
-    /// Doctolib refuses the reservation or the confirmation.
+    /// Doctolib rejects the reservation or the confirmation.
     Refused,
     RefusedAtTheEnd,
     Blocked,
     /// The practice asks for something.
     Question,
     Condition,
-    /// Doctolib picks another person.
+    /// Doctolib selects a different person.
     Swapped,
-    /// The answer to the confirmation gets lost, after or before booking.
+    /// The response to the confirmation is lost, after or before booking.
     Lost,
     LostBefore,
-    /// Doctolib wants another step, or says it is done and shows nothing.
+    /// Doctolib asks for another step, or claims success but lists nothing.
     Step,
     Hidden,
-    /// The list of appointments fails after the confirmation.
+    /// Listing appointments fails after the confirmation.
     Silent,
-    /// The draft cannot be discarded.
+    /// The draft can't be discarded.
     Stuck,
-    /// Nobody knows whether there is a draft: an error, or a page.
+    /// It's unclear whether a draft exists: the server returns an error or a
+    /// page.
     Unsure,
     Page,
-    /// Doctolib refuses a cancellation, or says that it worked and shows the
-    /// appointment still.
+    /// Doctolib rejects the cancellation, or claims success but still lists
+    /// the appointment.
     Kept,
     Lasting,
-    /// The answer to it gets lost, and the list is not whole.
+    /// The response is lost and the list is incomplete.
     Partial,
-    /// The form needs the website, and the draft cannot be discarded.
+    /// The form requires the website and the draft can't be discarded.
     StuckQuestion,
-    /// The confirmation has no usable answer, and nothing appears.
+    /// The confirmation returns nothing useful and no appointment appears.
     Empty,
-    /// Two practices, with different times, or with the same.
+    /// Two practices with different slots, or with the same one.
     TwoPlaces,
     SameTime,
-    /// The appointment is only for public insurance.
+    /// The appointment only accepts public insurance.
     PublicOnly,
-    /// Two people have an appointment at the same time.
+    /// Two people have appointments at the same time.
     Twice,
-    /// The session ends.
+    /// The session expires.
     Expired,
-    /// A draft of the user is open already.
+    /// The user already has an open draft.
     Open,
 }
 
@@ -71,7 +72,7 @@ struct State {
     draft: bool,
     booked: bool,
     confirmed: usize,
-    /// The number in the token that the next change needs.
+    /// Counter in the token that the next change must send.
     token: usize,
 }
 
@@ -101,7 +102,7 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
             )
                 .into_response()
         }
-        // The token can come with a page, too.
+        // Tokens may also come from a page.
         "/account/appointments" if case == Case::Kept => (header, Html("")).into_response(),
         "/account/appointments" => {
             let token = state.token;
@@ -172,7 +173,7 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
         "/availabilities.json"
             if case == Case::TwoPlaces && parts.uri.query().unwrap().contains("practice_ids=4") =>
         {
-            // The other practice has this one free.
+            // The other practice offers this slot.
             Json(json!({ "availabilities": [{
                 "slots": ["2099-01-20T11:00:00.000+01:00"], "appointment_request_slots": [TIME],
             }] }))
@@ -183,7 +184,7 @@ fn answer(case: Case, state: &mut State, parts: &Parts, body: &str) -> Response 
     }
 }
 
-/// Two free times, one of them with a substitute, and one on request.
+/// Two available slots, one covered by a substitute, plus one on request.
 fn free_times() -> Response {
     Json(json!({ "availabilities": [{
         "slots": [TIME, "2099-01-20T10:00:00.000+01:00"],
@@ -302,8 +303,8 @@ impl Doctolib {
         Account::new(&self.server.client(), &self.server.config, login).unwrap()
     }
 
-    /// Whether a draft is left, whether it is booked, and how often it was
-    /// confirmed.
+    /// Whether a draft is left, whether it was booked, and the number of
+    /// confirmations.
     fn state(&self) -> (bool, bool, usize) {
         let state = self.state.lock().unwrap();
         (state.draft, state.booked, state.confirmed)
@@ -324,8 +325,15 @@ async fn books_an_appointment() {
     let doctolib = Doctolib::start(Case::Fine).await;
     let (client, account) = (doctolib.server.client(), doctolib.account());
     let people = account.people().await.unwrap().people;
-    assert_eq!((&*people[0].name, people[0].main), ("Erika Muster", true));
-    let mia = (&*people[1].name, people[1].main, people[1].insurance);
+    assert_eq!(
+        (&*people[0].name, people[0].account_holder),
+        ("Erika Muster", true)
+    );
+    let mia = (
+        &*people[1].name,
+        people[1].account_holder,
+        people[1].insurance,
+    );
     assert_eq!(mia, ("Mia Muster", false, Some(Insurance::Private)));
     assert!(people[0].age.is_none() && people[1].age.is_some());
     let reservation = account.reserve(&client, &order()).await.unwrap();
@@ -335,35 +343,35 @@ async fn books_an_appointment() {
     assert_eq!((&*plan.patient, plan.new_patient), ("Erika Muster", true));
     assert_eq!(plan.notices, ["Bitte nüchtern kommen"]);
     assert_eq!(plan.substitute.as_deref(), Some("Dr. Max Beispiel"));
-    // Nothing is booked yet.
+    // Nothing has been booked yet.
     assert_eq!(doctolib.state(), (true, false, 0));
 
     let booked = account.confirm(reservation).await.unwrap();
     assert_eq!(booked.id.as_deref(), Some("a-1"));
     assert_eq!(doctolib.state(), (false, true, 1));
 
-    // Not a second one at the same time.
+    // A second reservation at the same time is refused.
     let error = account.reserve(&client, &order()).await.unwrap_err();
     assert!(error.to_string().contains("already have"), "{error}");
 }
 
 #[tokio::test]
-async fn gives_a_reservation_back() {
+async fn releases_a_reservation() {
     let doctolib = Doctolib::start(Case::Fine).await;
     let account = doctolib.account();
     let mut order = order();
     order.person = Some("Mia".to_owned());
-    order.known = true;
+    order.existing_patient = true;
     order.insurance = None;
-    // Without the practice in the address, all of them count.
+    // Without a practice in the URL, all of them are considered.
     order.url = "/x/erika-muster".to_owned();
     let client = doctolib.server.client();
     let plan = account.reserve(&client, &order).await.unwrap().plan;
-    // Without an insurance, the one in the account counts.
+    // Without an insurance, the one in the account is used.
     assert_eq!(plan.insurance, Some(Insurance::Private));
     assert_eq!((&*plan.patient, plan.new_patient), ("Mia Muster", false));
     account.release().await.unwrap();
-    // Again does no harm.
+    // Releasing twice does no harm.
     account.release().await.unwrap();
     assert_eq!(doctolib.state(), (false, false, 0));
 }
@@ -402,7 +410,7 @@ async fn leaves_requests_to_the_website() {
 }
 
 #[tokio::test]
-async fn says_whether_it_is_booked() {
+async fn reports_whether_it_was_booked() {
     for (case, status, state) in [
         (Case::Lost, "", (false, true, 1)),
         (Case::LostBefore, "outcome_unknown", (true, false, 1)),
@@ -426,7 +434,7 @@ async fn says_whether_it_is_booked() {
 }
 
 #[tokio::test]
-async fn names_the_practice_of_the_time() {
+async fn reports_the_practice_offering_the_slot() {
     let mut order = order();
     order.url = "/x/erika-muster".to_owned();
     let doctolib = Doctolib::start(Case::TwoPlaces).await;
@@ -467,10 +475,10 @@ async fn never_confirms_another_reservation() {
     let second = account.reserve(&client, &order()).await.unwrap();
     let error = account.confirm(first).await.unwrap_err();
     assert_eq!(error.status(), "invalid_input");
-    // The newer one is still there.
+    // The newer reservation is still there.
     assert_eq!(doctolib.state(), (true, false, 0));
 
-    // Nor one of another account.
+    // A reservation from another account isn't confirmed either.
     let elsewhere = Doctolib::start(Case::Fine).await;
     let client = elsewhere.server.client();
     let foreign = elsewhere.account().reserve(&client, &order()).await;
@@ -488,7 +496,7 @@ async fn confirms_only_in_the_same_session() {
     let other = doctolib.account();
     let result = other.confirm(reservation.unwrap()).await;
     assert_eq!(result.unwrap_err().status(), "invalid_input");
-    // It leaves alone what it did not reserve.
+    // Leaves drafts alone that it didn't create.
     other.release().await.unwrap();
     assert_eq!(doctolib.state(), (true, false, 0));
 }
@@ -500,7 +508,7 @@ async fn reports_a_draft_it_cannot_discard() {
         let account = doctolib.account();
         let client = doctolib.server.client();
         account.reserve(&client, &order()).await.unwrap();
-        // It can be tried again.
+        // The user can try again.
         for _ in 0..2 {
             let error = account.release().await.unwrap_err();
             assert_eq!(error.status(), "not_released");
@@ -509,7 +517,7 @@ async fn reports_a_draft_it_cannot_discard() {
 }
 
 #[tokio::test]
-async fn says_if_a_failed_reservation_is_still_open() {
+async fn reports_whether_a_failed_reservation_is_still_open() {
     let doctolib = Doctolib::start(Case::StuckQuestion).await;
     let client = doctolib.server.client();
     let error = doctolib.account().reserve(&client, &order()).await;
@@ -523,7 +531,7 @@ async fn says_if_a_failed_reservation_is_still_open() {
 }
 
 #[tokio::test]
-async fn refuses_orders_it_cannot_book() {
+async fn rejects_orders_it_cannot_book() {
     let doctolib = Doctolib::start(Case::Fine).await;
     let (client, account) = (doctolib.server.client(), doctolib.account());
     let reserve = async |change: &dyn Fn(&mut Order)| {
@@ -552,7 +560,7 @@ async fn refuses_orders_it_cannot_book() {
 async fn cancels_an_appointment() {
     for (case, status) in [
         (Case::Fine, ""),
-        // The list tells that it worked.
+        // The list shows that it worked.
         (Case::Lost, ""),
         (Case::Kept, "not_canceled"),
         (Case::Lasting, "outcome_unknown"),
@@ -580,7 +588,8 @@ async fn cancels_an_appointment() {
     let account = doctolib.account();
     let error = account.appointment("a-2").await.unwrap_err();
     assert_eq!(error.status(), "not_found");
-    // The time is enough, as Doctolib or a person writes it.
+    // The start time is enough, in Doctolib's format or as a person would type
+    // it.
     doctolib.state.lock().unwrap().booked = true;
     for which in ["2099-01-20 08:00", " 2099-01-20T08:00:00Z", "a-1"] {
         let own = account.appointment(which).await.unwrap();

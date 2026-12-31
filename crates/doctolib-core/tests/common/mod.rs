@@ -1,4 +1,4 @@
-//! A server on loopback that stands in for Doctolib and Nominatim.
+//! A local server that stands in for Doctolib and Nominatim.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,14 +11,15 @@ use doctolib_core::{Client, Config, Country};
 
 type Received = Arc<Mutex<Vec<(Parts, String)>>>;
 
-/// The server, and what it received.
+/// The server and the requests it received.
 pub struct Server {
     pub config: Config,
     pub requests: Received,
 }
 
 impl Server {
-    /// Starts a server whose answers depend on the request and its body.
+    /// Starts a server that computes its response from the request and its
+    /// body.
     pub async fn start(
         answer: impl Fn(&Parts, &str) -> Response + Clone + Send + Sync + 'static,
     ) -> Self {

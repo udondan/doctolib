@@ -1,4 +1,4 @@
-//! What `watch` prints.
+//! Text output of `watch`.
 
 use std::io::Write;
 
@@ -25,14 +25,14 @@ pub(crate) fn saved(result: &Listed, out: &mut impl Write) -> anyhow::Result<()>
 
 pub(crate) fn removed(result: &Listed, out: &mut impl Write) -> anyhow::Result<()> {
     let (id, title) = (result.id, clean(&result.title));
-    writeln!(out, "Removed {id}: {title}")?;
+    writeln!(out, "Deleted {id}: {title}")?;
     Ok(())
 }
 
-/// The most new appointments to print of a saved search.
+/// Maximum number of new appointments to print per saved search.
 const NEWS: usize = 10;
 
-/// Nothing if there is nothing new, so that cron sends no mail.
+/// Prints nothing if there is nothing new, so that cron doesn't send an email.
 pub(crate) fn news(result: &Results, out: &mut impl Write) -> anyhow::Result<()> {
     for Checked {
         id,
@@ -47,7 +47,7 @@ pub(crate) fn news(result: &Results, out: &mut impl Write) -> anyhow::Result<()>
             writeln!(out, "{id}  {title}: {}", clean(&error.error))?;
         } else if *over {
             let how = format!("doctolib watch remove {id}");
-            writeln!(out, "{id}  {title}: its last day has passed, see `{how}`")?;
+            writeln!(out, "{id}  {title}: expired, delete it with `{how}`")?;
         } else if !new.is_empty() {
             writeln!(out, "{id}  {title}: {} new", new.len())?;
         }
@@ -55,9 +55,9 @@ pub(crate) fn news(result: &Results, out: &mut impl Write) -> anyhow::Result<()>
             let distance = found.distance.map(|km| format!("{km:.1} km"));
             let parts = [
                 Some(&*found.name),
-                found.visit_reason.as_deref(),
+                found.appointment_type.as_deref(),
                 distance.as_deref(),
-                found.request.then_some("on request"),
+                found.on_request.then_some("on request"),
             ];
             writeln!(out, "  {}  {}", minute(&found.time), join(&parts))?;
             writeln!(out, "    {}", clean(found.url.as_deref().unwrap_or("-")))?;
@@ -77,12 +77,12 @@ mod tests {
     use crate::watch::News;
 
     #[test]
-    fn prints_what_is_new() {
+    fn prints_new_appointments() {
         let found = News {
             time: "2027-01-21T13:30:00.000+01:00".into(),
             name: "Dr. Erika Muster".into(),
-            visit_reason: Some("Kontrolle".into()),
-            request: true,
+            appointment_type: Some("Kontrolle".into()),
+            on_request: true,
             address: None,
             distance: Some(3.24),
             url: Some("https://www.doctolib.de/x".into()),
@@ -103,8 +103,7 @@ mod tests {
         let start = "1  Zahnarzt: 12 new\n  2027-01-21 13:30  Dr. Erika Muster, Kontrolle, 3.2 km, on request\n    \
                      https://www.doctolib.de/x\n";
         assert!(text.starts_with(start), "{text}");
-        let end =
-            "  and 2 more\n3  Zahnarzt: its last day has passed, see `doctolib watch remove 3`\n";
+        let end = "  and 2 more\n3  Zahnarzt: expired, delete it with `doctolib watch remove 3`\n";
         assert!(text.ends_with(end), "{text}");
     }
 }

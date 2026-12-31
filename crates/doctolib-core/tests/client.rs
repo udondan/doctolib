@@ -1,4 +1,4 @@
-//! The client against a server on loopback, with answers written by hand.
+//! Client tests against a local server with handwritten responses.
 
 mod common;
 
@@ -10,26 +10,26 @@ use common::Server;
 use doctolib_core::{Client, Error};
 use serde_json::json;
 
-/// A server that gives every request the same answer.
+/// A server that answers every request the same way.
 async fn start<R: IntoResponse>(answer: impl Fn() -> R + Clone + Send + Sync + 'static) -> Server {
     Server::start(move |_, _| answer().into_response()).await
 }
 
-/// The status of the error that an answer leads to, and how many requests
-/// two calls send.
+/// Returns the error status caused by a response, and the number of requests
+/// sent by two calls.
 async fn failure<R: IntoResponse>(
     answer: impl Fn() -> R + Clone + Send + Sync + 'static,
 ) -> (&'static str, usize) {
     let server = start(answer).await;
     let client = server.client();
-    let first = client.keywords("Zahnarzt").await.unwrap_err();
-    let second = client.keywords("Zahnarzt").await.unwrap_err();
+    let first = client.lookup("Zahnarzt").await.unwrap_err();
+    let second = client.lookup("Zahnarzt").await.unwrap_err();
     assert_eq!(first.status(), second.status());
     (first.status(), server.count())
 }
 
 #[tokio::test]
-async fn finds_keywords_like_a_browser_without_cookies() {
+async fn looks_up_names_without_cookies() {
     let server = start(|| {
         let body = json!({
             "searchEntries": [{ "slug": "zahnmedizin", "name": "Zahnarzt", "id": "1", "kind": "SPECIALITY" }],
@@ -50,9 +50,9 @@ async fn finds_keywords_like_a_browser_without_cookies() {
     })
     .await;
     let client = server.client();
-    let found = client.keywords(" Zahnarzt ").await.unwrap();
-    assert_eq!(found.keywords[0].slug, "zahnmedizin");
-    assert_eq!(found.keywords[0].name, "Zahnarzt");
+    let found = client.lookup(" Zahnarzt ").await.unwrap();
+    assert_eq!(found.specialties[0].slug, "zahnmedizin");
+    assert_eq!(found.specialties[0].name, "Zahnarzt");
     let [erika, praxis] = &found.profiles[..] else {
         panic!("{found:?}")
     };
@@ -66,7 +66,7 @@ async fn finds_keywords_like_a_browser_without_cookies() {
     assert_eq!(praxis.kind.as_deref(), Some("Zahnarztpraxis"));
     assert_eq!(praxis.url, None, "links to other sites are dropped");
 
-    client.keywords("Zahnarzt").await.unwrap();
+    client.lookup("Zahnarzt").await.unwrap();
     let requests = server.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
     for (parts, body) in requests.iter() {
@@ -102,9 +102,9 @@ async fn sends_nothing_after_a_refusal() {
 }
 
 #[tokio::test]
-async fn waits_as_long_as_doctolib_says() {
+async fn respects_retry_after() {
     let server = start(|| (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "7200")])).await;
-    let error = server.client().keywords("x").await.unwrap_err();
+    let error = server.client().lookup("x").await.unwrap_err();
     let Error::Blocked { until, .. } = error else {
         panic!("{error}")
     };
@@ -129,22 +129,22 @@ async fn reports_other_errors() {
 }
 
 #[tokio::test]
-async fn reports_what_never_gets_an_answer() {
+async fn reports_timeouts() {
     let mut server = start(|| StatusCode::OK).await;
-    let error = server.client().keywords("  ").await.unwrap_err();
+    let error = server.client().lookup("  ").await.unwrap_err();
     assert_eq!(error.status(), "invalid_input");
     assert_eq!(server.count(), 0);
 
-    // Nothing accepts the connection, so there is never an answer.
+    // Nothing accepts the connection, so there is never a response.
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.config.base_url = format!("http://{}", silent.local_addr().unwrap());
     server.config.timeout = Duration::from_millis(100);
-    let error = server.client().keywords("x").await.unwrap_err();
+    let error = server.client().lookup("x").await.unwrap_err();
     assert_eq!(error.status(), "timeout");
 
     server.config.timeout = Duration::from_secs(5);
     server.config.base_url = "http://127.0.0.1:1".to_owned();
-    let error = server.client().keywords("x").await.unwrap_err();
+    let error = server.client().lookup("x").await.unwrap_err();
     assert_eq!(error.status(), "unavailable");
 
     server.config.base_url = "nonsense".to_owned();

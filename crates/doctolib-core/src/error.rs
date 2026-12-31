@@ -1,4 +1,4 @@
-//! The errors, each with a stable [`Error::status`] for scripts and agents.
+//! Errors, each with a stable [`Error::status`] for scripts and agents.
 
 use std::io;
 
@@ -9,95 +9,103 @@ use crate::model::ErrorBody;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// Input that cannot be used, found before any request.
+    /// Invalid input, detected before sending anything.
     #[error("{0}")]
     InvalidInput(String),
-    /// Nobody is signed in, or the sign-in has ended.
+    /// The user isn't signed in, or their session has expired.
     #[error(
-        "you are not signed in, or your session has expired: run `doctolib login`, or update DOCTOLIB_SESSION if you use it"
+        "you're not signed in or your session has expired: run `doctolib login`, or update \
+         DOCTOLIB_SESSION if you use it"
     )]
     LoginRequired,
-    /// The keychain of the operating system failed.
-    #[error("cannot access the keychain: {0}")]
+    /// The system keychain returned an error.
+    #[error("can't access the keychain: {0}")]
     Keychain(#[from] keyring_core::Error),
-    /// Doctolib sent a code by email, which has to be passed on.
+    /// Doctolib emailed the user a code that is needed to continue.
     #[error(
-        "{}Doctolib sent the user a code by email: pass it on with the tool doctolib_login or `doctolib login --code <code>`",
-        if *.refused { "that code was not accepted. " } else { "" }
+        "{}Doctolib emailed the user a code: pass it to the doctolib_login tool or to `doctolib \
+         login --code <code>`",
+        if *.refused { "that code was rejected. " } else { "" }
     )]
     CodeRequired { refused: bool },
-    /// A sign-in without the user did not work.
-    #[error("the sign-in failed: {0}")]
+    /// An unattended sign-in failed.
+    #[error("sign-in failed: {0}")]
     SignInFailed(String),
-    /// The user did not allow it to agents.
+    /// The user hasn't given agents permission.
     #[error("{0}")]
     NotEnabled(String),
-    /// Several kinds of appointments fit.
-    #[error("several appointment types match")]
-    AmbiguousReason { candidates: Vec<String> },
-    /// No kind of appointment fits.
-    #[error("no matching appointment type can be booked online")]
-    UnknownReason { candidates: Vec<String> },
-    /// The time cannot be booked, or not any more.
-    #[error("that time is not available")]
+    /// More than one appointment type matches.
+    #[error("more than one appointment type matches")]
+    AmbiguousType { candidates: Vec<String> },
+    /// No appointment type matches.
+    #[error("no matching appointment type is available online")]
+    UnknownType { candidates: Vec<String> },
+    /// The slot isn't available or is already taken.
+    #[error("that slot isn't available")]
     SlotTaken { candidates: Vec<String> },
-    /// Only the website can finish the booking. Nothing is booked.
+    /// The booking has to be completed on the website. Nothing was booked.
     #[error("nothing was booked: {reason}. Please book on the website: {url}")]
     NeedsWebsite { reason: String, url: String },
-    /// The practice wants the address of the patient, and the account has none.
+    /// The practice requires the patient's address, which the account doesn't
+    /// have.
     #[error(
-        "nothing was booked: the practice requires the patient's address, but your Doctolib account has none"
+        "nothing was booked: the practice requires the patient's address, but there is none in your \
+         Doctolib account"
     )]
     AddressMissing,
-    /// Doctolib still holds a reserved appointment, which ends by itself.
-    #[error("{reason}. The time slot may still be reserved: please discard it on doctolib.de")]
+    /// Doctolib may still be holding a reserved slot. It expires by itself.
+    #[error("{reason}. The slot may still be reserved: please discard it on doctolib.de")]
     NotReleased { reason: String },
-    #[error("Doctolib did not cancel the appointment: {0}")]
+    #[error("Doctolib didn't cancel the appointment: {0}")]
     NotCanceled(String),
-    /// The answer to a booking or a cancellation got lost.
+    /// The response to a booking or cancellation was lost.
     #[error(
-        "Doctolib did not confirm whether this worked: check your appointments before you try again"
+        "Doctolib didn't confirm whether this worked: check your appointments before you try again"
     )]
     OutcomeUnknown,
-    /// The service refused a request, now or earlier, so nothing is sent for
-    /// a while.
-    #[error("{service} is blocking requests: try again after {until}")]
+    /// The service refused a request, just now or recently, so nothing is sent
+    /// for a while.
+    #[error("{service} is refusing requests: try again after {until}")]
     Blocked {
         service: &'static str,
         until: Timestamp,
     },
-    /// The own limit of requests is used up, so nothing is sent.
-    #[error("limit of {max} requests per {period} to {service} reached: try again after {until}")]
+    /// Our own rate limit has been reached, so nothing is sent.
+    #[error(
+        "the limit of {max} requests per {period} to {service} has been reached: try again after \
+         {until}"
+    )]
     LimitReached {
         service: &'static str,
         max: usize,
         period: &'static str,
         until: Timestamp,
     },
-    /// The times of the requests cannot be stored, so nothing is sent.
-    #[error("cannot save the request history: {0}")]
+    /// Request timestamps can't be saved, so nothing is sent.
+    #[error("can't save the request history: {0}")]
     State(io::Error),
-    /// There is no such thing, like a place or a profile.
+    /// Something doesn't exist, e.g. a location or a profile.
     #[error("not found: {0}")]
     NotFound(String),
-    /// Doctolib has the thing, but offers no online booking for it any more.
+    /// The profile exists but no longer offers online booking.
     #[error("no online booking: {0}")]
     Gone(String),
-    /// The service cannot be reached or answered with an error status.
+    /// The service can't be reached or returned an error.
     #[error("{service} is unavailable: {reason}")]
     Unavailable {
         service: &'static str,
         reason: String,
     },
-    #[error("{0} did not respond in time")]
+    #[error("{0} didn't respond in time")]
     Timeout(&'static str),
-    /// An answer does not look as expected, maybe because Doctolib changed.
+    /// The response wasn't in the expected format. Doctolib may have changed
+    /// something.
     #[error("unexpected response from {path}: {reason}")]
     UnexpectedAnswer { path: String, reason: String },
 }
 
 impl Error {
-    /// A stable name of the kind of error, like `blocked`.
+    /// Stable identifier of the error, e.g. `blocked`.
     pub fn status(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -106,8 +114,8 @@ impl Error {
             Self::CodeRequired { .. } => "code_required",
             Self::SignInFailed(_) => "sign_in_failed",
             Self::NotEnabled(_) => "not_enabled",
-            Self::AmbiguousReason { .. } => "ambiguous_reason",
-            Self::UnknownReason { .. } => "unknown_reason",
+            Self::AmbiguousType { .. } => "ambiguous_type",
+            Self::UnknownType { .. } => "unknown_type",
             Self::SlotTaken { .. } => "slot_taken",
             Self::NeedsWebsite { .. } => "needs_website",
             Self::AddressMissing => "address_missing",
@@ -125,7 +133,7 @@ impl Error {
         }
     }
 
-    /// The error as output.
+    /// The error in its output format.
     pub fn body(&self) -> ErrorBody {
         ErrorBody {
             error: self.to_string(),
@@ -135,8 +143,8 @@ impl Error {
                 _ => None,
             },
             candidates: match self {
-                Self::AmbiguousReason { candidates }
-                | Self::UnknownReason { candidates }
+                Self::AmbiguousType { candidates }
+                | Self::UnknownType { candidates }
                 | Self::SlotTaken { candidates } => candidates.clone(),
                 _ => Vec::new(),
             },
@@ -147,7 +155,8 @@ impl Error {
         if error.is_timeout() {
             Self::Timeout(service)
         } else {
-            // The address has the search terms, which belong in no message.
+            // The URL contains search terms, which must not end up in
+            // messages.
             Self::Unavailable {
                 service,
                 reason: chain(&error.without_url()),
@@ -156,7 +165,7 @@ impl Error {
     }
 }
 
-/// The message of an error and its sources.
+/// An error message including its causes.
 fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
@@ -173,7 +182,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn describes_every_error_for_machines() {
+    fn describes_every_error_in_a_machine_readable_way() {
         let until: Timestamp = "2026-12-01T06:00:00Z".parse().unwrap();
         let service = "Doctolib";
         let limit = Error::LimitReached {
@@ -190,22 +199,24 @@ mod tests {
             (
                 Error::LoginRequired,
                 "login_required",
-                "you are not signed in, or your session has expired: run `doctolib login`, or update DOCTOLIB_SESSION if you use it",
+                "you're not signed in or your session has expired: run `doctolib login`, or update \
+                 DOCTOLIB_SESSION if you use it",
             ),
             (
                 Error::Keychain(keyring_core::Error::NoEntry),
                 "keychain_error",
-                "cannot access the keychain: No matching credential found",
+                "can't access the keychain: No matching credential found",
             ),
             (
                 Error::CodeRequired { refused: true },
                 "code_required",
-                "that code was not accepted. Doctolib sent the user a code by email: pass it on with the tool doctolib_login or `doctolib login --code <code>`",
+                "that code was rejected. Doctolib emailed the user a code: pass it to the \
+                 doctolib_login tool or to `doctolib login --code <code>`",
             ),
             (
                 Error::SignInFailed("x".into()),
                 "sign_in_failed",
-                "the sign-in failed: x",
+                "sign-in failed: x",
             ),
             (Error::NotEnabled("x".into()), "not_enabled", "x"),
             (
@@ -216,17 +227,18 @@ mod tests {
             (
                 Error::Blocked { service, until },
                 "blocked",
-                "Doctolib is blocking requests: try again after 2026-12-01T06:00:00Z",
+                "Doctolib is refusing requests: try again after 2026-12-01T06:00:00Z",
             ),
             (
                 limit,
                 "limit_reached",
-                "limit of 600 requests per hour to Doctolib reached: try again after 2026-12-01T06:00:00Z",
+                "the limit of 600 requests per hour to Doctolib has been reached: try again after \
+                 2026-12-01T06:00:00Z",
             ),
             (
                 Error::State(io::Error::other("full")),
                 "state_error",
-                "cannot save the request history: full",
+                "can't save the request history: full",
             ),
             (Error::NotFound("/x".into()), "not_found", "not found: /x"),
             (
@@ -245,7 +257,7 @@ mod tests {
             (
                 Error::Timeout(service),
                 "timeout",
-                "Doctolib did not respond in time",
+                "Doctolib didn't respond in time",
             ),
             (
                 answer,

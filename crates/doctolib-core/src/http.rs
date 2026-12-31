@@ -1,7 +1,7 @@
-//! Requests to one service, without cookies unless it is told to keep them.
+//! HTTP requests to one service. Cookies are off unless enabled explicitly.
 //!
-//! The requests keep the [limits](crate::limit), nothing is retried, and
-//! after a refusal nothing is sent for a while. Search terms are not logged.
+//! Requests respect the [rate limits](crate::limit) and are never retried.
+//! After a refusal, nothing is sent for a while. Search terms are not logged.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::limit::{Limiter, Limits};
 use crate::{Config, Error};
 
-/// A service, like Doctolib.
+/// A remote service such as Doctolib.
 #[derive(Debug)]
 pub(crate) struct Http {
     service: &'static str,
@@ -27,40 +27,40 @@ pub(crate) struct Http {
     limiter: Arc<Limiter>,
 }
 
-/// One answer on the way through redirects.
+/// A single response in a redirect chain.
 pub(crate) struct Step {
-    /// Where the answer leads.
+    /// Redirect target.
     pub next: Option<Url>,
-    /// The names and values of the cookies it sets.
+    /// Names and values of the cookies being set.
     pub cookies: Vec<(String, String)>,
 }
 
-/// The most answers on the way to a file.
+/// Maximum number of responses when following redirects to a file.
 const REDIRECTS: usize = 5;
 
-/// The header with the token that requests that change something need.
+/// CSRF header required by requests that change something.
 const CSRF: &str = "x-csrf-token";
 
-/// An answer to a request that belongs to a booking.
+/// Response to a request that is part of a booking.
 pub(crate) struct Reply {
     pub success: bool,
     pub status: StatusCode,
-    /// Whether there is no such thing.
+    /// Whether the resource doesn't exist.
     pub missing: bool,
-    /// The token for the next request, if it changed.
+    /// CSRF token for the next request, if it changed.
     pub token: Option<String>,
     pub body: Value,
 }
 
-/// The new token in an answer.
+/// Reads a new CSRF token from a response.
 fn token(response: &Response) -> Option<String> {
     let token = response.headers().get(CSRF)?;
     Some(token.to_str().ok()?.to_owned())
 }
 
 impl Http {
-    /// The service at `base_url`, which stores the times of its requests in
-    /// `file` below the state directory.
+    /// Connects to the service at `base_url`. Request timestamps are stored in
+    /// `file` in the state directory.
     pub fn new(
         config: &Config,
         base_url: &str,
@@ -73,7 +73,7 @@ impl Http {
         Self::build(config, base_url, user_agent, limits.service, limiter)
     }
 
-    /// The same service in another country, with the same limits.
+    /// The same service in another country, sharing the rate limits.
     pub fn with(&self, config: &Config, base_url: &str, user_agent: &str) -> Result<Self, Error> {
         let limiter = Arc::clone(&self.limiter);
         Self::build(config, base_url, user_agent, self.service, limiter)
@@ -97,7 +97,7 @@ impl Http {
         })
     }
 
-    /// The same service with the same limits, but with the cookies in `jar`.
+    /// The same service and rate limits, using the cookies in `jar`.
     pub fn with_cookies(
         &self,
         config: &Config,
@@ -105,7 +105,7 @@ impl Http {
         jar: Arc<Jar>,
     ) -> Result<Self, Error> {
         if !confidential(&self.base) {
-            let message = format!("cookies are only sent over HTTPS, not to {}", self.base);
+            let message = format!("refusing to send cookies to {} without HTTPS", self.base);
             return Err(Error::InvalidInput(message));
         }
         let client = client(config, user_agent, Some(jar));
@@ -117,7 +117,8 @@ impl Http {
         })
     }
 
-    /// Follows one step of a sign-in, which can be a page.
+    /// Performs one step of the sign-in redirect chain. The response may be a
+    /// page.
     pub async fn step(&self, url: Url) -> Result<Step, Error> {
         let service = self.service;
         self.limiter.wait().await?;
@@ -127,7 +128,7 @@ impl Http {
             .header(header::ACCEPT, "text/html");
         let response = request.send().await;
         let response = response.map_err(|e| Error::from_reqwest(service, e))?;
-        // Without the query, which has secrets of the sign-in.
+        // Log the path only: the query contains sign-in secrets.
         tracing::info!(service, path = url.path(), status = %response.status(), "response");
         if forbidden(&response) {
             return Err(self.limiter.block(retry_after(&response)));
@@ -153,7 +154,7 @@ impl Http {
         })
     }
 
-    /// The token on a page, which requests that change something need.
+    /// Reads the CSRF token from a page.
     pub async fn token(&self, path: &str) -> Result<Option<String>, Error> {
         let page = self.client.get(self.url(path));
         let response = self.answer(page.header(header::ACCEPT, "text/html"), path);
@@ -169,8 +170,8 @@ impl Http {
         Ok(value.map(|(token, _)| token.replace("&#43;", "+").replace("&amp;", "&")))
     }
 
-    /// Sends a request once and returns the answer also if it is an error of
-    /// the request, which the caller has to understand.
+    /// Sends a request once. Client errors are returned as a reply for the
+    /// caller to interpret.
     pub async fn exchange(
         &self,
         method: Method,
@@ -205,7 +206,7 @@ impl Http {
             token,
             body: match serde_json::from_slice(&body) {
                 Ok(body) => body,
-                // Some answers have none.
+                // Some responses have no body.
                 Err(_) if !reads || body.is_empty() || !status.is_success() => Value::Null,
                 Err(error) => {
                     return Err(Error::UnexpectedAnswer {
@@ -217,7 +218,8 @@ impl Http {
         })
     }
 
-    /// Sends a request within the limits, and stops after a refusal.
+    /// Sends a request within the rate limits and blocks further ones if
+    /// refused.
     async fn answer(&self, request: RequestBuilder, path: &str) -> Result<Response, Error> {
         let service = self.service;
         self.limiter.wait().await?;
@@ -237,7 +239,7 @@ impl Http {
         }
     }
 
-    /// Sends `body` as JSON and reads the JSON of the answer.
+    /// Posts `body` as JSON and parses the JSON response.
     pub async fn post<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -248,7 +250,7 @@ impl Http {
         self.send(request, path).await
     }
 
-    /// Reads the JSON at `path`.
+    /// Fetches and parses the JSON at `path`.
     pub async fn get<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -258,10 +260,10 @@ impl Http {
             .await
     }
 
-    /// Reads a file, which can be on another server. The cookies go only to
-    /// this service.
+    /// Downloads a file, following redirects to other servers if necessary.
+    /// Cookies are only sent to this service.
     pub async fn download(&self, mut url: Url) -> Result<Vec<u8>, Error> {
-        // The address of the file belongs in no log.
+        // Keep the file's URL out of the logs.
         let path = "a file";
         for _ in 0..REDIRECTS {
             if !confidential(&url) {
@@ -288,7 +290,7 @@ impl Http {
         }
         Err(Error::UnexpectedAnswer {
             path: path.to_owned(),
-            reason: "it leads elsewhere".to_owned(),
+            reason: "too many redirects, or no secure connection".to_owned(),
         })
     }
 
@@ -329,8 +331,8 @@ impl Http {
         })
     }
 
-    /// The address of a page of the service that a link leads to. `None` if
-    /// it leads to another site.
+    /// Resolves a link to a page on this service. Returns `None` if it points
+    /// to another site.
     pub fn page(&self, link: &str) -> Option<Url> {
         let url = self.base.join(link).ok()?;
         (url.origin() == self.base.origin()).then_some(url)
@@ -354,7 +356,7 @@ fn client(
         .default_headers(headers)
         .timeout(config.timeout)
         .redirect(reqwest::redirect::Policy::none())
-        // Not even the protocol-level retries reqwest makes by default.
+        // Also disable reqwest's default protocol-level retries.
         .retry(reqwest::retry::never());
     match jar {
         Some(jar) => builder.cookie_provider(jar),
@@ -363,8 +365,8 @@ fn client(
     .build()
 }
 
-/// Whether nobody on the way can read the requests: with HTTPS, or on this
-/// machine, as in tests.
+/// Whether the connection is safe from eavesdropping: HTTPS, or a loopback
+/// address as used in tests.
 fn confidential(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
     let address = host.trim_matches(['[', ']']).parse::<IpAddr>();
@@ -372,8 +374,8 @@ fn confidential(url: &Url) -> bool {
     url.scheme() == "https" || loopback
 }
 
-/// The trusted roots are part of the binary, so that it also works in a
-/// container without any.
+/// Root certificates are bundled, so this also works in containers that don't
+/// have any.
 fn tls() -> ClientConfig {
     let roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
@@ -385,7 +387,8 @@ fn tls() -> ClientConfig {
         .with_no_client_auth()
 }
 
-/// Whether the service refuses requests, by status or as a check for bots.
+/// Whether the service refused the request, either by status code or with a
+/// bot check.
 fn forbidden(response: &Response) -> bool {
     matches!(
         response.status(),
@@ -393,15 +396,15 @@ fn forbidden(response: &Response) -> bool {
     ) || response.headers().contains_key("cf-mitigated")
 }
 
-/// Whether the service refuses requests, also with a page that wants a
-/// browser instead of the JSON.
+/// Like [`forbidden`], but also treats an HTML page in place of JSON as a
+/// refusal.
 fn refused(response: &Response) -> bool {
     let kind = response.headers().get(header::CONTENT_TYPE);
     let html = kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/html"));
     forbidden(response) || (response.status().is_success() && html)
 }
 
-/// The time to wait in seconds, if the answer names one.
+/// Seconds to wait, if the response specifies them.
 fn retry_after(response: &Response) -> Option<Duration> {
     let value = response.headers().get(header::RETRY_AFTER)?;
     let seconds = value.to_str().ok()?.trim().parse().ok()?;

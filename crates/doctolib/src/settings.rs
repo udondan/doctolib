@@ -1,14 +1,14 @@
-//! The settings of the user, which apply when a command does not say
-//! otherwise, and `doctolib config`, which shows and changes them.
+//! The user's settings, which are defaults for command options, and the
+//! `doctolib config` command that manages them.
 //!
 //! ```toml
 //! country = "de"
 //! insurance = "public"
 //! languages = ["en"]
-//! place = "Musterstadt"
+//! location = "Musterstadt"
 //! ```
 //!
-//! The file never has secrets: the sign-in is in the keychain.
+//! The file never contains secrets. The sign-in is stored in the keychain.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -24,15 +24,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::output::{self, Format};
 
-/// The variable that names another file.
+/// Environment variable with the path of an alternative file.
 pub(crate) const ENV_FILE: &str = "DOCTOLIB_CONFIG";
 
-/// The names of the settings.
+/// Names of all settings.
 pub(crate) const KEYS: [&str; 13] = [
     "country",
     "insurance",
     "languages",
-    "place",
+    "location",
     "radius",
     "after",
     "before",
@@ -44,15 +44,15 @@ pub(crate) const KEYS: [&str; 13] = [
     AGENT_DOCUMENTS,
 ];
 
-/// Whether agents can sign in. Only the user can set it.
+/// Whether agents may sign in. Only the user can enable it.
 pub(crate) const AGENT_LOGIN: &str = "agent_login";
-/// Whether agents can book and cancel over MCP. Only the user can set it.
+/// Whether agents may book and cancel via MCP. Only the user can enable it.
 pub(crate) const AGENT_BOOKING: &str = "agent_booking";
-/// Whether agents can list and save documents over MCP. Only the user can set
-/// it.
+/// Whether agents may list and download documents via MCP. Only the user can
+/// enable it.
 pub(crate) const AGENT_DOCUMENTS: &str = "agent_documents";
 
-/// The contents of the file.
+/// Contents of the settings file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -63,10 +63,11 @@ pub(crate) struct Settings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) languages: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) place: Option<String>,
+    #[serde(alias = "place")]
+    pub(crate) location: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) radius: Option<u32>,
-    /// Like `17:00`.
+    /// A time such as `17:00`.
     #[serde(skip_serializing_if = "Option::is_none")]
     after: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,23 +90,24 @@ fn invalid(message: String) -> anyhow::Error {
     Error::InvalidInput(message).into()
 }
 
-/// The parts of a list like `en, tr`.
+/// Splits a list such as `en, tr`.
 fn list(value: &str) -> Vec<String> {
     let parts = value.split(',').map(|part| part.trim().to_lowercase());
     parts.filter(|part| !part.is_empty()).collect()
 }
 
-/// Reads a time of the day, like `17:00` or `17`.
+/// Parses a time of day such as `17:00` or `17`.
 pub(crate) fn clock(text: &str) -> Result<Time, String> {
     let text = text.trim();
     let hour = (text.len() <= 2).then(|| format!("{text}:00"));
     let time = Time::strptime("%H:%M", hour.as_deref().unwrap_or(text));
-    time.map_err(|_| "it has to be like 17:00".to_owned())
+    time.map_err(|_| "expected a time like 17:00".to_owned())
 }
 
-/// Replaces a file at once, so that a failure leaves the old one.
+/// Replaces a file atomically, so that the old one survives if something
+/// fails.
 pub(crate) fn replace(path: &Path, text: &str) -> anyhow::Result<()> {
-    // A link stays one, for those who keep the file elsewhere.
+    // Follow symlinks, for users who keep the file elsewhere.
     let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let temporary = path.with_extension("tmp");
     let write = || {
@@ -113,19 +115,19 @@ pub(crate) fn replace(path: &Path, text: &str) -> anyhow::Result<()> {
         fs::write(&temporary, text)?;
         fs::rename(&temporary, path)
     };
-    write().with_context(|| format!("cannot write {}", path.display()))
+    write().with_context(|| format!("can't write {}", path.display()))
 }
 
 impl Settings {
-    /// The file: the one [`ENV_FILE`] names, else `config.toml` in the
-    /// directory of the configuration.
+    /// Path of the settings file: from [`ENV_FILE`], or `config.toml` in the
+    /// configuration directory.
     pub(crate) fn path(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
         let named = env(ENV_FILE).filter(|path| !path.is_empty());
         let usual = || dirs::config().map(|dir| dir.join("config.toml"));
         named.map(PathBuf::from).or_else(usual)
     }
 
-    /// The settings in effect, none without a file.
+    /// Loads the settings. All unset if there is no file.
     pub(crate) fn load(env: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         Self::path(env).map_or_else(|| Ok(Self::default()), |path| Self::read(&path))
     }
@@ -133,16 +135,16 @@ impl Settings {
     fn read(path: &Path) -> anyhow::Result<Self> {
         let text = match fs::read_to_string(path) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            text => text.with_context(|| format!("cannot read {}", path.display()))?,
+            text => text.with_context(|| format!("can't read {}", path.display()))?,
         };
         let settings: Self = toml::from_str(&text)
-            .with_context(|| format!("{} is not a valid configuration", path.display()))?;
-        // The file can be edited by hand, so its values are set like others.
+            .with_context(|| format!("{} is not a valid settings file", path.display()))?;
+        // Users may edit the file by hand, so validate its values as well.
         let mut checked = Self::default();
         for key in KEYS {
             if let Some(value) = settings.get(key) {
                 let set = checked.set(key, &value);
-                set.with_context(|| format!("{} is not valid", path.display()))?;
+                set.with_context(|| format!("{} is invalid", path.display()))?;
             }
         }
         Ok(checked)
@@ -152,14 +154,14 @@ impl Settings {
         replace(path, &toml::to_string(self)?)
     }
 
-    /// The value of a setting as text, if it is set.
+    /// Returns a setting's value as text, if it's set.
     fn get(&self, key: &str) -> Option<String> {
         let list = |values: &[String]| Some(values.join(",")).filter(|text| !text.is_empty());
         match key {
             "country" => self.country.map(|country| country.code().to_owned()),
             "insurance" => self.insurance.map(|insurance| insurance.name().to_owned()),
             "languages" => list(&self.languages),
-            "place" => self.place.clone(),
+            "location" => self.location.clone(),
             "radius" => self.radius.map(|km| km.to_string()),
             "after" => self.after.clone(),
             "before" => self.before.clone(),
@@ -172,7 +174,7 @@ impl Settings {
         }
     }
 
-    /// Sets a setting from text, after checking it.
+    /// Validates a value and sets the setting.
     fn set(&mut self, key: &str, value: &str) -> anyhow::Result<()> {
         let value = value.trim();
         let wrong = |expected: &str| invalid(format!("{key} must be {expected}, not {value:?}"));
@@ -192,25 +194,22 @@ impl Settings {
                 };
                 ensure!(
                     !languages.is_empty() && languages.iter().all(code),
-                    wrong("codes like en,tr")
+                    wrong("language codes such as en,tr")
                 );
                 self.languages = languages;
             }
-            "place" => {
-                ensure!(
-                    !value.is_empty(),
-                    wrong("a town, a postal code or an address")
-                );
-                self.place = Some(value.to_owned());
+            "location" => {
+                ensure!(!value.is_empty(), wrong("a town, postal code or address"));
+                self.location = Some(value.to_owned());
             }
             "radius" => {
                 let km = value.trim_end_matches("km").trim_end().parse();
                 let km = km.ok().filter(|km| (1..=MAX_RADIUS).contains(km));
-                let expected = || wrong(&format!("a number of km, 1 to {MAX_RADIUS}"));
+                let expected = || wrong(&format!("a number of km between 1 and {MAX_RADIUS}"));
                 self.radius = Some(km.ok_or_else(expected)?);
             }
             "after" | "before" => {
-                let time = clock(value).map_err(|_| wrong("a time like 17:00"))?;
+                let time = clock(value).map_err(|_| wrong("a time such as 17:00"))?;
                 let time = Some(time.strftime("%H:%M").to_string());
                 if key == "after" {
                     self.after = time;
@@ -223,14 +222,14 @@ impl Settings {
                 let days = days.iter().map(|day| Weekday::parse(day));
                 let days: Option<Vec<_>> = days.map(|day| Some(day?.name().to_owned())).collect();
                 let days = days.filter(|days| !days.is_empty());
-                self.weekdays = days.ok_or_else(|| wrong("days like mon,wed,fri"))?;
+                self.weekdays = days.ok_or_else(|| wrong("days such as mon,wed,fri"))?;
             }
             "sectors" => {
                 let sectors = list(value);
                 let known = |sector: &String| SECTORS.contains(&sector.as_str());
                 ensure!(
                     !sectors.is_empty() && sectors.iter().all(known),
-                    wrong(&format!("some of {}", SECTORS.join(", ")))
+                    wrong(&format!("one or more of {}", SECTORS.join(", ")))
                 );
                 self.sectors = sectors;
             }
@@ -240,7 +239,7 @@ impl Settings {
             }
             _ => {
                 let format = Format::from_str(value, true).ok();
-                // Most commands have no appointments for a calendar.
+                // Most commands have nothing to put into a calendar.
                 let format = format.filter(|format| *format != Format::Ics);
                 self.output = Some(format.ok_or_else(|| wrong("text, json or yaml"))?);
             }
@@ -253,7 +252,7 @@ impl Settings {
             "country" => self.country = None,
             "insurance" => self.insurance = None,
             "languages" => self.languages.clear(),
-            "place" => self.place = None,
+            "location" => self.location = None,
             "radius" => self.radius = None,
             "after" => self.after = None,
             "before" => self.before = None,
@@ -264,7 +263,7 @@ impl Settings {
         }
     }
 
-    /// One of the settings for agents.
+    /// Returns one of the settings for agents.
     fn agents(&mut self, key: &str) -> &mut Option<bool> {
         match key {
             AGENT_BOOKING => &mut self.agent_booking,
@@ -273,20 +272,21 @@ impl Settings {
         }
     }
 
-    /// Whether a setting for agents is on.
+    /// Whether a setting for agents is enabled.
     pub(crate) fn allows(&self, key: &str) -> bool {
         self.get(key).is_some_and(|value| value == "on")
     }
 
-    /// The country in effect, `chosen` by an option or the environment.
+    /// The effective country. `chosen` comes from an option or the
+    /// environment.
     pub(crate) fn country(&self, chosen: Option<Country>) -> Country {
         chosen.or(self.country).unwrap_or_default()
     }
 
-    /// Fills in what the command leaves open of a search, and returns the
-    /// names of the settings that it used.
+    /// Fills in anything the command doesn't specify and returns the names of
+    /// the settings used.
     ///
-    /// The place of the settings is in the country of the settings.
+    /// The saved location only applies in the saved country.
     pub(crate) fn search(
         &self,
         given: Given,
@@ -294,14 +294,17 @@ impl Settings {
         query: &mut SearchQuery,
     ) -> Result<Vec<&'static str>, Error> {
         let mut used = Vec::new();
-        query.place = if let Some(place) = given.place {
-            place
+        query.location = if let Some(location) = given.location {
+            location
         } else {
-            let usual = self.place.clone().filter(|_| country == self.country(None));
-            used.push("place");
+            let usual = self
+                .location
+                .clone()
+                .filter(|_| country == self.country(None));
+            used.push("location");
             usual.ok_or_else(|| {
-                let message = "no place given: add one to the command, or set a default with \
-                               `doctolib config set place <place>`";
+                let message = "no location specified: add one to the command or set a default with \
+                               `doctolib config set location <location>`";
                 Error::InvalidInput(message.to_owned())
             })?
         };
@@ -309,7 +312,7 @@ impl Settings {
             used.push("languages");
             self.languages.clone()
         });
-        // 0 turns the one of the settings off.
+        // 0 overrides the saved radius.
         query.radius = if let Some(km) = given.radius {
             Some(km).filter(|km| *km > 0)
         } else {
@@ -326,8 +329,8 @@ impl Settings {
         Ok(used)
     }
 
-    /// The insurance, `chosen` by the command, else the one of the settings,
-    /// which is added to `used`. Only Germany has any.
+    /// The effective insurance: `chosen` by the command, or from the settings,
+    /// in which case it's added to `used`. Only Germany has insurance types.
     pub(crate) fn insurance(
         &self,
         chosen: Option<Insurance>,
@@ -341,8 +344,8 @@ impl Settings {
         self.insurance
     }
 
-    /// When the user has time, `chosen` by the command or else by the settings.
-    /// A command with one of the times replaces both.
+    /// The effective hours: `chosen` by the command, or from the settings.
+    /// Specifying either time overrides both saved ones.
     pub(crate) fn hours(&self, chosen: Hours, used: &mut Vec<&'static str>) -> Hours {
         let Hours {
             after,
@@ -370,8 +373,8 @@ impl Settings {
         }
     }
 
-    /// Names the settings that a command used, so that nobody misses results
-    /// without knowing why. `None` if none of them is set.
+    /// Lists the settings that were applied, so that users understand why
+    /// results are filtered. `None` if none were.
     pub(crate) fn note(&self, used: &[&str]) -> Option<String> {
         let set = used
             .iter()
@@ -381,11 +384,11 @@ impl Settings {
     }
 }
 
-/// What a command says about a search. `None` leaves it to the settings, and
-/// an empty list means no filter.
+/// Search options from the command. `None` falls back to the settings, an
+/// empty list means no filter.
 #[derive(Debug, Default)]
 pub(crate) struct Given {
-    pub(crate) place: Option<String>,
+    pub(crate) location: Option<String>,
     pub(crate) languages: Option<Vec<String>>,
     pub(crate) radius: Option<u32>,
     pub(crate) sectors: Option<Vec<String>>,
@@ -394,14 +397,14 @@ pub(crate) struct Given {
 /// `doctolib config`.
 #[derive(Debug, clap::Subcommand)]
 pub(crate) enum ConfigCommand {
-    /// Show the settings and where they come from. The default.
+    /// Show your settings and where each one comes from (default).
     Show,
-    /// Print the value of one setting. Prints nothing if it is unset.
+    /// Print a single setting. Prints nothing if it isn't set.
     Get {
         #[arg(value_parser = KEYS)]
         key: String,
     },
-    /// Set a setting, like `insurance public` or `languages en,tr`.
+    /// Change a setting, e.g. `insurance public` or `languages en,tr`.
     Set {
         #[arg(value_parser = KEYS)]
         key: String,
@@ -412,35 +415,36 @@ pub(crate) enum ConfigCommand {
         #[arg(value_parser = KEYS)]
         key: String,
     },
-    /// Print the path of the file.
+    /// Print the path of the settings file.
     Path,
 }
 
-/// The value of a setting that is on or off.
+/// Formats an on/off setting.
 fn switch(on: bool) -> String {
     if on { "on" } else { "off" }.to_owned()
 }
 
-/// Refuses what only the user can do, who has a `terminal`.
+/// Rejects changes that only the user may make. Being at a `terminal` counts
+/// as proof.
 pub(crate) fn check(command: &ConfigCommand, terminal: bool) -> anyhow::Result<()> {
     if let ConfigCommand::Set { key, .. } = command {
         let own = [AGENT_LOGIN, AGENT_BOOKING, AGENT_DOCUMENTS].contains(&&**key);
-        let message = || format!("only the user can set {key}, in a terminal");
+        let message = || format!("{key} can only be set by the user in a terminal");
         ensure!(terminal || !own, invalid(message()));
     }
     Ok(())
 }
 
-/// A setting in effect.
+/// An effective setting.
 #[derive(Debug, Serialize)]
 struct Shown {
     key: &'static str,
     value: Option<String>,
-    /// `environment`, `file` or `default`; `None` if it is unset.
+    /// `environment`, `file` or `default`; `None` if it isn't set.
     source: Option<&'static str>,
 }
 
-/// The settings in effect. `env` has some of them too.
+/// The effective settings, including those from the environment.
 fn shown(settings: &Settings, env: &impl Fn(&str) -> Option<String>) -> Vec<Shown> {
     let setting = |key: &'static str| {
         let variable = match key {
@@ -468,7 +472,7 @@ pub(crate) fn run(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let path = Settings::path(env).context("the home directory is unknown: set DOCTOLIB_CONFIG")?;
-    // A file that is not valid can still be found.
+    // Print the path even if the file is invalid.
     if let ConfigCommand::Path = command {
         return Ok(writeln!(out, "{}", path.display())?);
     }
@@ -478,12 +482,12 @@ pub(crate) fn run(
             settings.set(&key, &value)?;
             settings.write(&path)?;
             let value = settings.get(&key).unwrap_or_default();
-            writeln!(out, "{key} is now {value}")?;
+            writeln!(out, "{key} set to {value}")?;
         }
         ConfigCommand::Unset { key } => {
             settings.unset(&key);
             settings.write(&path)?;
-            writeln!(out, "{key} is now unset")?;
+            writeln!(out, "{key} removed")?;
         }
         ConfigCommand::Get { key } => {
             if let Some(value) = settings.get(&key) {
@@ -509,7 +513,7 @@ pub(crate) fn run(
 mod tests {
     use super::*;
 
-    /// Runs a command with the file in `dir`, and returns what it prints.
+    /// Runs a command with a settings file in `dir` and returns its output.
     fn config(dir: &Path, command: ConfigCommand) -> anyhow::Result<String> {
         let file = dir.join("sub/config.toml").display().to_string();
         let env = |name: &str| match name {
@@ -536,7 +540,7 @@ mod tests {
             ("country", "fr", "fr"),
             ("insurance", "public", "public"),
             ("languages", " EN, tr,", "en,tr"),
-            ("place", " Musterstadt ", "Musterstadt"),
+            ("location", " Musterstadt ", "Musterstadt"),
             ("sectors", "contracted_1", "contracted_1"),
             ("radius", "10 km", "10"),
             ("after", "9", "09:00"),
@@ -551,7 +555,7 @@ mod tests {
             ("agent_documents", "on", "on"),
         ] {
             let done = config(dir.path(), set(key, value)).unwrap();
-            assert_eq!(done, format!("{key} is now {stored}\n"));
+            assert_eq!(done, format!("{key} set to {stored}\n"));
             let get = ConfigCommand::Get {
                 key: key.to_owned(),
             };
@@ -560,8 +564,8 @@ mod tests {
         let file = dir.path().join("sub/config.toml");
         let settings = Settings::read(&file).unwrap();
         assert_eq!(
-            settings.note(&["place", "languages"]).unwrap(),
-            "from your settings: place Musterstadt; languages en,tr"
+            settings.note(&["location", "languages"]).unwrap(),
+            "from your settings: location Musterstadt; languages en,tr"
         );
         let shown = config(dir.path(), ConfigCommand::Show).unwrap();
         assert!(
@@ -585,28 +589,28 @@ mod tests {
             shown.starts_with("country          de  (default)\ninsurance        -\n"),
             "{shown}"
         );
-        let key = "place".to_owned();
+        let key = "location".to_owned();
         assert_eq!(config(dir.path(), ConfigCommand::Get { key }).unwrap(), "");
     }
 
     #[test]
-    fn leaves_the_sign_in_of_agents_to_the_user() {
+    fn only_the_user_can_enable_agent_settings() {
         let own = set("agent_login", "on");
         assert!(check(&own, true).is_ok());
-        assert!(check(&set("place", "x"), false).is_ok());
+        assert!(check(&set("location", "x"), false).is_ok());
         let error = check(&own, false).unwrap_err();
         assert_eq!(output::failure(&error).status, "invalid_input");
     }
 
     #[test]
-    fn refuses_wrong_values() {
+    fn rejects_invalid_values() {
         let dir = tempfile::tempdir().unwrap();
         for (key, value) in [
             ("country", "at"),
             ("insurance", "none"),
             ("languages", "english"),
             ("languages", ","),
-            ("place", " "),
+            ("location", " "),
             ("radius", "0"),
             ("after", "25:00"),
             ("before", "noon"),
@@ -639,17 +643,21 @@ mod tests {
             let error = Settings::read(&file).unwrap_err();
             assert!(error.to_string().contains("valid"), "{text}: {error}");
         }
-        // What is written differently counts like with `config set`.
+        // Values edited by hand are normalized like those from `config set`.
         fs::write(&file, "languages = ['EN, tr']\nsectors = ['CONTRACTED_1']").unwrap();
         let settings = Settings::read(&file).unwrap();
         assert_eq!(settings.languages, ["en", "tr"]);
         assert_eq!(settings.sectors, ["contracted_1"]);
+        // The name of this setting before 1.0.
+        fs::write(&file, "place = 'Musterstadt'").unwrap();
+        let settings = Settings::read(&file).unwrap();
+        assert_eq!(settings.location.as_deref(), Some("Musterstadt"));
         assert!(Settings::read(dir.path()).is_err());
         assert!(Settings::default().write(&file.join("x")).is_err());
     }
 
     #[test]
-    fn knows_when_the_user_has_time() {
+    fn filters_by_hours_and_weekdays() {
         let mut settings = Settings::default();
         for (key, value) in [("after", "17:00"), ("weekdays", "fr")] {
             settings.set(key, value).unwrap();
@@ -662,7 +670,8 @@ mod tests {
         );
         assert_eq!(hours.after, Some(clock("17").unwrap()));
         assert_eq!(hours.weekdays, [Weekday::Fri]);
-        // One time replaces both, so that they cannot contradict each other.
+        // Setting one time replaces both, so that they can't contradict each
+        // other.
         let chosen = Hours {
             before: Some(clock("12:00").unwrap()),
             weekdays: vec![Weekday::Mon],
@@ -674,11 +683,11 @@ mod tests {
     }
 
     #[test]
-    fn applies_only_where_it_fits() {
+    fn applies_settings_only_where_relevant() {
         let settings = Settings {
             country: Some(Country::France),
             insurance: Some(Insurance::Public),
-            place: Some("Lyon".to_owned()),
+            location: Some("Lyon".to_owned()),
             languages: vec!["en".to_owned()],
             sectors: vec!["contracted_1".to_owned()],
             radius: Some(10),
@@ -690,26 +699,26 @@ mod tests {
 
         let mut query = SearchQuery::default();
         let used = settings.search(Given::default(), fr, &mut query).unwrap();
-        assert_eq!(used, ["place", "languages", "radius", "sectors"]);
+        assert_eq!(used, ["location", "languages", "radius", "sectors"]);
         assert_eq!(query.radius, Some(10));
-        assert_eq!(query.place, "Lyon");
+        assert_eq!(query.location, "Lyon");
         assert_eq!(query.languages, ["en"]);
         assert_eq!(query.sectors, ["contracted_1"]);
 
-        // Lyon is not in Germany.
+        // Lyon isn't in Germany.
         let error = settings.search(Given::default(), de, &mut query);
         assert_eq!(error.unwrap_err().status(), "invalid_input");
 
-        // An empty list switches the filter off, and Germany has no sectors.
+        // An empty list disables the filter, and Germany has no sectors.
         let given = Given {
-            place: Some("Musterstadt".to_owned()),
+            location: Some("Musterstadt".to_owned()),
             languages: Some(Vec::new()),
             radius: Some(0),
             sectors: None,
         };
         let used = settings.search(given, de, &mut query).unwrap();
         assert_eq!(used, [""; 0]);
-        assert_eq!(query.place, "Musterstadt");
+        assert_eq!(query.location, "Musterstadt");
         assert!(query.languages.is_empty() && query.sectors.is_empty());
         assert_eq!(query.radius, None);
 
@@ -726,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn has_a_usual_place() {
+    fn uses_the_default_location() {
         let path = Settings::path(&|_| None).unwrap();
         assert!(path.ends_with("config.toml"));
         assert!(path.display().to_string().contains("doctolib"));

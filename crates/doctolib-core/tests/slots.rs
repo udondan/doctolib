@@ -1,4 +1,4 @@
-//! Free appointments, with answers written by hand.
+//! Tests for available appointments with handwritten responses.
 
 mod common;
 
@@ -16,7 +16,7 @@ use jiff::civil::{Date, date};
 use serde_json::{Value, json};
 
 const DAY: Date = date(2027, 1, 20);
-/// A day in the future, whenever the tests run.
+/// A date that is always in the future.
 const FAR: Date = date(2099, 1, 20);
 
 fn answer(parts: &Parts, body: &str) -> Response {
@@ -45,7 +45,7 @@ fn answer(parts: &Parts, body: &str) -> Response {
     .into_response()
 }
 
-/// The days within which a search wants an appointment.
+/// The number of days a search is limited to.
 fn within(body: &str) -> Option<i64> {
     let body: Value = serde_json::from_str(body).unwrap();
     let end = body["filters"]["availabilitiesBefore"].as_str()?;
@@ -54,9 +54,9 @@ fn within(body: &str) -> Option<i64> {
     Some((left.as_secs() + 60) / 86400)
 }
 
-/// Nobody has an appointment until tomorrow, one within 3 days, and two
-/// within 14. Within 5 days there is one whose appointment is gone, and
-/// within 6 two without an address.
+/// No one has a slot by tomorrow, one practitioner within 3 days and two within
+/// 14. The one within 5 days has already lost their slot, and the two within 6
+/// days have no URL.
 fn soon(days: i64) -> Value {
     let nameless = |id| {
         let mut provider = provider(id);
@@ -79,7 +79,7 @@ fn provider(id: u64) -> Value {
     json!({
         "name": format!("Praxis {id}"), "gender": if id == 1 { "male" } else { "female" },
         "references": { "practiceId": 3 },
-        // Each is 11 km farther to the north.
+        // Each one is 11 km farther north.
         "location": { "lat": 50.1 + 0.1 * f64::from(u32::try_from(id).unwrap()), "lng": 8.1 },
         "regulationSector": (id == 5).then_some("nur_privat_versichert_oder_selbstzahler"),
         "link": format!("/x/praxis-{id}"),
@@ -87,7 +87,7 @@ fn provider(id: u64) -> Value {
     })
 }
 
-/// A practitioner with an open calendar, and one closed to new patients.
+/// A practitioner with one open calendar and one closed to new patients.
 fn both(id: u64) -> Value {
     let mut provider = provider(id);
     provider["matchedVisitMotive"]["agendaIds"] = json!([12, 13]);
@@ -112,19 +112,19 @@ fn two_calendars(id: u64) -> Value {
     } })
 }
 
-/// Three pages with practitioners, then an empty one, although there are more.
+/// Three pages of practitioners, then an empty one even though there are more.
 fn page(query: &str) -> Value {
     let providers = match query {
         "page=0" => json!([provider(1), provider(2), { "name": "Ohne Termine" }]),
         "page=1" => json!([provider(4), provider(5)]),
-        // Its profile is gone.
+        // This profile no longer exists.
         "page=2" => json!([provider(6)]),
         _ => json!([]),
     };
     json!({ "total": 9, "healthcareProviders": providers })
 }
 
-/// Whether a request asks for one of the fixed days, not for today.
+/// Whether a request is for one of the fixed dates rather than today.
 fn fixed(query: &str) -> bool {
     [DAY, FAR]
         .iter()
@@ -177,7 +177,7 @@ fn profile() -> Value {
 fn slots(url: &str, reason: Option<&str>) -> SlotsQuery {
     SlotsQuery {
         url: url.to_owned(),
-        reason: reason.map(str::to_owned),
+        appointment_type: reason.map(str::to_owned),
         from: Some(DAY),
         days: 1,
         ..SlotsQuery::default()
@@ -194,8 +194,8 @@ fn wanted(insurance: Option<Insurance>, new_patient: bool) -> Wanted {
 
 fn dentists() -> SearchQuery {
     SearchQuery {
-        speciality: "Zahnarzt".to_owned(),
-        place: "Musterstadt".to_owned(),
+        specialty: "Zahnarzt".to_owned(),
+        location: "Musterstadt".to_owned(),
         ..SearchQuery::default()
     }
 }
@@ -206,7 +206,7 @@ fn last(server: &Server) -> String {
     requests.last().unwrap().0.uri.query().unwrap().to_owned()
 }
 
-/// The numbers of the kinds of appointments an error offers, and its status.
+/// The appointment type IDs suggested by an error, and its status.
 async fn offered(client: &Client, query: &SlotsQuery) -> (String, Vec<String>) {
     let body = client.slots(query).await.unwrap_err().body();
     let ids = body.candidates.iter();
@@ -215,14 +215,14 @@ async fn offered(client: &Client, query: &SlotsQuery) -> (String, Vec<String>) {
 }
 
 #[tokio::test]
-async fn lists_the_free_times() {
+async fn lists_a_profiles_slots() {
     let server = Server::start(answer).await;
     let client = server.client();
     let mut query = slots("/x/erika-muster", Some("reinigung"));
     let found = client.slots(&query).await.unwrap();
     assert_eq!(found.name, "Dr. Erika Muster");
-    assert_eq!(found.visit_reason.id, 2);
-    // Doctolib answers with at least two days; only one was asked for.
+    assert_eq!(found.appointment_type.id, 2);
+    // Doctolib returns at least two days even though only one was requested.
     assert_eq!(found.slots.len(), 2);
     let next = "2027-01-21T09:00:00.000+01:00";
     assert_eq!(found.next_slot.as_deref(), Some(next));
@@ -255,7 +255,7 @@ async fn starts_today() {
 }
 
 #[tokio::test]
-async fn chooses_the_kind_of_appointment() {
+async fn chooses_the_appointment_type() {
     let server = Server::start(answer).await;
     let client = server.client();
     let offers = |status: &str, ids: &[&str]| {
@@ -263,28 +263,28 @@ async fn chooses_the_kind_of_appointment() {
         (status.to_owned(), ids)
     };
     let mut query = slots("/x/erika-muster", None);
-    let all = offers("ambiguous_reason", &["1", "2", "4"]);
+    let all = offers("ambiguous_type", &["1", "2", "4"]);
     assert_eq!(offered(&client, &query).await, all);
-    query.reason = Some("kontr".to_owned());
-    let several = offers("ambiguous_reason", &["1", "2"]);
+    query.appointment_type = Some("kontr".to_owned());
+    let several = offers("ambiguous_type", &["1", "2"]);
     assert_eq!(offered(&client, &query).await, several);
-    query.reason = Some("Röntgen".to_owned());
-    let none = offers("unknown_reason", &["1", "2", "4"]);
+    query.appointment_type = Some("Röntgen".to_owned());
+    let none = offers("unknown_type", &["1", "2", "4"]);
     assert_eq!(offered(&client, &query).await, none);
 
-    // The whole name wins over a part of another one.
-    query.reason = Some("kontrolle".to_owned());
-    assert_eq!(client.slots(&query).await.unwrap().visit_reason.id, 1);
+    // An exact name takes precedence over a partial match.
+    query.appointment_type = Some("kontrolle".to_owned());
+    assert_eq!(client.slots(&query).await.unwrap().appointment_type.id, 1);
 
-    // Only what fits the insurance; one kind does not name any.
-    query.reason = None;
+    // Only types that accept the insurance; one type doesn't specify any.
+    query.appointment_type = None;
     query.insurance = Some(Insurance::Public);
-    let public = offers("ambiguous_reason", &["1", "4"]);
+    let public = offers("ambiguous_type", &["1", "4"]);
     assert_eq!(offered(&client, &query).await, public);
 
-    // Only what the practice of the address offers.
+    // Only types offered by the practice in the URL.
     query.url = "/x/erika-muster?pid=practice-3&x=1".to_owned();
-    assert_eq!(client.slots(&query).await.unwrap().visit_reason.id, 1);
+    assert_eq!(client.slots(&query).await.unwrap().appointment_type.id, 1);
     assert!(last(&server).contains("&practice_ids=3&"));
 }
 
@@ -297,7 +297,7 @@ async fn finds_the_earliest_appointments() {
         .await
         .unwrap();
     assert_eq!((found.total, found.checked), (9, 3));
-    // The third one is nowhere.
+    // The third type isn't in any calendar.
     assert_eq!(found.reach, Some(22.2));
     let shown = found.appointments.iter();
     let shown: Vec<_> = shown
@@ -310,7 +310,8 @@ async fn finds_the_earliest_appointments() {
 
     assert_eq!((found.within, found.complete), (None, false));
 
-    // The next page has one without appointments and one with a broken time.
+    // The next page has a practitioner without slots and one with an invalid
+    // time.
     let found = client
         .earliest(&dentists(), 4, Some(FAR), &wanted(None, false))
         .await
@@ -324,7 +325,7 @@ async fn finds_the_earliest_appointments() {
 }
 
 #[tokio::test]
-async fn starts_with_those_who_have_an_appointment_soon() {
+async fn starts_with_practitioners_available_soon() {
     let server = Server::start(answer).await;
     let client = server.client();
     let windows = || {
@@ -334,7 +335,7 @@ async fn starts_with_those_who_have_an_appointment_soon() {
             .filter(|(parts, _)| parts.uri.path().ends_with("/hcp/search"));
         searches.map(|(_, body)| within(body)).collect::<Vec<_>>()
     };
-    // The one within 3 days is enough, and nobody is earlier.
+    // The practitioner within 3 days is enough: no one is earlier.
     let found = client
         .earliest(&dentists(), 1, None, &wanted(None, false))
         .await
@@ -344,7 +345,7 @@ async fn starts_with_those_who_have_an_appointment_soon() {
     assert_eq!((found.within, found.complete), (Some(3), true));
     assert_eq!(windows(), [Some(1), Some(3)]);
 
-    // Later windows add others, but nobody twice.
+    // Later windows add practitioners, but never the same one twice.
     let found = client
         .earliest(&dentists(), 3, None, &wanted(None, false))
         .await
@@ -358,7 +359,7 @@ async fn starts_with_those_who_have_an_appointment_soon() {
     assert_eq!((found.checked, found.total), (3, 9));
     assert_eq!((found.within, found.complete), (None, true));
 
-    // The user can choose the window.
+    // Users can choose the window themselves.
     let mut query = dentists();
     query.within = Some(14);
     let found = client
@@ -373,14 +374,14 @@ async fn starts_with_those_who_have_an_appointment_soon() {
         .await
         .unwrap();
     assert_eq!((found.checked, found.complete), (0, true));
-    // An appointment that is gone proves nothing.
+    // A slot that has been taken proves nothing.
     query.within = Some(5);
     let found = client
         .earliest(&query, 5, None, &wanted(None, false))
         .await
         .unwrap();
     assert_eq!((found.checked, found.complete), (1, false));
-    // Without an address, the calendars tell them apart.
+    // Without URLs, the calendars tell them apart.
     query.within = Some(6);
     let found = client
         .earliest(&query, 5, None, &wanted(None, false))
@@ -398,13 +399,13 @@ async fn starts_with_those_who_have_an_appointment_soon() {
 }
 
 #[tokio::test]
-async fn reads_on_until_enough_have_the_gender() {
+async fn loads_pages_until_enough_match_the_gender() {
     let server = Server::start(answer).await;
     let client = server.client();
     let mut query = dentists();
     query.gender = Some(Gender::Male);
-    // Only a woman has an appointment within 3 days. The man is in the next
-    // window, and nobody else can be earlier.
+    // Only a woman has a slot within 3 days. The man is in the next window,
+    // and no one else can be earlier.
     let found = client
         .earliest(&query, 1, None, &wanted(None, false))
         .await
@@ -424,7 +425,7 @@ async fn reads_on_until_enough_have_the_gender() {
 }
 
 #[tokio::test]
-async fn stops_when_everybody_else_is_too_far_away() {
+async fn stops_when_everyone_else_is_too_far_away() {
     let server = Server::start(answer).await;
     let mut query = dentists();
     query.radius = Some(12);
@@ -435,18 +436,19 @@ async fn stops_when_everybody_else_is_too_far_away() {
     assert_eq!((found.checked, found.radius), (1, Some(12)));
     assert_eq!(found.appointments[0].practitioner.distance, Some(11.1));
     assert!(found.complete);
-    // The second page is too far away, so there is no third one.
+    // The second page is too far away, so the third isn't loaded.
     let requests = server.requests.lock().unwrap();
     let mut queries = requests.iter().filter_map(|(parts, _)| parts.uri.query());
     assert!(queries.all(|query| query != "page=2"));
 }
 
 #[tokio::test]
-async fn spends_no_requests_on_blocked_profiles() {
+async fn skips_blocked_profiles_without_requests() {
     let server = Server::start(answer).await;
     let mut query = dentists();
     query.blocked = vec!["praxis-2".to_owned()];
-    // The only one within 3 days is blocked, and comes again within 14.
+    // The only practitioner within 3 days is blocked and shows up again within
+    // 14.
     let wanted = wanted(None, false);
     let found = server.client().earliest(&query, 1, None, &wanted).await;
     let found = found.unwrap();
@@ -458,7 +460,7 @@ async fn spends_no_requests_on_blocked_profiles() {
 }
 
 #[tokio::test]
-async fn finds_kinds_of_appointments_by_name() {
+async fn finds_appointment_types_by_name() {
     let server = Server::start(answer).await;
     let client = server.client();
     let mut query = dentists();
@@ -466,43 +468,44 @@ async fn finds_kinds_of_appointments_by_name() {
     let public = Some(Insurance::Public);
     let find = async |query: &SearchQuery, reasons: &[&str], insurance, new_patient| {
         let wanted = Wanted {
-            reasons: reasons.iter().map(|&name| name.to_owned()).collect(),
+            appointment_types: reasons.iter().map(|&name| name.to_owned()).collect(),
             insurance,
             new_patient,
             ..Wanted::default()
         };
         client.earliest(query, 9, Some(DAY), &wanted).await.unwrap()
     };
-    // Three have the same profile, whatever Doctolib picked. The earlier one
-    // of two kinds counts.
+    // Three share a profile regardless of Doctolib's suggestion. The earlier
+    // of two types wins.
     query.within = None;
     let found = find(&query, &["reinigung", "KONTROLLE"], None, false).await;
     let kinds = found.appointments.iter();
     let kinds: Vec<_> = kinds
-        .map(|a| a.practitioner.visit_reason.as_ref().unwrap().id)
+        .map(|a| a.practitioner.appointment_type.as_ref().unwrap().id)
         .collect();
     assert_eq!(kinds, [2, 2, 2]);
-    assert_eq!(found.reasons, ["reinigung", "KONTROLLE"]);
-    // Two have no page, and one no such kind.
-    assert_eq!((found.checked, found.left_out), (6, 3));
+    assert_eq!(found.appointment_types, ["reinigung", "KONTROLLE"]);
+    // Two have no profile page, one doesn't offer this type.
+    assert_eq!((found.checked, found.excluded), (6, 3));
 
-    // Whole words only, and nothing free is not left out.
-    assert_eq!(find(&query, &["kontroll"], None, false).await.left_out, 6);
+    // Only whole words match. Having no slots doesn't count as excluded.
+    assert_eq!(find(&query, &["kontroll"], None, false).await.excluded, 6);
     let found = find(&query, &["Kalender"], None, true).await;
-    assert_eq!((found.appointments.len(), found.left_out), (0, 5));
-    // It names no insurance, and the search says that it is private.
+    assert_eq!((found.appointments.len(), found.excluded), (0, 5));
+    // The profile doesn't mention insurance, but the search says it's private.
     let found = find(&query, &["Kalender"], public, true).await;
-    assert_eq!(found.left_out, 6);
+    assert_eq!(found.excluded, 6);
 
     query.within = Some(u32::MAX);
     let wanted = Wanted {
-        reasons: vec!["Kontrolle".to_owned()],
+        appointment_types: vec!["Kontrolle".to_owned()],
         ..Wanted::default()
     };
     let error = client.earliest(&query, 9, None, &wanted).await.unwrap_err();
     assert_eq!(error.status(), "invalid_input");
 
-    // Doctolib does not know these kinds, so the window is checked here.
+    // Doctolib doesn't know about these types, so the deadline is checked
+    // here.
     query.within = Some(60);
     let found = find(&query, &["Kontrolle mit"], None, false).await;
     assert_eq!(found.within, None);
@@ -515,20 +518,20 @@ async fn finds_kinds_of_appointments_by_name() {
 }
 
 #[tokio::test]
-async fn offers_new_patients_only_what_they_can_book() {
+async fn filters_for_new_patients() {
     let server = Server::start(answer).await;
     let client = server.client();
     let mut query = slots("/x/erika-muster", None);
     query.new_patient = true;
     query.insurance = Some(Insurance::Public);
     // The check-up is closed to new patients with public insurance.
-    assert_eq!(client.slots(&query).await.unwrap().visit_reason.id, 4);
+    assert_eq!(client.slots(&query).await.unwrap().appointment_type.id, 4);
     query.insurance = None;
-    // Nobody else can book the check-up, so it is closed to all of them.
+    // Only they could book the check-up, so it's closed to all new patients.
     let (status, ids) = offered(&client, &query).await;
     assert_eq!(
         (&*status, ids),
-        ("ambiguous_reason", vec!["2".into(), "4".into()])
+        ("ambiguous_type", vec!["2".into(), "4".into()])
     );
 
     let mut query = dentists();
@@ -536,19 +539,19 @@ async fn offers_new_patients_only_what_they_can_book() {
     let public = wanted(Some(Insurance::Public), true);
     let found = client.earliest(&query, 5, Some(FAR), &public);
     let found = found.await.unwrap();
-    // The first time was in the closed calendar.
+    // The first slot was in the closed calendar.
     let shown = found.appointments.iter();
     let shown: Vec<_> = shown
         .map(|a| (&*a.practitioner.name, &a.time[..10]))
         .collect();
     assert_eq!(shown, [("Praxis 3", "2099-01-27")]);
-    // One is closed, and one has nothing in the open calendar.
-    assert_eq!((found.checked, found.left_out), (4, 2));
+    // One is closed, the other has no slots in the open calendar.
+    assert_eq!((found.checked, found.excluded), (4, 2));
     assert!(found.new_patient);
 }
 
 #[tokio::test]
-async fn offers_only_what_fits_the_age() {
+async fn filters_by_age() {
     let server = Server::start(answer).await;
     let client = server.client();
     let mut query = slots("/x/praxis-3", None);
@@ -559,7 +562,7 @@ async fn offers_only_what_fits_the_age() {
     }
     let mut query = dentists();
     query.within = Some(8);
-    // Only one of the calendars is for adults.
+    // Only one of the calendars accepts adults.
     for (age, asks) in [("6", false), ("40", true)] {
         let wanted = Wanted {
             age: Age::parse(age),
@@ -591,8 +594,8 @@ async fn leaves_out_appointments_for_another_insurance() {
         let found = found.await.unwrap();
         let names = found.appointments.iter().map(|a| &*a.practitioner.name);
         assert_eq!(names.collect::<Vec<_>>(), [name]);
-        // Without a profile, nobody knows.
-        assert_eq!((found.checked, found.left_out), (4, 3));
+        // Without a profile, there's no way to tell.
+        assert_eq!((found.checked, found.excluded), (4, 3));
         assert_eq!(found.insurance, Some(insurance));
     }
     let requests = server.requests.lock().unwrap();
@@ -601,7 +604,7 @@ async fn leaves_out_appointments_for_another_insurance() {
 }
 
 #[tokio::test]
-async fn knows_the_insurances_of_germany_only() {
+async fn supports_insurance_types_only_in_germany() {
     let server = Server::start(answer).await;
     let italian = server.client().for_country(Country::Italy).unwrap();
     let mut query = slots("/x/erika-muster", Some("1"));
@@ -619,8 +622,7 @@ async fn knows_the_insurances_of_germany_only() {
     assert!(profile.ends_with("&locale=it"), "{profile}");
 }
 
-/// A practice that is free on the first day, then on the 41st and on the 45th,
-/// and opens no further days.
+/// A practice with slots on days 1, 41 and 45 and no days open after that.
 fn over_months(parts: &Parts, _: &str) -> Response {
     let query = parts.uri.query().unwrap_or_default();
     if parts.uri.path() != "/availabilities.json" {
@@ -651,7 +653,7 @@ fn over_months(parts: &Parts, _: &str) -> Response {
 }
 
 #[tokio::test]
-async fn lists_months_and_skips_empty_weeks() {
+async fn skips_empty_weeks_when_listing_months() {
     let server = Server::start(over_months).await;
     let list = async |days| {
         let mut query = slots("/x/erika-muster", Some("Kontrolle"));
@@ -660,22 +662,23 @@ async fn lists_months_and_skips_empty_weeks() {
         let found = server.client().slots(&query).await.unwrap();
         let free = found.slots.iter().map(|time| time[..10].to_owned());
         let next = found.next_slot.map(|time| time[..10].to_owned());
-        // The first request is for the profile.
+        // The first request loads the profile.
         let requests = server.count() - before - 1;
         (free.collect::<Vec<_>>(), next, found.not_yet_open, requests)
     };
     let (first, second, third) = ("2027-01-20", "2027-03-01", "2027-03-05");
     let days = |days: &[&str]| days.iter().map(ToString::to_string).collect::<Vec<_>>();
-    // The second request is for days 16 to 30, which name the next one.
+    // The second request covers days 16 to 30 and reveals the next slot.
     let next = Some(second.to_owned());
     assert_eq!(list(30).await, (days(&[first]), next, false, 2));
     assert_eq!(list(41).await, (days(&[first, second]), None, false, 3));
-    // The days after the last one are not open, so nobody asks further.
+    // Days after the last one aren't open yet, so there are no further
+    // requests.
     let all = days(&[first, second, third]);
     assert_eq!(list(180).await, (all, None, false, 4));
 }
 
-/// Like [`over_months`], for everybody at a place.
+/// Like [`over_months`], but for everyone near a location.
 fn months_at_a_place(parts: &Parts, body: &str) -> Response {
     if parts.uri.path() == "/availabilities.json" {
         over_months(parts, body)
@@ -685,7 +688,7 @@ fn months_at_a_place(parts: &Parts, body: &str) -> Response {
 }
 
 #[tokio::test]
-async fn finds_the_earliest_when_the_user_has_time() {
+async fn finds_the_earliest_within_requested_hours() {
     let server = Server::start(months_at_a_place).await;
     let find = async |weekday, within| {
         let hours = Hours {
@@ -707,7 +710,7 @@ async fn finds_the_earliest_when_the_user_has_time() {
         let first = first.map(|first| first.time[..10].to_owned());
         (first, found.until.unwrap().to_string())
     };
-    // The first one is on a Wednesday, and the next ones after empty weeks.
+    // The first slot is on a Wednesday, the others follow after empty weeks.
     let end = "2027-03-20".to_owned();
     for (weekday, day) in [
         (Weekday::Wed, "2027-01-20"),
@@ -717,12 +720,12 @@ async fn finds_the_earliest_when_the_user_has_time() {
         assert_eq!(find(weekday, None).await, (Some(day.into()), end.clone()));
     }
     assert_eq!(find(Weekday::Sat, None).await, (None, end));
-    // The next one is later than asked for.
+    // The next slot is past the deadline.
     let few = find(Weekday::Mon, Some(8)).await;
     assert_eq!(few, (None, "2027-01-28".to_owned()));
 }
 
-/// Everybody is free in 23 hours, which is on the next day.
+/// Everyone has a slot in 23 hours, which is the next day.
 fn tomorrow(parts: &Parts, body: &str) -> Response {
     if parts.uri.path() != "/availabilities.json" {
         return answer(parts, body);
@@ -740,7 +743,7 @@ fn tomorrow(parts: &Parts, body: &str) -> Response {
 }
 
 #[tokio::test]
-async fn looks_until_the_end_of_the_last_day() {
+async fn includes_the_entire_last_day() {
     let server = Server::start(tomorrow).await;
     let query = SearchQuery {
         within: Some(1),
@@ -756,10 +759,10 @@ async fn looks_until_the_end_of_the_last_day() {
     };
     let client = server.client();
     let first = client.earliest(&query, 9, None, &wanted).await.unwrap();
-    // Nobody is found within a day in the search, so ask for kinds by name.
+    // The search finds no one within a day, so search by type instead.
     assert_eq!(first.checked, 0);
     let wanted = Wanted {
-        reasons: vec!["Kontrolle".to_owned()],
+        appointment_types: vec!["Kontrolle".to_owned()],
         ..wanted
     };
     let found = client.earliest(&query, 1, None, &wanted).await.unwrap();
@@ -767,13 +770,13 @@ async fn looks_until_the_end_of_the_last_day() {
 }
 
 #[tokio::test]
-async fn lists_only_when_the_user_has_time() {
+async fn lists_only_matching_hours() {
     let server = Server::start(over_months).await;
     let mut query = slots("/x/erika-muster", Some("Kontrolle"));
     query.hours.weekdays = vec![Weekday::Mon];
     query.days = 30;
     let found = server.client().slots(&query).await.unwrap();
-    // Nothing fits in these days, but the next one does.
+    // Nothing matches in this period, but the next slot does.
     assert_eq!(found.slots.len(), 0);
     assert!(found.next_slot.unwrap().starts_with("2027-03-01"));
     assert_eq!(found.hours.unwrap().weekdays, [Weekday::Mon]);
@@ -789,8 +792,8 @@ async fn lists_only_when_the_user_has_time() {
 const FIRST: &str = "2099-01-21T09:00:00.000+01:00";
 const SECOND: &str = "2099-01-22T09:00:00.000+01:00";
 
-/// Somebody has a free time with a substitute and one on request. Those with
-/// the second kind of appointment have only one on request.
+/// A practitioner with one slot covered by a substitute and one on request.
+/// Those with the second appointment type only have the latter.
 fn on_request(parts: &Parts, body: &str) -> Response {
     if parts.uri.path() != "/availabilities.json" {
         return answer(parts, body);
@@ -802,11 +805,11 @@ fn on_request(parts: &Parts, body: &str) -> Response {
         json!([])
     };
     let others = json!({ "Dr. Max  Beispiel": { "slots": [SECOND, { "start_date": FIRST }] } });
-    // For longer periods, there is one that can be booked, but much later.
+    // For longer periods, there is a bookable slot much later.
     let long = parts.uri.query().unwrap().contains("limit=15") && !bookable;
     let next = long.then_some("2099-06-01T09:00:00.000+01:00");
     if parts.uri.query().unwrap().contains("start_date=2099-02-04") && bookable {
-        // The second period, for hours that do not fit in the first one.
+        // The second period, for hours that don't match anything in the first.
         return Json(json!({ "availabilities": [{ "slots": [LATE] }] })).into_response();
     }
     Json(json!({ "next_slot": next, "availabilities": [
@@ -820,7 +823,7 @@ const LATE: &str = "2099-02-10T11:00:00.000+01:00";
 const DAY_BEFORE: &str = "2099-01-20T09:00:00.000+01:00";
 
 #[tokio::test]
-async fn names_substitutes_and_requests() {
+async fn reports_substitutes_and_requests() {
     let server = Server::start(on_request).await;
     let client = server.client();
     let mut query = slots("/x/erika-muster", Some("Kontrolle"));
@@ -837,7 +840,7 @@ async fn names_substitutes_and_requests() {
         ("Dr. Max Beispiel", &found.slots)
     );
 
-    // What can be booked goes first, although the other is earlier.
+    // Bookable slots are preferred, even if one on request is earlier.
     for hours in [
         Hours::default(),
         Hours {
@@ -853,7 +856,7 @@ async fn names_substitutes_and_requests() {
         let found = found.unwrap().appointments;
         let shown = found
             .iter()
-            .map(|one| (&*one.time, one.request, one.substitute.is_some()));
+            .map(|one| (&*one.time, one.on_request, one.substitute.is_some()));
         assert_eq!(
             shown.collect::<Vec<_>>(),
             [(DAY_BEFORE, true, false), (FIRST, false, true)]
@@ -862,10 +865,10 @@ async fn names_substitutes_and_requests() {
 }
 
 #[tokio::test]
-async fn looks_further_before_it_shows_a_request() {
+async fn prefers_a_later_bookable_slot_to_a_request() {
     let server = Server::start(on_request).await;
-    // On Tuesdays, the first period has only a request, and the second one a
-    // time that can be booked.
+    // On Tuesdays, the first period only has a slot on request, the second a
+    // bookable one.
     let hours = Hours {
         weekdays: vec![Weekday::Tue],
         ..Hours::default()
@@ -880,16 +883,16 @@ async fn looks_further_before_it_shows_a_request() {
         query.radius = Some(12);
         let found = client.earliest(&query, 1, Some(FAR), wanted).await;
         let mut found = found.unwrap().appointments;
-        found.pop().map(|one| (one.time, one.request))
+        found.pop().map(|one| (one.time, one.on_request))
     };
     assert_eq!(first(&wanted).await, Some((LATE.to_owned(), false)));
-    // That is too late in the day here.
+    // That slot is too late in the day this time.
     wanted.hours.before = Some(jiff::civil::time(10, 0, 0, 0));
     assert_eq!(first(&wanted).await, Some((DAY_BEFORE.to_owned(), true)));
 }
 
-/// A practice with a time on request after three weeks, and one that can be
-/// booked after six.
+/// A practice with a slot on request after three weeks and a bookable one
+/// after six.
 fn request_between(parts: &Parts, _: &str) -> Response {
     let query = parts.uri.query().unwrap_or_default();
     if parts.uri.path() != "/availabilities.json" {
@@ -906,7 +909,7 @@ fn request_between(parts: &Parts, _: &str) -> Response {
 }
 
 #[tokio::test]
-async fn lists_requests_before_the_next_bookable_time() {
+async fn lists_requests_before_the_next_bookable_slot() {
     let server = Server::start(request_between).await;
     let mut query = slots("/x/erika-muster", Some("Kontrolle"));
     query.from = Some(FAR);
@@ -915,7 +918,7 @@ async fn lists_requests_before_the_next_bookable_time() {
     assert_eq!(found.requests, [LATE]);
 }
 
-/// Everybody has only a time on request, after three weeks.
+/// Everyone has just one slot, on request, after three weeks.
 fn request_later(parts: &Parts, body: &str) -> Response {
     if parts.uri.path() != "/availabilities.json" {
         return answer(parts, body);
@@ -934,17 +937,16 @@ fn request_later(parts: &Parts, body: &str) -> Response {
 async fn finds_a_request_after_the_first_days() {
     let server = Server::start(request_later).await;
     let wanted = Wanted {
-        reasons: vec!["Kontrolle".to_owned()],
+        appointment_types: vec!["Kontrolle".to_owned()],
         ..Wanted::default()
     };
     let found = server.client();
     let found = found.earliest(&dentists(), 1, Some(FAR), &wanted).await;
     let first = &found.unwrap().appointments[0];
-    assert_eq!((&*first.time, first.request), (LATE, true));
+    assert_eq!((&*first.time, first.on_request), (LATE, true));
 }
 
-/// Everybody has a time on request tomorrow, and one that can be booked after
-/// some weeks.
+/// Everyone has a slot on request tomorrow and a bookable one weeks later.
 fn request_tomorrow(parts: &Parts, body: &str) -> Response {
     if parts.uri.path() != "/availabilities.json" {
         return answer(parts, body);
@@ -955,10 +957,10 @@ fn request_tomorrow(parts: &Parts, body: &str) -> Response {
 }
 
 #[tokio::test]
-async fn shows_a_request_if_the_bookable_time_is_too_late() {
+async fn falls_back_to_a_request_if_the_bookable_slot_is_too_late() {
     let server = Server::start(request_tomorrow).await;
     let wanted = Wanted {
-        reasons: vec!["Kontrolle".to_owned()],
+        appointment_types: vec!["Kontrolle".to_owned()],
         ..Wanted::default()
     };
     for (within, request) in [(Some(7), true), (None, false)] {
@@ -967,12 +969,12 @@ async fn shows_a_request_if_the_bookable_time_is_too_late() {
             ..dentists()
         };
         let found = server.client().earliest(&query, 1, None, &wanted).await;
-        assert_eq!(found.unwrap().appointments[0].request, request);
+        assert_eq!(found.unwrap().appointments[0].on_request, request);
     }
 }
 
 #[tokio::test]
-async fn refuses_numbers_out_of_range() {
+async fn rejects_numbers_out_of_range() {
     let server = Server::start(answer).await;
     let client = server.client();
     for days in [0, 181] {

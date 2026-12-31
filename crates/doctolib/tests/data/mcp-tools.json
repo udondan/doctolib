@@ -1,18 +1,18 @@
 [
   {
     "name": "doctolib_appointments",
-    "title": "Appointments of the user",
-    "description": "Lists the user's own appointments on Doctolib in Germany: confirmed ones, requested ones the practice has not confirmed yet (`pending`), or with `past` only the past ones, each with time, practitioner, speciality and the person it is for. These are health data, so use it only if the task needs them. To find new free appointments, use doctolib_earliest or doctolib_slots. Without a sign-in it fails with login_required: call doctolib_login, or the user runs `doctolib login` in a terminal.",
+    "title": "List the user's appointments",
+    "description": "Lists the appointments in the user's German Doctolib account with time, practitioner, specialty and patient: confirmed ones, requests the practice hasn't confirmed yet (`pending`), or past ones if `past` is set. This is health data, so only use it if the task requires it. To find new appointments, use doctolib_earliest or doctolib_slots. Fails with `login_required` if the user isn't signed in; call doctolib_login, or ask the user to run `doctolib login` in a terminal.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "past": {
           "default": false,
-          "description": "Lists every past appointment instead of those to come. Default: false.",
+          "description": "Lists all past appointments instead of upcoming ones. Defaults to\nfalse.",
           "type": "boolean"
         },
         "person": {
-          "description": "Only those for this person: a first name or a whole name, like `Mia`.\nDefault: everybody in the account.",
+          "description": "Only appointments for this person, by first name or full name, e.g.\n`Mia`. Defaults to everyone in the account.",
           "type": [
             "string",
             "null"
@@ -52,7 +52,7 @@
           "type": "object"
         },
         "OwnAppointment": {
-          "description": "An appointment of the account.",
+          "description": "An appointment in the user's account.",
           "properties": {
             "address": {
               "anyOf": [
@@ -63,7 +63,14 @@
                   "type": "null"
                 }
               ],
-              "description": "Where the practice is."
+              "description": "Address of the practice."
+            },
+            "appointment_type": {
+              "description": "Appointment type, if known.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "canceled": {
               "type": "boolean"
@@ -75,14 +82,14 @@
               ]
             },
             "id": {
-              "description": "Its number, to cancel it.",
+              "description": "ID for canceling the appointment.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "patient": {
-              "description": "Whom the appointment is for.",
+              "description": "The patient.",
               "type": [
                 "string",
                 "null"
@@ -93,35 +100,28 @@
               "type": "boolean"
             },
             "practitioner": {
-              "description": "The name of the practitioner or the practice.",
+              "description": "Name of the practitioner or practice.",
               "type": "string"
             },
-            "speciality": {
+            "specialty": {
               "type": [
                 "string",
                 "null"
               ]
             },
             "start": {
-              "description": "In the local time of the practice.",
+              "description": "Start time in the practice's local time.",
               "type": "string"
             },
             "substitute": {
-              "description": "Who stands in for the practitioner.",
+              "description": "Substitute covering for the practitioner.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "url": {
-              "description": "The page of the practitioner on Doctolib.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "visit_reason": {
-              "description": "The kind of appointment, if Doctolib says.",
+              "description": "The practitioner's Doctolib profile.",
               "type": [
                 "string",
                 "null"
@@ -133,9 +133,9 @@
             "start",
             "end",
             "practitioner",
-            "speciality",
+            "specialty",
             "substitute",
-            "visit_reason",
+            "appointment_type",
             "patient",
             "address",
             "canceled",
@@ -148,25 +148,25 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "confirmed": {
-          "description": "Confirmed, the next ones.",
+          "description": "Upcoming appointments that are confirmed.",
           "items": {
             "$ref": "#/$defs/OwnAppointment"
           },
           "type": "array"
         },
-        "more": {
-          "description": "Whether Doctolib has more to come than these.",
+        "has_more": {
+          "description": "Whether Doctolib has more upcoming appointments than listed here.",
           "type": "boolean"
         },
         "past": {
-          "description": "In the past, the last ones first. Only there if asked for, and then the\nothers are not.",
+          "description": "Past appointments, most recent first. Only included on request, in\nwhich case the other lists are empty.",
           "items": {
             "$ref": "#/$defs/OwnAppointment"
           },
           "type": "array"
         },
         "pending": {
-          "description": "Requested, but not confirmed by the practice yet.",
+          "description": "Requested appointments the practice hasn't confirmed yet.",
           "items": {
             "$ref": "#/$defs/OwnAppointment"
           },
@@ -177,12 +177,12 @@
         "confirmed",
         "pending",
         "past",
-        "more"
+        "has_more"
       ],
       "type": "object"
     },
     "annotations": {
-      "title": "Appointments of the user",
+      "title": "List the user's appointments",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -191,20 +191,20 @@
   },
   {
     "name": "doctolib_block",
-    "title": "Block a practitioner or a practice",
-    "description": "Puts a profile on the blocklist of the user, so that doctolib_search and doctolib_earliest leave it out from now on. Useful for practices that come up again and again and do not fit, like those that offer nothing for the insurance of the user. A profile that is blocked already gets the new note. It changes only a file on the computer of the user, nothing on Doctolib, and doctolib_unblock undoes it.",
+    "title": "Block a profile",
+    "description": "Adds a profile to the user's blocklist, which hides it from doctolib_search and doctolib_earliest. Useful for practices that keep coming up but don't suit the user, for example because they don't accept their insurance. If the profile is already blocked, its note is updated. Only changes a file on the user's computer, nothing on Doctolib. Undo it with doctolib_unblock.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "note": {
-          "description": "Why, for the user, like `only for self-payers`.",
+          "description": "A note for the user on why it's blocked, e.g. `private patients only`.",
           "type": [
             "string",
             "null"
           ]
         },
         "url": {
-          "description": "The `url` of a search result, or of any profile on Doctolib.",
+          "description": "The `url` of a search result or any other Doctolib profile.",
           "type": "string"
         }
       },
@@ -221,14 +221,14 @@
           "type": "string"
         },
         "note": {
-          "description": "Why it is blocked.",
+          "description": "Why the user blocked it.",
           "type": [
             "string",
             "null"
           ]
         },
         "url": {
-          "description": "The page on Doctolib. It counts for all practices of the profile.",
+          "description": "Doctolib profile page. Applies to all practices of the profile.",
           "type": "string"
         }
       },
@@ -239,7 +239,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Block a practitioner or a practice",
+      "title": "Block a profile",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -248,8 +248,8 @@
   },
   {
     "name": "doctolib_blocklist",
-    "title": "Blocklist of the user",
-    "description": "Lists the practitioners and practices that the user does not want to see in doctolib_search and doctolib_earliest, each with the reason if there is one. Takes no input.",
+    "title": "Show the blocklist",
+    "description": "Lists the practitioners and practices the user has hidden from doctolib_search and doctolib_earliest, with their notes. Takes no input.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -264,14 +264,14 @@
               "type": "string"
             },
             "note": {
-              "description": "Why it is blocked.",
+              "description": "Why the user blocked it.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "url": {
-              "description": "The page on Doctolib. It counts for all practices of the profile.",
+              "description": "Doctolib profile page. Applies to all practices of the profile.",
               "type": "string"
             }
           },
@@ -299,7 +299,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Blocklist of the user",
+      "title": "Show the blocklist",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -309,11 +309,11 @@
   {
     "name": "doctolib_book",
     "title": "Book an appointment",
-    "description": "Books a free appointment on Doctolib in Germany for the user or a person in their account. This is a real appointment at a practice. Get the time from doctolib_slots or doctolib_earliest first. With `preview`, it books nothing and returns what would be booked, with the price and the notices of the practice. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_booking on`, with login_required without a sign-in, and with needs_website if the practice has questions or wants a referral or a payment: then only the user can book, at the url in the error. After outcome_unknown, look at doctolib_appointments before you call it again, or it can book twice.",
+    "description": "Books a real appointment at a practice through the user's German Doctolib account, for the user or someone else in their account. Get the start time from doctolib_slots or doctolib_earliest first. With `preview`, nothing is booked and the tool returns what would be booked, including the price and the practice's notices. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. Fails with `needs_website` if the practice asks questions or requires a referral or payment; the user then has to book at the URL in the error. After `outcome_unknown`, check doctolib_appointments before trying again to avoid booking twice.",
     "inputSchema": {
       "$defs": {
         "Insurance": {
-          "description": "The kind of insurance of the patient.",
+          "description": "The patient's type of health insurance.",
           "enum": [
             "public",
             "private"
@@ -324,11 +324,23 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "address": {
-          "description": "The address of the patient, like `Musterweg 1, 12345 Musterstadt`. Only\nneeded after the tool failed with `address_missing`.",
+          "description": "The patient's address, e.g. `Musterweg 1, 12345 Musterstadt`. Only\nneeded after an `address_missing` error.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "appointment_type": {
+          "description": "Appointment type: its ID or part of its name. Optional if there is only\none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "existing_patient": {
+          "default": false,
+          "description": "Whether the patient has been to this practice before. Defaults to\nfalse.",
+          "type": "boolean"
         },
         "insurance": {
           "anyOf": [
@@ -339,15 +351,10 @@
               "type": "null"
             }
           ],
-          "description": "The insurance of the patient: `public` (gesetzlich) or `private`\n(privat). Default: the one in the settings of the user, else in their\naccount."
-        },
-        "known": {
-          "default": false,
-          "description": "Whether the patient has been to this practice before. Default: false.",
-          "type": "boolean"
+          "description": "The patient's insurance: `public` (gesetzlich) or `private` (privat).\nDefaults to the user's setting, then to the insurance saved in their\naccount."
         },
         "person": {
-          "description": "Whom it is for: a person in the account, like `Mia`. Default: the user.",
+          "description": "The patient: a person in the account, e.g. `Mia`. Defaults to the user.",
           "type": [
             "string",
             "null"
@@ -355,22 +362,15 @@
         },
         "preview": {
           "default": false,
-          "description": "Reserves the time only for a moment, shows what would be booked, and\nbooks nothing. Default: false.",
+          "description": "Shows what would be booked without booking it. Reserves the slot for a\nmoment to do so. Defaults to false.",
           "type": "boolean"
         },
-        "reason": {
-          "description": "The kind of appointment: its number or a part of its name. Not needed\nif there is only one.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "time": {
-          "description": "The time, from `doctolib_slots` or `doctolib_earliest`, or like\n`2027-01-31 09:00`.",
+          "description": "Start time from `doctolib_slots` or `doctolib_earliest`, or in the form\n`2027-01-31 09:00`.",
           "type": "string"
         },
         "url": {
-          "description": "The `url` of the profile. With `pid` in it, only that practice counts.",
+          "description": "The profile's `url`. If it contains a `pid`, only that practice is\nconsidered.",
           "type": "string"
         }
       },
@@ -411,10 +411,13 @@
           "type": "object"
         },
         "BookingPlan": {
-          "description": "An appointment that Doctolib holds for the user, before it is booked.",
+          "description": "Details of a reserved appointment before it's booked.",
           "properties": {
             "address": {
               "$ref": "#/$defs/Address"
+            },
+            "appointment_type": {
+              "$ref": "#/$defs/TypeName"
             },
             "insurance": {
               "anyOf": [
@@ -427,21 +430,21 @@
               ]
             },
             "name": {
-              "description": "The name of the practitioner or the practice.",
+              "description": "Name of the practitioner or practice.",
               "type": "string"
             },
             "new_patient": {
               "type": "boolean"
             },
             "notices": {
-              "description": "What the practice wants the patient to know.",
+              "description": "Notices from the practice.",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "patient": {
-              "description": "Whom the appointment is for.",
+              "description": "The patient.",
               "type": "string"
             },
             "patient_address": {
@@ -453,7 +456,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The address of the patient, if the practice wants it."
+              "description": "The patient's address, if the practice requires it."
             },
             "price": {
               "anyOf": [
@@ -466,29 +469,26 @@
               ]
             },
             "start": {
-              "description": "In the local time of the practice.",
+              "description": "Start time in the practice's local time.",
               "type": "string"
             },
             "substitute": {
-              "description": "Who stands in for the practitioner.",
+              "description": "Substitute covering for the practitioner.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "url": {
-              "description": "The page on Doctolib.",
+              "description": "Doctolib profile page.",
               "type": "string"
-            },
-            "visit_reason": {
-              "$ref": "#/$defs/ReasonName"
             }
           },
           "required": [
             "start",
             "name",
             "address",
-            "visit_reason",
+            "appointment_type",
             "patient",
             "patient_address",
             "new_patient",
@@ -501,7 +501,7 @@
           "type": "object"
         },
         "Insurance": {
-          "description": "The kind of insurance of the patient.",
+          "description": "The patient's type of health insurance.",
           "enum": [
             "public",
             "private"
@@ -509,7 +509,7 @@
           "type": "string"
         },
         "OwnAppointment": {
-          "description": "An appointment of the account.",
+          "description": "An appointment in the user's account.",
           "properties": {
             "address": {
               "anyOf": [
@@ -520,7 +520,14 @@
                   "type": "null"
                 }
               ],
-              "description": "Where the practice is."
+              "description": "Address of the practice."
+            },
+            "appointment_type": {
+              "description": "Appointment type, if known.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "canceled": {
               "type": "boolean"
@@ -532,14 +539,14 @@
               ]
             },
             "id": {
-              "description": "Its number, to cancel it.",
+              "description": "ID for canceling the appointment.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "patient": {
-              "description": "Whom the appointment is for.",
+              "description": "The patient.",
               "type": [
                 "string",
                 "null"
@@ -550,35 +557,28 @@
               "type": "boolean"
             },
             "practitioner": {
-              "description": "The name of the practitioner or the practice.",
+              "description": "Name of the practitioner or practice.",
               "type": "string"
             },
-            "speciality": {
+            "specialty": {
               "type": [
                 "string",
                 "null"
               ]
             },
             "start": {
-              "description": "In the local time of the practice.",
+              "description": "Start time in the practice's local time.",
               "type": "string"
             },
             "substitute": {
-              "description": "Who stands in for the practitioner.",
+              "description": "Substitute covering for the practitioner.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "url": {
-              "description": "The page of the practitioner on Doctolib.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "visit_reason": {
-              "description": "The kind of appointment, if Doctolib says.",
+              "description": "The practitioner's Doctolib profile.",
               "type": [
                 "string",
                 "null"
@@ -590,9 +590,9 @@
             "start",
             "end",
             "practitioner",
-            "speciality",
+            "specialty",
             "substitute",
-            "visit_reason",
+            "appointment_type",
             "patient",
             "address",
             "canceled",
@@ -609,7 +609,7 @@
               "type": "number"
             },
             "to": {
-              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "description": "Upper end of the price range. Same as `from` for fixed prices, `None`\nif unknown.",
               "format": "double",
               "type": [
                 "number",
@@ -623,8 +623,8 @@
           ],
           "type": "object"
         },
-        "ReasonName": {
-          "description": "A kind of appointment.",
+        "TypeName": {
+          "description": "An appointment type.",
           "properties": {
             "id": {
               "format": "uint64",
@@ -653,15 +653,15 @@
               "type": "null"
             }
           ],
-          "description": "The new appointment, with the id to cancel it."
+          "description": "The new appointment, including the ID for canceling it."
         },
         "booked": {
-          "description": "Whether it is booked. False for a preview.",
+          "description": "Whether the appointment was booked. False for a preview.",
           "type": "boolean"
         },
         "plan": {
           "$ref": "#/$defs/BookingPlan",
-          "description": "What was asked for, with the price and the notices of the practice."
+          "description": "Details of the booking, including the price and the practice's notices."
         }
       },
       "required": [
@@ -682,26 +682,26 @@
   {
     "name": "doctolib_cancel",
     "title": "Cancel an appointment",
-    "description": "Cancels an upcoming appointment of the user on Doctolib in Germany, for good: the time can be gone right after. Get the id from doctolib_appointments. With `preview`, it cancels nothing and returns the appointment, and whether it is so late that the practice may charge a fee. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_booking on`, and with login_required without a sign-in. After outcome_unknown, look at doctolib_appointments.",
+    "description": "Cancels an upcoming appointment in the user's German Doctolib account. This can't be undone, and the slot may be taken by someone else right away. Get the ID from doctolib_appointments. With `preview`, nothing is canceled and the tool returns the appointment and whether it's so close that the practice may charge a fee. Fails with `not_enabled` until the user runs `doctolib config set agent_booking on` in a terminal, and with `login_required` if they aren't signed in. After `outcome_unknown`, check doctolib_appointments.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "appointment": {
-          "description": "The `id` of the appointment from `doctolib_appointments`, or its time,\nlike `2027-01-31 09:00`.",
+          "description": "The appointment's `id` from `doctolib_appointments`, or its start time,\ne.g. `2027-01-31 09:00`.",
           "type": "string"
         },
         "message": {
           "default": "",
-          "description": "A message to the practice, up to 160 characters.",
+          "description": "Message to the practice, up to 160 characters.",
           "type": "string"
         },
         "preview": {
           "default": false,
-          "description": "Shows the appointment and cancels nothing. Default: false.",
+          "description": "Shows the appointment without canceling it. Defaults to false.",
           "type": "boolean"
         },
         "reason": {
-          "description": "Why, for the practice: `other`, `cannot_attend`, `not_available`,\n`not_needed` or `found_another`. Default: `other`.",
+          "description": "Reason to give the practice: `other`, `cannot_attend`, `not_available`,\n`not_needed` or `found_another`. Defaults to `other`.",
           "type": [
             "string",
             "null"
@@ -744,7 +744,7 @@
           "type": "object"
         },
         "OwnAppointment": {
-          "description": "An appointment of the account.",
+          "description": "An appointment in the user's account.",
           "properties": {
             "address": {
               "anyOf": [
@@ -755,7 +755,14 @@
                   "type": "null"
                 }
               ],
-              "description": "Where the practice is."
+              "description": "Address of the practice."
+            },
+            "appointment_type": {
+              "description": "Appointment type, if known.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "canceled": {
               "type": "boolean"
@@ -767,14 +774,14 @@
               ]
             },
             "id": {
-              "description": "Its number, to cancel it.",
+              "description": "ID for canceling the appointment.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "patient": {
-              "description": "Whom the appointment is for.",
+              "description": "The patient.",
               "type": [
                 "string",
                 "null"
@@ -785,35 +792,28 @@
               "type": "boolean"
             },
             "practitioner": {
-              "description": "The name of the practitioner or the practice.",
+              "description": "Name of the practitioner or practice.",
               "type": "string"
             },
-            "speciality": {
+            "specialty": {
               "type": [
                 "string",
                 "null"
               ]
             },
             "start": {
-              "description": "In the local time of the practice.",
+              "description": "Start time in the practice's local time.",
               "type": "string"
             },
             "substitute": {
-              "description": "Who stands in for the practitioner.",
+              "description": "Substitute covering for the practitioner.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "url": {
-              "description": "The page of the practitioner on Doctolib.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "visit_reason": {
-              "description": "The kind of appointment, if Doctolib says.",
+              "description": "The practitioner's Doctolib profile.",
               "type": [
                 "string",
                 "null"
@@ -825,9 +825,9 @@
             "start",
             "end",
             "practitioner",
-            "speciality",
+            "specialty",
             "substitute",
-            "visit_reason",
+            "appointment_type",
             "patient",
             "address",
             "canceled",
@@ -843,11 +843,11 @@
           "$ref": "#/$defs/OwnAppointment"
         },
         "canceled": {
-          "description": "Whether it is canceled. False for a preview.",
+          "description": "Whether the appointment was canceled. False for a preview.",
           "type": "boolean"
         },
         "late": {
-          "description": "Whether it is in less than 48 hours, when the practice may charge a fee.",
+          "description": "Whether it's less than 48 hours away, in which case the practice may\ncharge a fee.",
           "type": "boolean"
         }
       },
@@ -868,13 +868,13 @@
   },
   {
     "name": "doctolib_check_watches",
-    "title": "Check the saved searches",
-    "description": "Runs the saved searches once and returns only the appointments that are new since the last check: `new` is empty if there are none. The first check returns everything it finds. One that was gone and is free again counts as new. A search takes about a second for each practitioner, so pass `id` to check only one. A search that failed has an `error`, and the others still count.",
+    "title": "Check saved searches",
+    "description": "Runs the user's saved searches once and returns only appointments that are new since the last check; `new` is empty if there are none. The first check returns everything it finds. A slot that was taken and is available again counts as new. A search takes about a second per practitioner, so pass `id` to run just one. If a search fails, its result contains an `error` and the others are still returned.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "id": {
-          "description": "The number of one saved search. Default: all, one after the other.",
+          "description": "Number of a saved search. Defaults to checking all of them.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -916,7 +916,7 @@
           "type": "object"
         },
         "Checked": {
-          "description": "What a check of a saved search found.",
+          "description": "Result of checking a saved search.",
           "properties": {
             "error": {
               "anyOf": [
@@ -927,7 +927,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Why it could not be checked."
+              "description": "Why the check failed."
             },
             "id": {
               "format": "uint32",
@@ -935,14 +935,14 @@
               "type": "integer"
             },
             "new": {
-              "description": "The appointments that are new since the last check, the earliest first.\nFor a search, the first one of each practitioner, if it is new or\nearlier than before.",
+              "description": "Appointments that are new since the last check, sorted by time. For a\nsearch, this is each practitioner's first slot if it's new or earlier\nthan before.",
               "items": {
                 "$ref": "#/$defs/News"
               },
               "type": "array"
             },
             "over": {
-              "description": "Whether its last day has passed. It can be removed.",
+              "description": "Whether the end date has passed. The search can be deleted.",
               "type": "boolean"
             },
             "title": {
@@ -959,10 +959,10 @@
           "type": "object"
         },
         "ErrorBody": {
-          "description": "An error for machines.",
+          "description": "Machine-readable error.",
           "properties": {
             "candidates": {
-              "description": "What fits, if the error is about a choice.",
+              "description": "Valid choices, for errors about an ambiguous or unknown choice.",
               "items": {
                 "type": "string"
               },
@@ -972,14 +972,14 @@
               "type": "string"
             },
             "retry_after": {
-              "description": "When requests are allowed again, if the error is about that.",
+              "description": "When requests are allowed again, for errors caused by rate limits.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "status": {
-              "description": "A stable name of the kind of error, like `blocked`.",
+              "description": "Stable identifier of the error, e.g. `blocked`.",
               "type": "string"
             }
           },
@@ -990,7 +990,7 @@
           "type": "object"
         },
         "News": {
-          "description": "A free appointment that was not there at the last check.",
+          "description": "An appointment that wasn't available at the last check.",
           "properties": {
             "address": {
               "anyOf": [
@@ -1002,8 +1002,15 @@
                 }
               ]
             },
+            "appointment_type": {
+              "description": "Appointment type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "distance": {
-              "description": "In km from the place of the search.",
+              "description": "Distance from the search location in km.",
               "format": "double",
               "type": [
                 "number",
@@ -1011,26 +1018,19 @@
               ]
             },
             "name": {
-              "description": "The practitioner or the practice.",
+              "description": "Name of the practitioner or practice.",
               "type": "string"
             },
-            "request": {
-              "description": "Whether it can only be requested on the website, and the practice\nconfirms or declines it later.",
+            "on_request": {
+              "description": "True if the appointment can only be requested on the website. The\npractice then accepts or declines the request.",
               "type": "boolean"
             },
             "time": {
-              "description": "In the local time of the practice.",
+              "description": "Start time in the practice's local time.",
               "type": "string"
             },
             "url": {
-              "description": "The page on Doctolib, where appointments are booked.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "visit_reason": {
-              "description": "The kind of appointment.",
+              "description": "Doctolib profile page, where appointments can be booked.",
               "type": [
                 "string",
                 "null"
@@ -1040,8 +1040,8 @@
           "required": [
             "time",
             "name",
-            "visit_reason",
-            "request",
+            "appointment_type",
+            "on_request",
             "address",
             "distance",
             "url"
@@ -1064,7 +1064,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Check the saved searches",
+      "title": "Check saved searches",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -1073,27 +1073,27 @@
   },
   {
     "name": "doctolib_documents",
-    "title": "Documents of the user",
-    "description": "Lists the documents in the user's account on Doctolib in Germany, like prescriptions and invoices, each with its day, kind, practice and the person it is for, not what is in them. These are health data, so use it only if the task needs them. To read one, save it with doctolib_download_documents. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_documents on`, and with login_required without a sign-in: call doctolib_login.",
+    "title": "List the user's documents",
+    "description": "Lists the documents in the user's German Doctolib account, such as prescriptions and invoices, with date, type, sender and patient, but not their contents. This is health data, so only use it if the task requires it. To read a document, download it with doctolib_download_documents. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in; call doctolib_login in that case.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "kind": {
-          "description": "Only this kind, as in the `kind` of the documents, like `prescription`.",
+          "description": "Only documents of this type, using a value from the `kind` field, e.g.\n`prescription`.",
           "type": [
             "string",
             "null"
           ]
         },
         "person": {
-          "description": "Only those of this person: a first name or a whole name, like `Mia`.",
+          "description": "Only documents for this person, by first name or full name, e.g. `Mia`.",
           "type": [
             "string",
             "null"
           ]
         },
         "since": {
-          "description": "Only those from this day on, like `2027-01-31`.",
+          "description": "Only documents from this date onwards, e.g. `2027-01-31`.",
           "type": [
             "string",
             "null"
@@ -1101,7 +1101,7 @@
         },
         "unread": {
           "default": false,
-          "description": "Only those that the user has not opened yet. Default: false.",
+          "description": "Only documents the user hasn't opened yet. Defaults to false.",
           "type": "boolean"
         }
       },
@@ -1110,10 +1110,10 @@
     "outputSchema": {
       "$defs": {
         "Document": {
-          "description": "A document of the account, without what is in it.",
+          "description": "A document in the user's account, without its contents.",
           "properties": {
             "content_type": {
-              "description": "The type of the file, like `application/pdf`.",
+              "description": "MIME type, e.g. `application/pdf`.",
               "type": [
                 "string",
                 "null"
@@ -1131,18 +1131,18 @@
               ]
             },
             "id": {
-              "description": "Its id, to save it.",
+              "description": "ID for downloading the document.",
               "type": "string"
             },
             "kind": {
-              "description": "What it is, as Doctolib names it, like `prescription`.",
+              "description": "Doctolib's name for the document type, e.g. `prescription`.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "patient": {
-              "description": "Whom it is for.",
+              "description": "The patient it belongs to.",
               "type": [
                 "string",
                 "null"
@@ -1155,11 +1155,11 @@
               ]
             },
             "unread": {
-              "description": "Whether nobody has opened it yet.",
+              "description": "Whether it hasn't been opened yet.",
               "type": "boolean"
             },
             "uploaded": {
-              "description": "Whether the user uploaded it.",
+              "description": "Whether the user uploaded it themselves.",
               "type": "boolean"
             }
           },
@@ -1192,7 +1192,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Documents of the user",
+      "title": "List the user's documents",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1201,17 +1201,17 @@
   },
   {
     "name": "doctolib_download_documents",
-    "title": "Save documents of the user",
-    "description": "Saves documents of the user from Doctolib as files in a directory on the computer that runs this server, and returns their paths. Get the ids from doctolib_documents. Files that are there already stay as they are. Doctolib may mark the documents as read. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_documents on`, and with login_required without a sign-in.",
+    "title": "Download the user's documents",
+    "description": "Downloads documents from the user's German Doctolib account to a directory on the computer running this server and returns the file paths. Get the IDs from doctolib_documents. Existing files are never overwritten. Doctolib may mark downloaded documents as read. Fails with `not_enabled` until the user runs `doctolib config set agent_documents on` in a terminal, and with `login_required` if they aren't signed in.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "directory": {
-          "description": "The absolute path of the directory for the files. It is created if it\nis not there.",
+          "description": "Absolute path of the target directory. Created if it doesn't exist.",
           "type": "string"
         },
         "ids": {
-          "description": "The `id` of each document from `doctolib_documents`.",
+          "description": "The `id` of each document, from `doctolib_documents`.",
           "items": {
             "type": "string"
           },
@@ -1227,14 +1227,14 @@
     "outputSchema": {
       "$defs": {
         "SavedFile": {
-          "description": "The file of a document.",
+          "description": "A downloaded document.",
           "properties": {
             "existed": {
-              "description": "Whether the file was there before, and was left as it is.",
+              "description": "Whether the file already existed and was left unchanged.",
               "type": "boolean"
             },
             "id": {
-              "description": "The id of the document.",
+              "description": "ID of the document.",
               "type": "string"
             },
             "path": {
@@ -1264,7 +1264,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Save documents of the user",
+      "title": "Download the user's documents",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1273,8 +1273,8 @@
   },
   {
     "name": "doctolib_earliest",
-    "title": "Earliest free appointments",
-    "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kinds of appointments in `reasons`, else at the one Doctolib picks for the search. With `insurance` or `new_patient`, it leaves out appointments that they cannot book and counts them in `left_out`; without, check that with doctolib_profile.",
+    "title": "Find the earliest appointments",
+    "description": "Finds the earliest available appointments for a specialty near a location, one per practitioner, sorted by time and with a booking URL. Checks up to `limit` practitioners at about one per second (two seconds each when filtering by insurance, age or new patients), starting with those who have availability by tomorrow. If `complete` is false, someone who wasn't checked may have an earlier appointment: tell the user, or try again with a higher `limit`. Uses the types in `appointment_types`, or the one Doctolib suggests if you don't specify any. Filters such as `insurance` and `new_patient` leave out appointments the patient can't book and count them in `excluded`; if you don't use them, check doctolib_profile before recommending an appointment.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -1298,7 +1298,7 @@
           ]
         },
         "Gender": {
-          "description": "The gender of a practitioner, as Doctolib names it.",
+          "description": "Gender of a practitioner as listed on Doctolib.",
           "enum": [
             "female",
             "male"
@@ -1306,7 +1306,7 @@
           "type": "string"
         },
         "Insurance": {
-          "description": "The kind of insurance of the patient.",
+          "description": "The patient's type of health insurance.",
           "enum": [
             "public",
             "private"
@@ -1330,32 +1330,33 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "after": {
-          "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+          "description": "Only appointments at or after this time of day, e.g. `17:00`. Defaults\nto the user's setting. Use `00:00` for any time.",
           "type": [
             "string",
             "null"
           ]
         },
         "age": {
-          "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
+          "description": "Only appointments for a patient of this age, in years (`6`) or months\n(`18m`). Many appointment types have age limits.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "appointment_types": {
+          "default": [],
+          "description": "Only appointment types with one of these in their name, matched as\nwhole words, e.g. `Sprechstunde` or `Neupatient`. If empty, the tool\nuses the type Doctolib suggests, which is often a specialized one such\nas `Behandlung Botox`, so specify what the user needs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "before": {
-          "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+          "description": "Only appointments before this time of day, e.g. `12:00`. Defaults to\nthe user's setting.",
           "type": [
             "string",
             "null"
           ]
-        },
-        "check": {
-          "default": 10,
-          "description": "How many practitioners to check, 1 to 50. Each takes a second.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
         },
         "country": {
           "anyOf": [
@@ -1366,10 +1367,10 @@
               "type": "null"
             }
           ],
-          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
+          "description": "Country to search: `de` (Germany), `fr` (France) or `it` (Italy).\nDefaults to the user's setting, then `de`."
         },
         "from": {
-          "description": "The first day, like `2027-01-31`. Default today.",
+          "description": "First day, e.g. `2027-01-31`. Defaults to today.",
           "type": [
             "string",
             "null"
@@ -1384,11 +1385,11 @@
               "type": "null"
             }
           ],
-          "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
+          "description": "Only practitioners of this gender: `female` or `male`. Excludes\npractices and anyone whose gender isn't listed. Only use this if the\nuser asks for it."
         },
         "include_blocked": {
           "default": false,
-          "description": "Whether to include the profiles on the blocklist of the user. Default:\nfalse, and `blocked` in the result says how many are left out.",
+          "description": "Includes profiles on the user's blocklist. Defaults to false, in which\ncase `blocked` shows how many were left out.",
           "type": "boolean"
         },
         "insurance": {
@@ -1400,10 +1401,10 @@
               "type": "null"
             }
           ],
-          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
+          "description": "Only appointments that accept the patient's insurance: `public`\n(gesetzlich) or `private` (privat). Germany only. Defaults to the\nuser's setting."
         },
         "languages": {
-          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
+          "description": "Only practitioners who speak one of these languages, as ISO 639-1 codes\nsuch as `en`. Defaults to the user's setting. Use `[]` for any\nlanguage.",
           "items": {
             "type": "string"
           },
@@ -1412,20 +1413,27 @@
             "null"
           ]
         },
-        "new_patient": {
-          "default": false,
-          "description": "Only what the patient can book if they were never at the practice\nbefore. Many consultations are closed to new patients with public\ninsurance, so ask the user if you do not know.",
-          "type": "boolean"
+        "limit": {
+          "default": 10,
+          "description": "Number of practitioners to check, 1 to 50. Each one takes about a\nsecond.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         },
-        "place": {
-          "description": "A town, a postal code or an address in the country. Default: the one\nin the settings of the user, if they set it.",
+        "location": {
+          "description": "Town, postal code or address. Defaults to the user's setting, if there\nis one.",
           "type": [
             "string",
             "null"
           ]
         },
+        "new_patient": {
+          "default": false,
+          "description": "Only appointments open to patients who haven't been to this practice\nbefore. Many practices don't accept new patients with public insurance,\nso ask the user if you don't know.",
+          "type": "boolean"
+        },
         "radius": {
-          "description": "Only within this many km of the place, 1 to 100, as the crow flies.\nDefault: the one in the settings of the user. 0 for no limit.",
+          "description": "Maximum straight-line distance from the location in km, 1 to 100.\nDefaults to the user's setting. Use 0 for no limit.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -1433,16 +1441,8 @@
             "null"
           ]
         },
-        "reasons": {
-          "default": [],
-          "description": "Only kinds of appointments with one of these in their name, as whole\nwords, like `Sprechstunde` or `Neupatient`. Without it, the tool looks\nat the kind that Doctolib picks, which is often a special one, like\n`Behandlung Botox`. So name what the user wants.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "sectors": {
-          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
+          "description": "France only. Only practitioners in one of these insurance sectors, e.g.\n`contracted_1` (secteur 1), `contracted_2_with_optam` or\n`non_contracted` (secteur 3); for dentists and other professions,\n`contracted`. Defaults to the user's setting. Use `[]` for any sector.",
           "items": {
             "type": "string"
           },
@@ -1451,25 +1451,25 @@
             "null"
           ]
         },
-        "speciality": {
-          "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
+        "specialty": {
+          "description": "Specialty in the local language, e.g. `Zahnarzt`, `dentiste` or\n`dentista`, or its slug from `doctolib_lookup`.",
           "type": "string"
         },
         "telehealth": {
           "default": false,
-          "description": "Only who offers video consultations.",
+          "description": "Only practitioners who offer video consultations.",
           "type": "boolean"
         },
         "weekdays": {
           "default": [],
-          "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+          "description": "Only appointments on these days of the week. Defaults to the user's\nsetting.",
           "items": {
             "$ref": "#/$defs/Weekday"
           },
           "type": "array"
         },
         "within": {
-          "description": "Only who has a free appointment within this many days, 1 to 60.",
+          "description": "Only practitioners with availability within this many days, 1 to 60.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -1479,7 +1479,7 @@
         }
       },
       "required": [
-        "speciality"
+        "specialty"
       ],
       "type": "object"
     },
@@ -1514,37 +1514,37 @@
           "type": "object"
         },
         "Appointment": {
-          "description": "The earliest free appointment of a practitioner.",
+          "description": "A practitioner's earliest available appointment.",
           "properties": {
+            "on_request": {
+              "description": "True if the appointment can only be requested on the website. The\npractice then accepts or declines the request.",
+              "type": "boolean"
+            },
             "practitioner": {
               "$ref": "#/$defs/SearchResult"
             },
-            "request": {
-              "description": "Whether it can only be requested on the website, and the practice\nconfirms or declines it later.",
-              "type": "boolean"
-            },
             "substitute": {
-              "description": "Who stands in for the practitioner then. `None` if nobody does, or if\nDoctolib does not say, like for later days.",
+              "description": "Substitute covering for the practitioner. `None` if there is none or\nit's unknown, which is usually the case for later dates.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "time": {
-              "description": "In the local time of the practice.",
+              "description": "Start time in the practice's local time.",
               "type": "string"
             }
           },
           "required": [
             "time",
             "substitute",
-            "request",
+            "on_request",
             "practitioner"
           ],
           "type": "object"
         },
         "Area": {
-          "description": "The borders of an area, in degrees.",
+          "description": "Boundaries of an area in degrees.",
           "properties": {
             "east": {
               "format": "double",
@@ -1572,7 +1572,7 @@
           "type": "object"
         },
         "Gender": {
-          "description": "The gender of a practitioner, as Doctolib names it.",
+          "description": "Gender of a practitioner as listed on Doctolib.",
           "enum": [
             "female",
             "male"
@@ -1580,24 +1580,24 @@
           "type": "string"
         },
         "Hours": {
-          "description": "Which appointments fit, by their start in the local time of the practice.",
+          "description": "Filters appointments by start time, in the practice's local time.",
           "properties": {
             "after": {
-              "description": "Not earlier than this, like `17:00`.",
+              "description": "Earliest start time, inclusive, e.g. `17:00`.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "before": {
-              "description": "Earlier than this.",
+              "description": "Latest start time, exclusive.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "weekdays": {
-              "description": "On one of these days. Empty for any day.",
+              "description": "Allowed days. Empty means any day.",
               "items": {
                 "$ref": "#/$defs/Weekday"
               },
@@ -1612,35 +1612,51 @@
           "type": "object"
         },
         "Insurance": {
-          "description": "The kind of insurance of the patient.",
+          "description": "The patient's type of health insurance.",
           "enum": [
             "public",
             "private"
           ],
           "type": "string"
         },
-        "Keyword": {
-          "description": "A speciality, like dentists.",
+        "Location": {
+          "description": "A location from OpenStreetMap.",
           "properties": {
+            "area": {
+              "$ref": "#/$defs/Area",
+              "description": "The search area."
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
             "name": {
+              "description": "Name including the region, e.g. `Musterstadt, Hessen, Deutschland`.",
               "type": "string"
             },
-            "slug": {
-              "description": "The name to search with, like `zahnmedizin`.",
+            "town": {
+              "description": "Name only, e.g. `Musterstadt`. Doctolib recognizes towns by name and\nreturns more results than for the area alone.",
               "type": "string"
             }
           },
           "required": [
-            "slug",
-            "name"
+            "name",
+            "town",
+            "latitude",
+            "longitude",
+            "area"
           ],
           "type": "object"
         },
-        "MatchedReason": {
-          "description": "The kind of appointment that fits a search.",
+        "MatchedType": {
+          "description": "The appointment type that matches a search.",
           "properties": {
             "agenda_ids": {
-              "description": "The calendars with its appointments.",
+              "description": "Calendars that offer this type.",
               "items": {
                 "format": "uint64",
                 "minimum": 0,
@@ -1671,7 +1687,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What it costs, mostly in Italy."
+              "description": "Price, mostly given in Italy."
             }
           },
           "required": [
@@ -1683,39 +1699,6 @@
           ],
           "type": "object"
         },
-        "Place": {
-          "description": "A place on the map, from OpenStreetMap.",
-          "properties": {
-            "area": {
-              "$ref": "#/$defs/Area",
-              "description": "The area that is searched."
-            },
-            "latitude": {
-              "format": "double",
-              "type": "number"
-            },
-            "longitude": {
-              "format": "double",
-              "type": "number"
-            },
-            "name": {
-              "description": "The name with its region, like `Musterstadt, Hessen, Deutschland`.",
-              "type": "string"
-            },
-            "town": {
-              "description": "The name alone, like `Musterstadt`. Doctolib knows towns by it and\nfinds more than in the area alone.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "name",
-            "town",
-            "latitude",
-            "longitude",
-            "area"
-          ],
-          "type": "object"
-        },
         "Price": {
           "description": "A price in euros.",
           "properties": {
@@ -1724,7 +1707,7 @@
               "type": "number"
             },
             "to": {
-              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "description": "Upper end of the price range. Same as `from` for fixed prices, `None`\nif unknown.",
               "format": "double",
               "type": [
                 "number",
@@ -1739,13 +1722,24 @@
           "type": "object"
         },
         "SearchResult": {
-          "description": "A practitioner or a practice at an address.",
+          "description": "A practitioner or practice at a specific address.",
           "properties": {
             "address": {
               "$ref": "#/$defs/Address"
             },
+            "appointment_type": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MatchedType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The appointment type Doctolib suggests for this search. `None` if\nonline booking isn't available."
+            },
             "distance": {
-              "description": "How far it is from the place of the search in km, as the crow flies.\nFor a town, that is its center.",
+              "description": "Straight-line distance from the search location in km. For a town,\nmeasured from its center.",
               "format": "double",
               "type": [
                 "number",
@@ -1761,17 +1755,17 @@
                   "type": "null"
                 }
               ],
-              "description": "The gender of the practitioner. `None` for a practice, or if Doctolib\ndoes not say."
+              "description": "Gender of the practitioner. `None` for practices or if unknown."
             },
             "languages": {
-              "description": "Codes like `de`.",
+              "description": "Language codes, e.g. `de`.",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "name": {
-              "description": "The name, with title and first name.",
+              "description": "Full name including title.",
               "type": "string"
             },
             "practice_id": {
@@ -1783,53 +1777,59 @@
               ]
             },
             "sector": {
-              "description": "The contract with the public health insurance. In France a sector\nlike `contracted_1`, in Germany\n`akzeptiert_gesetzlich_versicherte_patient` if patients with it are\naccepted. `None` if Doctolib does not say.",
+              "description": "How the practice works with public health insurance. In France, a\nsector such as `contracted_1`. In Germany,\n`akzeptiert_gesetzlich_versicherte_patient` if it accepts publicly\ninsured patients. `None` if unknown.",
               "type": [
                 "string",
                 "null"
               ]
             },
-            "speciality": {
+            "specialty": {
               "type": [
                 "string",
                 "null"
               ]
             },
             "telehealth": {
-              "description": "Whether video consultations can be booked.",
+              "description": "Whether video consultations are available.",
               "type": "boolean"
             },
             "url": {
-              "description": "The page on Doctolib, where appointments are booked.",
+              "description": "Doctolib profile page, where appointments can be booked.",
               "type": [
                 "string",
                 "null"
               ]
-            },
-            "visit_reason": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/MatchedReason"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The kind of appointment that fits the search. `None` if none can be\nbooked online."
             }
           },
           "required": [
             "name",
-            "speciality",
+            "specialty",
             "gender",
             "address",
             "distance",
             "languages",
             "sector",
             "telehealth",
-            "visit_reason",
+            "appointment_type",
             "practice_id",
             "url"
+          ],
+          "type": "object"
+        },
+        "SpecialtyName": {
+          "description": "A medical specialty, e.g. dentistry.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slug": {
+              "description": "The identifier used in searches, e.g. `zahnmedizin`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "name"
           ],
           "type": "object"
         },
@@ -1850,34 +1850,47 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "age": {
-          "description": "The age that was asked for, like `6 years`.",
+          "description": "The requested age, e.g. `6 years`.",
           "type": [
             "string",
             "null"
           ]
         },
+        "appointment_types": {
+          "description": "The requested appointment types. Empty if Doctolib's suggestion was\nused.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "appointments": {
-          "description": "The earliest appointment of each practitioner that has one, the\nearliest first.",
+          "description": "The earliest appointment of each practitioner who has one, sorted by\ntime.",
           "items": {
             "$ref": "#/$defs/Appointment"
           },
           "type": "array"
         },
         "blocked": {
-          "description": "How many were not checked, since the user blocked them.",
+          "description": "Number of practitioners skipped because of the user's blocklist.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
         "checked": {
-          "description": "How many practitioners were checked.",
+          "description": "Number of practitioners checked.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
         "complete": {
-          "description": "Whether everybody who can have the earliest appointment was checked.\nIf not, somebody else can have an earlier one.",
+          "description": "Whether everyone who could have the earliest appointment was checked.\nIf not, someone else may have an earlier one.",
           "type": "boolean"
+        },
+        "excluded": {
+          "description": "Number of practitioners checked who don't offer a matching appointment\ntype, or not for this insurance, age or new patients.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         },
         "gender": {
           "anyOf": [
@@ -1888,7 +1901,7 @@
               "type": "null"
             }
           ],
-          "description": "The gender that was asked for. Doctolib does not filter by it, so\n`total` counts everybody."
+          "description": "The requested gender. Doctolib doesn't support this filter, so `total`\ncounts everyone."
         },
         "hours": {
           "anyOf": [
@@ -1899,7 +1912,7 @@
               "type": "null"
             }
           ],
-          "description": "The hours and weekdays that were asked for. Appointments at other times\ndo not count."
+          "description": "The requested hours and weekdays. Appointments at other times are\nignored."
         },
         "insurance": {
           "anyOf": [
@@ -1910,23 +1923,17 @@
               "type": "null"
             }
           ],
-          "description": "The insurance the appointments can be booked with, if one was asked\nfor."
+          "description": "The requested insurance type."
         },
-        "left_out": {
-          "description": "How many of the checked are left out, since they have no such kind of\nappointment, or none for that insurance or for new patients.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+        "location": {
+          "$ref": "#/$defs/Location"
         },
         "new_patient": {
-          "description": "Whether the appointments are only those that new patients can book.",
+          "description": "Whether only appointments open to new patients are included.",
           "type": "boolean"
         },
-        "place": {
-          "$ref": "#/$defs/Place"
-        },
         "radius": {
-          "description": "The radius in km that was asked for. `total` counts those outside too.",
+          "description": "The requested radius in km. `total` includes results outside it.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -1934,25 +1941,18 @@
             "null"
           ]
         },
-        "reasons": {
-          "description": "The names of the kinds of appointments that were asked for. Empty if\nit is the kind that Doctolib picks for the search.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "speciality": {
-          "$ref": "#/$defs/Keyword",
-          "description": "The speciality that was searched."
+        "specialty": {
+          "$ref": "#/$defs/SpecialtyName",
+          "description": "The specialty that was searched for."
         },
         "total": {
-          "description": "How many there are: those with a free appointment within\n`within` days, or all if that is `null`.",
+          "description": "Number of practitioners found: those with availability within `within`\ndays, or all of them if that is `null`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "until": {
-          "description": "The last day on which appointments were looked for, if hours or weekdays\nwere asked for. Somebody without a result can have a fitting one later.",
+          "description": "Last day searched, if hours or weekdays were requested. Practitioners\nwithout a result may still have a match after that.",
           "type": [
             "string",
             "null"
@@ -1968,8 +1968,8 @@
         }
       },
       "required": [
-        "speciality",
-        "place",
+        "specialty",
+        "location",
         "checked",
         "total",
         "within",
@@ -1978,10 +1978,10 @@
         "insurance",
         "new_patient",
         "age",
-        "reasons",
+        "appointment_types",
         "hours",
         "until",
-        "left_out",
+        "excluded",
         "blocked",
         "complete",
         "appointments"
@@ -1989,7 +1989,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Earliest free appointments",
+      "title": "Find the earliest appointments",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1997,9 +1997,51 @@
     }
   },
   {
-    "name": "doctolib_keywords",
-    "title": "Find specialities and names",
-    "description": "Finds the specialities, practitioners and practices on Doctolib whose name fits a text, anywhere in the country. Use it to look up a practitioner by name, or the slug of a speciality when doctolib_search picked the wrong one. To find somebody with a speciality at a place, use doctolib_search instead.",
+    "name": "doctolib_login",
+    "title": "Sign in to Doctolib",
+    "description": "Signs in to the user's German Doctolib account with their saved email and password, which you never get to see. Only use it after another tool failed with `login_required`. It usually works right away. If Doctolib emails a code, the client prompts the user for it. If the client can't do that, the tool fails with `code_required`: get the code from the user, or from their email if you have access, and call this tool again with `code`. Never ask for a password. Fails with `not_enabled` until the user runs `doctolib config set agent_login on` in a terminal, and with `sign_in_failed` if the user has to take action; in that case, pass on the error and don't retry on your own. macOS only.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "ask_user": {
+          "default": true,
+          "description": "Whether to prompt the user for the code if the client supports it.\nDefaults to true. Set it to false if you can read the user's email and\nwill pass the code yourself.",
+          "type": "boolean"
+        },
+        "code": {
+          "description": "The code Doctolib emailed to the user. Only needed after a\n`code_required` error.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "signed_in": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "signed_in"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Sign in to Doctolib",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_lookup",
+    "title": "Look up names",
+    "description": "Looks up specialties, practitioners and practices on Doctolib by name, across the whole country. Use it to find a specific practitioner, or the slug of a specialty if doctolib_search picked the wrong one. To find someone with a given specialty near a location, use doctolib_search instead.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -2034,10 +2076,10 @@
               "type": "null"
             }
           ],
-          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
+          "description": "Country to search: `de` (Germany), `fr` (France) or `it` (Italy).\nDefaults to the user's setting, then `de`."
         },
         "text": {
-          "description": "A speciality like `Zahnarzt`, or a part of the name of a practitioner\nor a practice.",
+          "description": "A specialty such as `Zahnarzt`, or part of the name of a practitioner\nor practice.",
           "type": "string"
         }
       },
@@ -2048,25 +2090,8 @@
     },
     "outputSchema": {
       "$defs": {
-        "Keyword": {
-          "description": "A speciality, like dentists.",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "slug": {
-              "description": "The name to search with, like `zahnmedizin`.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "slug",
-            "name"
-          ],
-          "type": "object"
-        },
         "Profile": {
-          "description": "A practitioner or a practice.",
+          "description": "A practitioner or practice.",
           "properties": {
             "city": {
               "type": [
@@ -2075,18 +2100,18 @@
               ]
             },
             "kind": {
-              "description": "The speciality of a practitioner or the kind of a practice.",
+              "description": "A practitioner's specialty, or the type of practice.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "name": {
-              "description": "The name, with title and first name.",
+              "description": "Full name including title.",
               "type": "string"
             },
             "url": {
-              "description": "The page on Doctolib, where appointments are booked.",
+              "description": "Doctolib profile page, where appointments can be booked.",
               "type": [
                 "string",
                 "null"
@@ -2100,33 +2125,50 @@
             "url"
           ],
           "type": "object"
+        },
+        "SpecialtyName": {
+          "description": "A medical specialty, e.g. dentistry.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slug": {
+              "description": "The identifier used in searches, e.g. `zahnmedizin`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "name"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "keywords": {
-          "description": "The specialities that fit the text.",
+        "profiles": {
+          "description": "Practitioners and practices with a matching name, anywhere in the\ncountry.",
           "items": {
-            "$ref": "#/$defs/Keyword"
+            "$ref": "#/$defs/Profile"
           },
           "type": "array"
         },
-        "profiles": {
-          "description": "The practitioners and practices whose name fits the text, anywhere in\nthe country.",
+        "specialties": {
+          "description": "Matching specialties.",
           "items": {
-            "$ref": "#/$defs/Profile"
+            "$ref": "#/$defs/SpecialtyName"
           },
           "type": "array"
         }
       },
       "required": [
-        "keywords",
+        "specialties",
         "profiles"
       ],
       "type": "object"
     },
     "annotations": {
-      "title": "Find specialities and names",
+      "title": "Look up names",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2134,51 +2176,9 @@
     }
   },
   {
-    "name": "doctolib_login",
-    "title": "Sign in to Doctolib",
-    "description": "Signs the user in to Doctolib in Germany with the email and password that they saved, which you never see. Use it when doctolib_appointments fails with login_required, not before. Often it just works. If Doctolib sends a code by email, the client asks the user for it, or the tool fails with code_required: get the code from the user, or from their email if you have access, and call the tool again with `code`. Never ask for a password. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_login on`, and with sign_in_failed if the user has to do something: tell them the error, and do not try again by yourself. Works on macOS only.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "ask_user": {
-          "default": true,
-          "description": "Whether to ask the user for the code, if the client can. Default: true.\nUse `false` if you can read the email of the user, and pass the code.",
-          "type": "boolean"
-        },
-        "code": {
-          "description": "The code that Doctolib sent the user by email. Only after the tool\nfailed with `code_required`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "outputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "signed_in": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "signed_in"
-      ],
-      "type": "object"
-    },
-    "annotations": {
-      "title": "Sign in to Doctolib",
-      "readOnlyHint": false,
-      "destructiveHint": false,
-      "idempotentHint": false,
-      "openWorldHint": true
-    }
-  },
-  {
     "name": "doctolib_people",
-    "title": "People in the account",
-    "description": "Lists the people in the user's account on Doctolib in Germany, with their insurance and age: the user (`main`) and others like their children. Use it to find the name for `person` of doctolib_book and doctolib_appointments, and the age for searches. Takes no input. Without a sign-in it fails with login_required: call doctolib_login.",
+    "title": "List people in the account",
+    "description": "Lists the people in the user's German Doctolib account, such as the user (`account_holder`) and their children, with insurance and age. Use it to find the name for `person` in doctolib_book and doctolib_appointments, or the age for a search. Takes no input. Fails with `login_required` if the user isn't signed in; call doctolib_login in that case.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -2186,7 +2186,7 @@
     "outputSchema": {
       "$defs": {
         "Insurance": {
-          "description": "The kind of insurance of the patient.",
+          "description": "The patient's type of health insurance.",
           "enum": [
             "public",
             "private"
@@ -2194,10 +2194,14 @@
           "type": "string"
         },
         "Person": {
-          "description": "Somebody in the account.",
+          "description": "A person in the account.",
           "properties": {
+            "account_holder": {
+              "description": "Whether this person owns the account.",
+              "type": "boolean"
+            },
             "age": {
-              "description": "In years.",
+              "description": "Age in years.",
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -2215,17 +2219,13 @@
                 }
               ]
             },
-            "main": {
-              "description": "Whether this is the owner of the account.",
-              "type": "boolean"
-            },
             "name": {
               "type": "string"
             }
           },
           "required": [
             "name",
-            "main",
+            "account_holder",
             "insurance",
             "age"
           ],
@@ -2247,7 +2247,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "People in the account",
+      "title": "List people in the account",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2256,13 +2256,13 @@
   },
   {
     "name": "doctolib_profile",
-    "title": "Practices and kinds of appointments",
-    "description": "Returns the practices of a profile with address, phone, opening hours, stations and access, its languages and how it describes itself, if it says so, and the kinds of appointments that can be booked online, each with its number, the insurances it is for (public, private; Germany only), the calendars closed to an insurance (`closed`) or to new patients (`closed_to_new`) and its price if Doctolib names one. The url names the country. Use it before doctolib_slots to choose the kind of appointment. A profile without online booking fails with no_online_booking or lists no kinds. `details_missing` says why opening hours and the like are missing. Doctolib refuses this request at times, and then nothing is sent for an hour, so do not call it for many profiles in a row.",
+    "title": "Show a profile",
+    "description": "Returns a profile's practices with address, phone number, opening hours, nearby transit stops and access information, plus languages and a description if available. Also lists the appointment types that can be booked online, with ID, accepted insurance (`public` or `private`, Germany only), age limits, price if known, and any calendars closed to an insurance (`closed`) or to new patients (`closed_to_new_patients`). Use it before doctolib_slots to choose an appointment type. If the profile doesn't offer online booking, the tool fails with `no_online_booking` or returns no appointment types. If opening hours and other details are missing, `details_error` explains why. Doctolib sometimes refuses requests for those details, which blocks all requests for an hour, so don't call this for many profiles in a row.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "url": {
-          "description": "The `url` of a search result, or of any profile on Doctolib.",
+          "description": "The `url` of a search result or any other Doctolib profile.",
           "type": "string"
         }
       },
@@ -2302,7 +2302,7 @@
           "type": "object"
         },
         "AgeLimit": {
-          "description": "Ages that a practice wants for a kind of appointment in some calendars.",
+          "description": "Age limit that applies to an appointment type in some calendars.",
           "properties": {
             "agenda_ids": {
               "items": {
@@ -2313,7 +2313,7 @@
               "type": "array"
             },
             "from_months": {
-              "description": "The youngest age in months.",
+              "description": "Minimum age in months.",
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -2322,14 +2322,14 @@
               ]
             },
             "insurance": {
-              "description": "`public` or `private`, if it is only for patients with this insurance.",
+              "description": "`public` or `private` if the limit only applies to that insurance.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "to_months": {
-              "description": "The oldest age in months. 227 is the last month before the 19th\nbirthday.",
+              "description": "Maximum age in months. 227 is the last month before a patient's 19th\nbirthday.",
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -2346,8 +2346,90 @@
           ],
           "type": "object"
         },
+        "AppointmentType": {
+          "description": "An appointment type that can be booked online.",
+          "properties": {
+            "agenda_ids": {
+              "description": "Calendars that offer this type.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "ages": {
+              "description": "Age limits. Calendars without one accept all ages.",
+              "items": {
+                "$ref": "#/$defs/AgeLimit"
+              },
+              "type": "array"
+            },
+            "closed": {
+              "description": "Calendars that don't accept a certain insurance, even though others for\nthis type do.",
+              "items": {
+                "$ref": "#/$defs/Closed"
+              },
+              "type": "array"
+            },
+            "closed_to_new_patients": {
+              "description": "Calendars that don't accept new patients.",
+              "items": {
+                "$ref": "#/$defs/Closed"
+              },
+              "type": "array"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "insurances": {
+              "description": "Accepted insurance types: `public`, `private`. Empty if not specified.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "practice_ids": {
+              "description": "Practices these calendars belong to.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Price"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Price, mostly given in Italy."
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "insurances",
+            "price",
+            "agenda_ids",
+            "practice_ids",
+            "closed",
+            "closed_to_new_patients",
+            "ages"
+          ],
+          "type": "object"
+        },
         "Closed": {
-          "description": "Calendars that some patients cannot book.",
+          "description": "Calendars that some patients can't book.",
           "properties": {
             "agenda_ids": {
               "items": {
@@ -2358,7 +2440,7 @@
               "type": "array"
             },
             "insurance": {
-              "description": "`public` or `private`, if it is only for patients with this insurance.",
+              "description": "`public` or `private` if this only applies to that insurance.",
               "type": [
                 "string",
                 "null"
@@ -2372,13 +2454,13 @@
           "type": "object"
         },
         "Opening": {
-          "description": "When a practice is open on a day.",
+          "description": "Opening hours on one day.",
           "properties": {
             "day": {
               "$ref": "#/$defs/Weekday"
             },
             "ranges": {
-              "description": "Like `08:00-12:00`.",
+              "description": "Time ranges, e.g. `08:00-12:00`.",
               "items": {
                 "type": "string"
               },
@@ -2394,7 +2476,7 @@
         "Practice": {
           "properties": {
             "access": {
-              "description": "Hints like the floor, parking and access without barriers, in the\nlanguage of the country.",
+              "description": "Notes on the floor, parking and accessibility, in the local language.",
               "items": {
                 "type": "string"
               },
@@ -2418,14 +2500,14 @@
               ]
             },
             "opening_hours": {
-              "description": "The days on which it is open. Appointments can be at other times.",
+              "description": "Opening hours by day. Appointments may be available at other times.",
               "items": {
                 "$ref": "#/$defs/Opening"
               },
               "type": "array"
             },
             "payment": {
-              "description": "The ways to pay that it names. Few practices do.",
+              "description": "Accepted payment methods. Rarely specified.",
               "items": {
                 "type": "string"
               },
@@ -2438,7 +2520,7 @@
               ]
             },
             "stations": {
-              "description": "Stations nearby with their lines.",
+              "description": "Nearby transit stops and their lines.",
               "items": {
                 "type": "string"
               },
@@ -2465,7 +2547,7 @@
               "type": "number"
             },
             "to": {
-              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "description": "Upper end of the price range. Same as `from` for fixed prices, `None`\nif unknown.",
               "format": "double",
               "type": [
                 "number",
@@ -2476,88 +2558,6 @@
           "required": [
             "from",
             "to"
-          ],
-          "type": "object"
-        },
-        "VisitReason": {
-          "description": "A kind of appointment that can be booked online.",
-          "properties": {
-            "agenda_ids": {
-              "description": "The calendars with its appointments.",
-              "items": {
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "ages": {
-              "description": "Which ages it is for. Calendars without a limit take everybody.",
-              "items": {
-                "$ref": "#/$defs/AgeLimit"
-              },
-              "type": "array"
-            },
-            "closed": {
-              "description": "Calendars that patients with an insurance cannot book, although it is\none of `insurances`, which other calendars accept.",
-              "items": {
-                "$ref": "#/$defs/Closed"
-              },
-              "type": "array"
-            },
-            "closed_to_new": {
-              "description": "Calendars that new patients of the practice cannot book.",
-              "items": {
-                "$ref": "#/$defs/Closed"
-              },
-              "type": "array"
-            },
-            "id": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "insurances": {
-              "description": "The insurances it can be booked with: `public`, `private`. Empty if\nDoctolib does not say.",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "name": {
-              "type": "string"
-            },
-            "practice_ids": {
-              "description": "The practices with these calendars.",
-              "items": {
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "price": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Price"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "What it costs, mostly in Italy."
-            }
-          },
-          "required": [
-            "id",
-            "name",
-            "insurances",
-            "price",
-            "agenda_ids",
-            "practice_ids",
-            "closed",
-            "closed_to_new",
-            "ages"
           ],
           "type": "object"
         },
@@ -2577,22 +2577,28 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "appointment_types": {
+          "items": {
+            "$ref": "#/$defs/AppointmentType"
+          },
+          "type": "array"
+        },
         "description": {
-          "description": "How they describe themselves, in their own words.",
+          "description": "The practice's own description.",
           "type": [
             "string",
             "null"
           ]
         },
-        "details_missing": {
-          "description": "Why there are no opening hours, languages and other details, if Doctolib\ndid not send them.",
+        "details_error": {
+          "description": "Why opening hours, languages and other details are missing, if Doctolib\ndidn't return them.",
           "type": [
             "string",
             "null"
           ]
         },
         "id": {
-          "description": "Its number on Doctolib.",
+          "description": "Doctolib's ID for the profile.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -2601,14 +2607,14 @@
           ]
         },
         "languages": {
-          "description": "The languages they speak, codes like `de`. Empty if they do not say.",
+          "description": "Codes of the languages spoken, e.g. `de`. Empty if not specified.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "name": {
-          "description": "The name, with the title.",
+          "description": "Name including title.",
           "type": "string"
         },
         "practices": {
@@ -2617,21 +2623,15 @@
           },
           "type": "array"
         },
-        "speciality": {
+        "specialty": {
           "type": [
             "string",
             "null"
           ]
         },
         "url": {
-          "description": "The page on Doctolib, where appointments are booked.",
+          "description": "Doctolib profile page, where appointments can be booked.",
           "type": "string"
-        },
-        "visit_reasons": {
-          "items": {
-            "$ref": "#/$defs/VisitReason"
-          },
-          "type": "array"
         },
         "website": {
           "type": [
@@ -2643,19 +2643,19 @@
       "required": [
         "id",
         "name",
-        "speciality",
+        "specialty",
         "url",
         "languages",
         "website",
         "description",
-        "details_missing",
+        "details_error",
         "practices",
-        "visit_reasons"
+        "appointment_types"
       ],
       "type": "object"
     },
     "annotations": {
-      "title": "Practices and kinds of appointments",
+      "title": "Show a profile",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2664,8 +2664,8 @@
   },
   {
     "name": "doctolib_search",
-    "title": "Search practitioners",
-    "description": "Searches the practitioners and practices with a speciality at a place, 20 per page: name, address, languages, video consultations, the contract with the health insurance (`sector`), the kind of appointment that fits, its price if Doctolib names one, and the url to book. `within` keeps only those with a free appointment soon, but the result does not say when: use doctolib_earliest for that, or doctolib_slots for one result. `speciality` in the result names what was searched, which is the best guess if the text fits none exactly. It cannot filter by insurance; doctolib_profile shows that. With `gender`, a page has only those of its 20 who fit, so read the next pages for more.",
+    "title": "Search for practitioners",
+    "description": "Searches for practitioners and practices with a given specialty near a location. Returns 20 results per page with name, address, languages, video consultations, insurance sector, the appointment type Doctolib suggests, its price if known, and the booking URL. `specialty` shows what was searched for: if nothing matches your text exactly, that's the closest match. `within` limits the results to practitioners with availability soon but doesn't return the times; use doctolib_earliest for that, or doctolib_slots for a single result. You can't filter by insurance here; check doctolib_profile. When filtering by `gender` or `radius`, a page only contains the matches among its 20 results, so load more pages if you need more.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -2689,7 +2689,7 @@
           ]
         },
         "Gender": {
-          "description": "The gender of a practitioner, as Doctolib names it.",
+          "description": "Gender of a practitioner as listed on Doctolib.",
           "enum": [
             "female",
             "male"
@@ -2708,7 +2708,7 @@
               "type": "null"
             }
           ],
-          "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
+          "description": "Country to search: `de` (Germany), `fr` (France) or `it` (Italy).\nDefaults to the user's setting, then `de`."
         },
         "gender": {
           "anyOf": [
@@ -2719,15 +2719,15 @@
               "type": "null"
             }
           ],
-          "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
+          "description": "Only practitioners of this gender: `female` or `male`. Excludes\npractices and anyone whose gender isn't listed. Only use this if the\nuser asks for it."
         },
         "include_blocked": {
           "default": false,
-          "description": "Whether to include the profiles on the blocklist of the user. Default:\nfalse, and `blocked` in the result says how many are left out.",
+          "description": "Includes profiles on the user's blocklist. Defaults to false, in which\ncase `blocked` shows how many were left out.",
           "type": "boolean"
         },
         "languages": {
-          "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
+          "description": "Only practitioners who speak one of these languages, as ISO 639-1 codes\nsuch as `en`. Defaults to the user's setting. Use `[]` for any\nlanguage.",
           "items": {
             "type": "string"
           },
@@ -2736,22 +2736,22 @@
             "null"
           ]
         },
-        "page": {
-          "default": 1,
-          "description": "The page of 20 results, from 1.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "place": {
-          "description": "A town, a postal code or an address in the country. Default: the one\nin the settings of the user, if they set it.",
+        "location": {
+          "description": "Town, postal code or address. Defaults to the user's setting, if there\nis one.",
           "type": [
             "string",
             "null"
           ]
         },
+        "page": {
+          "default": 1,
+          "description": "Page number, starting at 1. Each page has 20 results.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "radius": {
-          "description": "Only within this many km of the place, 1 to 100, as the crow flies.\nDefault: the one in the settings of the user. 0 for no limit.",
+          "description": "Maximum straight-line distance from the location in km, 1 to 100.\nDefaults to the user's setting. Use 0 for no limit.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2760,7 +2760,7 @@
           ]
         },
         "sectors": {
-          "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
+          "description": "France only. Only practitioners in one of these insurance sectors, e.g.\n`contracted_1` (secteur 1), `contracted_2_with_optam` or\n`non_contracted` (secteur 3); for dentists and other professions,\n`contracted`. Defaults to the user's setting. Use `[]` for any sector.",
           "items": {
             "type": "string"
           },
@@ -2769,17 +2769,17 @@
             "null"
           ]
         },
-        "speciality": {
-          "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
+        "specialty": {
+          "description": "Specialty in the local language, e.g. `Zahnarzt`, `dentiste` or\n`dentista`, or its slug from `doctolib_lookup`.",
           "type": "string"
         },
         "telehealth": {
           "default": false,
-          "description": "Only who offers video consultations.",
+          "description": "Only practitioners who offer video consultations.",
           "type": "boolean"
         },
         "within": {
-          "description": "Only who has a free appointment within this many days, 1 to 60.",
+          "description": "Only practitioners with availability within this many days, 1 to 60.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2789,7 +2789,7 @@
         }
       },
       "required": [
-        "speciality"
+        "specialty"
       ],
       "type": "object"
     },
@@ -2824,7 +2824,7 @@
           "type": "object"
         },
         "Area": {
-          "description": "The borders of an area, in degrees.",
+          "description": "Boundaries of an area in degrees.",
           "properties": {
             "east": {
               "format": "double",
@@ -2852,35 +2852,51 @@
           "type": "object"
         },
         "Gender": {
-          "description": "The gender of a practitioner, as Doctolib names it.",
+          "description": "Gender of a practitioner as listed on Doctolib.",
           "enum": [
             "female",
             "male"
           ],
           "type": "string"
         },
-        "Keyword": {
-          "description": "A speciality, like dentists.",
+        "Location": {
+          "description": "A location from OpenStreetMap.",
           "properties": {
+            "area": {
+              "$ref": "#/$defs/Area",
+              "description": "The search area."
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
             "name": {
+              "description": "Name including the region, e.g. `Musterstadt, Hessen, Deutschland`.",
               "type": "string"
             },
-            "slug": {
-              "description": "The name to search with, like `zahnmedizin`.",
+            "town": {
+              "description": "Name only, e.g. `Musterstadt`. Doctolib recognizes towns by name and\nreturns more results than for the area alone.",
               "type": "string"
             }
           },
           "required": [
-            "slug",
-            "name"
+            "name",
+            "town",
+            "latitude",
+            "longitude",
+            "area"
           ],
           "type": "object"
         },
-        "MatchedReason": {
-          "description": "The kind of appointment that fits a search.",
+        "MatchedType": {
+          "description": "The appointment type that matches a search.",
           "properties": {
             "agenda_ids": {
-              "description": "The calendars with its appointments.",
+              "description": "Calendars that offer this type.",
               "items": {
                 "format": "uint64",
                 "minimum": 0,
@@ -2911,7 +2927,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What it costs, mostly in Italy."
+              "description": "Price, mostly given in Italy."
             }
           },
           "required": [
@@ -2923,39 +2939,6 @@
           ],
           "type": "object"
         },
-        "Place": {
-          "description": "A place on the map, from OpenStreetMap.",
-          "properties": {
-            "area": {
-              "$ref": "#/$defs/Area",
-              "description": "The area that is searched."
-            },
-            "latitude": {
-              "format": "double",
-              "type": "number"
-            },
-            "longitude": {
-              "format": "double",
-              "type": "number"
-            },
-            "name": {
-              "description": "The name with its region, like `Musterstadt, Hessen, Deutschland`.",
-              "type": "string"
-            },
-            "town": {
-              "description": "The name alone, like `Musterstadt`. Doctolib knows towns by it and\nfinds more than in the area alone.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "name",
-            "town",
-            "latitude",
-            "longitude",
-            "area"
-          ],
-          "type": "object"
-        },
         "Price": {
           "description": "A price in euros.",
           "properties": {
@@ -2964,7 +2947,7 @@
               "type": "number"
             },
             "to": {
-              "description": "The highest price, the same as `from` if it is fixed. `None` if\nDoctolib does not name one.",
+              "description": "Upper end of the price range. Same as `from` for fixed prices, `None`\nif unknown.",
               "format": "double",
               "type": [
                 "number",
@@ -2979,13 +2962,24 @@
           "type": "object"
         },
         "SearchResult": {
-          "description": "A practitioner or a practice at an address.",
+          "description": "A practitioner or practice at a specific address.",
           "properties": {
             "address": {
               "$ref": "#/$defs/Address"
             },
+            "appointment_type": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MatchedType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The appointment type Doctolib suggests for this search. `None` if\nonline booking isn't available."
+            },
             "distance": {
-              "description": "How far it is from the place of the search in km, as the crow flies.\nFor a town, that is its center.",
+              "description": "Straight-line distance from the search location in km. For a town,\nmeasured from its center.",
               "format": "double",
               "type": [
                 "number",
@@ -3001,17 +2995,17 @@
                   "type": "null"
                 }
               ],
-              "description": "The gender of the practitioner. `None` for a practice, or if Doctolib\ndoes not say."
+              "description": "Gender of the practitioner. `None` for practices or if unknown."
             },
             "languages": {
-              "description": "Codes like `de`.",
+              "description": "Language codes, e.g. `de`.",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "name": {
-              "description": "The name, with title and first name.",
+              "description": "Full name including title.",
               "type": "string"
             },
             "practice_id": {
@@ -3023,53 +3017,59 @@
               ]
             },
             "sector": {
-              "description": "The contract with the public health insurance. In France a sector\nlike `contracted_1`, in Germany\n`akzeptiert_gesetzlich_versicherte_patient` if patients with it are\naccepted. `None` if Doctolib does not say.",
+              "description": "How the practice works with public health insurance. In France, a\nsector such as `contracted_1`. In Germany,\n`akzeptiert_gesetzlich_versicherte_patient` if it accepts publicly\ninsured patients. `None` if unknown.",
               "type": [
                 "string",
                 "null"
               ]
             },
-            "speciality": {
+            "specialty": {
               "type": [
                 "string",
                 "null"
               ]
             },
             "telehealth": {
-              "description": "Whether video consultations can be booked.",
+              "description": "Whether video consultations are available.",
               "type": "boolean"
             },
             "url": {
-              "description": "The page on Doctolib, where appointments are booked.",
+              "description": "Doctolib profile page, where appointments can be booked.",
               "type": [
                 "string",
                 "null"
               ]
-            },
-            "visit_reason": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/MatchedReason"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The kind of appointment that fits the search. `None` if none can be\nbooked online."
             }
           },
           "required": [
             "name",
-            "speciality",
+            "specialty",
             "gender",
             "address",
             "distance",
             "languages",
             "sector",
             "telehealth",
-            "visit_reason",
+            "appointment_type",
             "practice_id",
             "url"
+          ],
+          "type": "object"
+        },
+        "SpecialtyName": {
+          "description": "A medical specialty, e.g. dentistry.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slug": {
+              "description": "The identifier used in searches, e.g. `zahnmedizin`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "name"
           ],
           "type": "object"
         }
@@ -3077,7 +3077,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "blocked": {
-          "description": "How many results of this page are left out, since the user blocked\nthem.",
+          "description": "Number of results on this page hidden by the user's blocklist.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -3091,19 +3091,19 @@
               "type": "null"
             }
           ],
-          "description": "The gender that was asked for. Doctolib does not filter by it, so\n`total` counts everybody, and `results` has only those of this page\nwho fit."
+          "description": "The requested gender. Doctolib doesn't support this filter, so `total`\ncounts everyone and `results` only contains the matches on this page."
+        },
+        "location": {
+          "$ref": "#/$defs/Location"
         },
         "page": {
-          "description": "The number of the page, from 1.",
+          "description": "Page number, starting at 1.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
-        "place": {
-          "$ref": "#/$defs/Place"
-        },
         "radius": {
-          "description": "The radius in km that was asked for. `total` counts those outside too,\nand `results` has only those of this page within it.",
+          "description": "The requested radius in km. `total` includes results outside it,\n`results` only those on this page that are within it.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -3117,20 +3117,20 @@
           },
           "type": "array"
         },
-        "speciality": {
-          "$ref": "#/$defs/Keyword",
-          "description": "The speciality that was searched."
+        "specialty": {
+          "$ref": "#/$defs/SpecialtyName",
+          "description": "The specialty that was searched for."
         },
         "total": {
-          "description": "How many there are on all pages.",
+          "description": "Total number of results across all pages.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "speciality",
-        "place",
+        "specialty",
+        "location",
         "total",
         "page",
         "gender",
@@ -3141,7 +3141,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Search practitioners",
+      "title": "Search for practitioners",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3150,12 +3150,12 @@
   },
   {
     "name": "doctolib_slots",
-    "title": "Free appointments of a profile",
-    "description": "Lists the free times of one kind of appointment of a profile, for up to 180 days from today or a given day. `next_slot` is the first free time after these days, if Doctolib names one; `not_yet_open` means that the practice has not opened the days for booking, not that they are full. To compare several practitioners, use doctolib_earliest.",
+    "title": "List available appointments",
+    "description": "Lists a profile's available start times for one appointment type, for up to 180 days starting today or on a given date. `next_slot` is the first available time after that period, if known. `not_yet_open` means the practice hasn't opened those days for booking yet, not that they're fully booked. To compare several practitioners, use doctolib_earliest.",
     "inputSchema": {
       "$defs": {
         "Insurance": {
-          "description": "The kind of insurance of the patient.",
+          "description": "The patient's type of health insurance.",
           "enum": [
             "public",
             "private"
@@ -3179,21 +3179,28 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "after": {
-          "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+          "description": "Only appointments at or after this time of day, e.g. `17:00`. Defaults\nto the user's setting. Use `00:00` for any time.",
           "type": [
             "string",
             "null"
           ]
         },
         "age": {
-          "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
+          "description": "Only appointments for a patient of this age, in years (`6`) or months\n(`18m`). Many appointment types have age limits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "appointment_type": {
+          "description": "Appointment type: its ID or part of its name, from `doctolib_profile`.\nOptional if there is only one. Otherwise the tool fails with\n`ambiguous_type` and lists the `candidates`.",
           "type": [
             "string",
             "null"
           ]
         },
         "before": {
-          "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+          "description": "Only appointments before this time of day, e.g. `12:00`. Defaults to\nthe user's setting.",
           "type": [
             "string",
             "null"
@@ -3201,13 +3208,13 @@
         },
         "days": {
           "default": 7,
-          "description": "The number of days, 1 to 180. Each 15 days take about a second.",
+          "description": "Number of days, 1 to 180. Every 15 days take about a second.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "from": {
-          "description": "The first day, like `2027-01-31`. Default today.",
+          "description": "First day, e.g. `2027-01-31`. Defaults to today.",
           "type": [
             "string",
             "null"
@@ -3222,27 +3229,20 @@
               "type": "null"
             }
           ],
-          "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
+          "description": "Only appointments that accept the patient's insurance: `public`\n(gesetzlich) or `private` (privat). Germany only. Defaults to the\nuser's setting."
         },
         "new_patient": {
           "default": false,
-          "description": "Only what the patient can book if they were never at the practice\nbefore. Many consultations are closed to new patients with public\ninsurance, so ask the user if you do not know.",
+          "description": "Only appointments open to patients who haven't been to this practice\nbefore. Many practices don't accept new patients with public insurance,\nso ask the user if you don't know.",
           "type": "boolean"
         },
-        "reason": {
-          "description": "The kind of appointment: its number or a part of its name, from\n`doctolib_profile`. Not needed if there is only one; else the tool\nfails with `ambiguous_reason` and lists the `candidates`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "url": {
-          "description": "The `url` of a search result, or of any profile on Doctolib. With\n`pid` in it, only the appointments in that practice count.",
+          "description": "The `url` of a search result or any other Doctolib profile. If it\ncontains a `pid`, only appointments at that practice are listed.",
           "type": "string"
         },
         "weekdays": {
           "default": [],
-          "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+          "description": "Only appointments on these days of the week. Defaults to the user's\nsetting.",
           "items": {
             "$ref": "#/$defs/Weekday"
           },
@@ -3257,24 +3257,24 @@
     "outputSchema": {
       "$defs": {
         "Hours": {
-          "description": "Which appointments fit, by their start in the local time of the practice.",
+          "description": "Filters appointments by start time, in the practice's local time.",
           "properties": {
             "after": {
-              "description": "Not earlier than this, like `17:00`.",
+              "description": "Earliest start time, inclusive, e.g. `17:00`.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "before": {
-              "description": "Earlier than this.",
+              "description": "Latest start time, exclusive.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "weekdays": {
-              "description": "On one of these days. Empty for any day.",
+              "description": "Allowed days. Empty means any day.",
               "items": {
                 "$ref": "#/$defs/Weekday"
               },
@@ -3288,8 +3288,28 @@
           ],
           "type": "object"
         },
-        "ReasonName": {
-          "description": "A kind of appointment.",
+        "Substitute": {
+          "description": "Someone covering for the practitioner.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "slots": {
+              "description": "Start times of the appointments they cover.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "slots"
+          ],
+          "type": "object"
+        },
+        "TypeName": {
+          "description": "An appointment type.",
           "properties": {
             "id": {
               "format": "uint64",
@@ -3303,26 +3323,6 @@
           "required": [
             "id",
             "name"
-          ],
-          "type": "object"
-        },
-        "Substitute": {
-          "description": "Somebody who stands in for the practitioner.",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "slots": {
-              "description": "The times when they do.",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          },
-          "required": [
-            "name",
-            "slots"
           ],
           "type": "object"
         },
@@ -3342,14 +3342,17 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "appointment_type": {
+          "$ref": "#/$defs/TypeName"
+        },
         "days": {
-          "description": "The number of days.",
+          "description": "Number of days covered.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "from": {
-          "description": "The first day.",
+          "description": "First day covered.",
           "type": "string"
         },
         "hours": {
@@ -3361,55 +3364,52 @@
               "type": "null"
             }
           ],
-          "description": "The hours and weekdays that were asked for. Other times are left out."
+          "description": "The requested hours and weekdays. Other times are left out."
         },
         "name": {
-          "description": "The name of the practitioner or the practice.",
+          "description": "Name of the practitioner or practice.",
           "type": "string"
         },
         "next_slot": {
-          "description": "The first free time after these days, if Doctolib names one.",
+          "description": "First available start time after this period, if known.",
           "type": [
             "string",
             "null"
           ]
         },
         "not_yet_open": {
-          "description": "Whether the practice has not opened these days for booking yet, which\nis not the same as fully booked.",
+          "description": "True if the practice hasn't opened these days for booking yet, as\nopposed to being fully booked.",
           "type": "boolean"
         },
         "requests": {
-          "description": "Times that can only be requested: the practice confirms or declines\nthem later. Only the website can request them.",
+          "description": "Start times that can only be requested on the website. The practice\nthen accepts or declines the request.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "slots": {
-          "description": "The free times on these days, in the local time of the practice.",
+          "description": "Available start times in the practice's local time.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "substitutes": {
-          "description": "Who stands in for the practitioner at some of these times.",
+          "description": "Substitutes who cover for the practitioner at some of these times.",
           "items": {
             "$ref": "#/$defs/Substitute"
           },
           "type": "array"
         },
         "url": {
-          "description": "The page on Doctolib, where appointments are booked.",
+          "description": "Doctolib profile page, where appointments can be booked.",
           "type": "string"
-        },
-        "visit_reason": {
-          "$ref": "#/$defs/ReasonName"
         }
       },
       "required": [
         "name",
-        "visit_reason",
+        "appointment_type",
         "from",
         "days",
         "slots",
@@ -3423,7 +3423,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Free appointments of a profile",
+      "title": "List available appointments",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3432,13 +3432,13 @@
   },
   {
     "name": "doctolib_unblock",
-    "title": "Unblock a practitioner or a practice",
-    "description": "Takes a profile off the blocklist of the user, so that doctolib_search and doctolib_earliest find it again. Fails with not_found if it is not on the list. To see blocked results once, use `include_blocked` of these tools instead.",
+    "title": "Unblock a profile",
+    "description": "Removes a profile from the user's blocklist, so that it appears in doctolib_search and doctolib_earliest again. Fails with `not_found` if it isn't on the list. To include blocked profiles just once, use the `include_blocked` parameter of those tools instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "url": {
-          "description": "The `url` of the profile, as in `doctolib_blocklist`.",
+          "description": "The profile's `url` from `doctolib_blocklist`.",
           "type": "string"
         }
       },
@@ -3455,14 +3455,14 @@
           "type": "string"
         },
         "note": {
-          "description": "Why it is blocked.",
+          "description": "Why the user blocked it.",
           "type": [
             "string",
             "null"
           ]
         },
         "url": {
-          "description": "The page on Doctolib. It counts for all practices of the profile.",
+          "description": "Doctolib profile page. Applies to all practices of the profile.",
           "type": "string"
         }
       },
@@ -3473,7 +3473,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Unblock a practitioner or a practice",
+      "title": "Unblock a profile",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -3482,13 +3482,13 @@
   },
   {
     "name": "doctolib_unwatch",
-    "title": "Remove a saved search",
-    "description": "Removes a saved search by its number from doctolib_watches. Changes nothing on Doctolib and no appointment.",
+    "title": "Delete a saved search",
+    "description": "Deletes a saved search by its number from doctolib_watches. Doesn't affect any appointments or anything on Doctolib.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "id": {
-          "description": "The number of the saved search, from `doctolib_watches`.",
+          "description": "Number of the saved search, from `doctolib_watches`.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -3503,7 +3503,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "checked": {
-          "description": "When it was checked last.",
+          "description": "Time of the last check.",
           "type": [
             "string",
             "null"
@@ -3518,7 +3518,7 @@
           "type": "string"
         },
         "until": {
-          "description": "The last day that matters, if there is one.",
+          "description": "Last day to consider, if set.",
           "type": [
             "string",
             "null"
@@ -3534,7 +3534,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Remove a saved search",
+      "title": "Delete a saved search",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -3544,7 +3544,7 @@
   {
     "name": "doctolib_watch",
     "title": "Save a search",
-    "description": "Saves a search for free appointments, so that doctolib_check_watches can tell what is new since the last time. Use it when nothing fits now and the user waits for a cancellation. It does not search on its own: somebody has to call doctolib_check_watches from time to time. Saves only on the computer of the user.",
+    "description": "Saves a search for appointments, so that doctolib_check_watches can report what's new since the last check. Use it when nothing suitable is available and the user is waiting for a cancellation. It doesn't run on its own: someone has to call doctolib_check_watches from time to time. The search is only saved on the user's computer.",
     "inputSchema": {
       "$defs": {
         "Country": {
@@ -3568,35 +3568,36 @@
           ]
         },
         "EarliestParams": {
-          "description": "The input of `doctolib_earliest`.",
+          "description": "Input of `doctolib_earliest`.",
           "properties": {
             "after": {
-              "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+              "description": "Only appointments at or after this time of day, e.g. `17:00`. Defaults\nto the user's setting. Use `00:00` for any time.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "age": {
-              "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
+              "description": "Only appointments for a patient of this age, in years (`6`) or months\n(`18m`). Many appointment types have age limits.",
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "appointment_types": {
+              "default": [],
+              "description": "Only appointment types with one of these in their name, matched as\nwhole words, e.g. `Sprechstunde` or `Neupatient`. If empty, the tool\nuses the type Doctolib suggests, which is often a specialized one such\nas `Behandlung Botox`, so specify what the user needs.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "before": {
-              "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+              "description": "Only appointments before this time of day, e.g. `12:00`. Defaults to\nthe user's setting.",
               "type": [
                 "string",
                 "null"
               ]
-            },
-            "check": {
-              "default": 10,
-              "description": "How many practitioners to check, 1 to 50. Each takes a second.",
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
             },
             "country": {
               "anyOf": [
@@ -3607,10 +3608,10 @@
                   "type": "null"
                 }
               ],
-              "description": "The country: `de` (Germany), `fr` (France) or `it` (Italy). Default\nthe one in the settings of the user, else `de`."
+              "description": "Country to search: `de` (Germany), `fr` (France) or `it` (Italy).\nDefaults to the user's setting, then `de`."
             },
             "from": {
-              "description": "The first day, like `2027-01-31`. Default today.",
+              "description": "First day, e.g. `2027-01-31`. Defaults to today.",
               "type": [
                 "string",
                 "null"
@@ -3625,11 +3626,11 @@
                   "type": "null"
                 }
               ],
-              "description": "Only practitioners of this gender: `female` or `male`. Leaves out\npractices, and whom Doctolib names no gender for. Use it only if the\nuser asks for it."
+              "description": "Only practitioners of this gender: `female` or `male`. Excludes\npractices and anyone whose gender isn't listed. Only use this if the\nuser asks for it."
             },
             "include_blocked": {
               "default": false,
-              "description": "Whether to include the profiles on the blocklist of the user. Default:\nfalse, and `blocked` in the result says how many are left out.",
+              "description": "Includes profiles on the user's blocklist. Defaults to false, in which\ncase `blocked` shows how many were left out.",
               "type": "boolean"
             },
             "insurance": {
@@ -3641,10 +3642,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
+              "description": "Only appointments that accept the patient's insurance: `public`\n(gesetzlich) or `private` (privat). Germany only. Defaults to the\nuser's setting."
             },
             "languages": {
-              "description": "Only who speaks one of these languages: ISO 639-1 codes like `en`.\nDefault: those in the settings of the user. `[]` for any.",
+              "description": "Only practitioners who speak one of these languages, as ISO 639-1 codes\nsuch as `en`. Defaults to the user's setting. Use `[]` for any\nlanguage.",
               "items": {
                 "type": "string"
               },
@@ -3653,20 +3654,27 @@
                 "null"
               ]
             },
-            "new_patient": {
-              "default": false,
-              "description": "Only what the patient can book if they were never at the practice\nbefore. Many consultations are closed to new patients with public\ninsurance, so ask the user if you do not know.",
-              "type": "boolean"
+            "limit": {
+              "default": 10,
+              "description": "Number of practitioners to check, 1 to 50. Each one takes about a\nsecond.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             },
-            "place": {
-              "description": "A town, a postal code or an address in the country. Default: the one\nin the settings of the user, if they set it.",
+            "location": {
+              "description": "Town, postal code or address. Defaults to the user's setting, if there\nis one.",
               "type": [
                 "string",
                 "null"
               ]
             },
+            "new_patient": {
+              "default": false,
+              "description": "Only appointments open to patients who haven't been to this practice\nbefore. Many practices don't accept new patients with public insurance,\nso ask the user if you don't know.",
+              "type": "boolean"
+            },
             "radius": {
-              "description": "Only within this many km of the place, 1 to 100, as the crow flies.\nDefault: the one in the settings of the user. 0 for no limit.",
+              "description": "Maximum straight-line distance from the location in km, 1 to 100.\nDefaults to the user's setting. Use 0 for no limit.",
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -3674,16 +3682,8 @@
                 "null"
               ]
             },
-            "reasons": {
-              "default": [],
-              "description": "Only kinds of appointments with one of these in their name, as whole\nwords, like `Sprechstunde` or `Neupatient`. Without it, the tool looks\nat the kind that Doctolib picks, which is often a special one, like\n`Behandlung Botox`. So name what the user wants.",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
             "sectors": {
-              "description": "Only in France: only who is in one of these sectors of the health\ninsurance, like `contracted_1` (secteur 1), `contracted_2_with_optam`,\n`non_contracted` (secteur 3), or for dentists and others `contracted`.\nDefault: those in the settings of the user. `[]` for any.",
+              "description": "France only. Only practitioners in one of these insurance sectors, e.g.\n`contracted_1` (secteur 1), `contracted_2_with_optam` or\n`non_contracted` (secteur 3); for dentists and other professions,\n`contracted`. Defaults to the user's setting. Use `[]` for any sector.",
               "items": {
                 "type": "string"
               },
@@ -3692,25 +3692,25 @@
                 "null"
               ]
             },
-            "speciality": {
-              "description": "The speciality in the language of the country, like `Zahnarzt`,\n`dentiste` or `dentista`, or its slug from `doctolib_keywords`.",
+            "specialty": {
+              "description": "Specialty in the local language, e.g. `Zahnarzt`, `dentiste` or\n`dentista`, or its slug from `doctolib_lookup`.",
               "type": "string"
             },
             "telehealth": {
               "default": false,
-              "description": "Only who offers video consultations.",
+              "description": "Only practitioners who offer video consultations.",
               "type": "boolean"
             },
             "weekdays": {
               "default": [],
-              "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+              "description": "Only appointments on these days of the week. Defaults to the user's\nsetting.",
               "items": {
                 "$ref": "#/$defs/Weekday"
               },
               "type": "array"
             },
             "within": {
-              "description": "Only who has a free appointment within this many days, 1 to 60.",
+              "description": "Only practitioners with availability within this many days, 1 to 60.",
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -3720,12 +3720,12 @@
             }
           },
           "required": [
-            "speciality"
+            "specialty"
           ],
           "type": "object"
         },
         "Gender": {
-          "description": "The gender of a practitioner, as Doctolib names it.",
+          "description": "Gender of a practitioner as listed on Doctolib.",
           "enum": [
             "female",
             "male"
@@ -3733,7 +3733,7 @@
           "type": "string"
         },
         "Insurance": {
-          "description": "The kind of insurance of the patient.",
+          "description": "The patient's type of health insurance.",
           "enum": [
             "public",
             "private"
@@ -3741,24 +3741,31 @@
           "type": "string"
         },
         "SlotsParams": {
-          "description": "The input of `doctolib_slots`.",
+          "description": "Input of `doctolib_slots`.",
           "properties": {
             "after": {
-              "description": "Only appointments at or after this time of the day, like `17:00`.\nDefault: the one in the settings of the user. `00:00` for any.",
+              "description": "Only appointments at or after this time of day, e.g. `17:00`. Defaults\nto the user's setting. Use `00:00` for any time.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "age": {
-              "description": "Only what a patient of this age can book: years like `6`, or months like\n`18m`. Many kinds of appointments are only for some ages.",
+              "description": "Only appointments for a patient of this age, in years (`6`) or months\n(`18m`). Many appointment types have age limits.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "appointment_type": {
+              "description": "Appointment type: its ID or part of its name, from `doctolib_profile`.\nOptional if there is only one. Otherwise the tool fails with\n`ambiguous_type` and lists the `candidates`.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "before": {
-              "description": "Only appointments before this time, like `12:00`. Default: the one in\nthe settings of the user.",
+              "description": "Only appointments before this time of day, e.g. `12:00`. Defaults to\nthe user's setting.",
               "type": [
                 "string",
                 "null"
@@ -3766,13 +3773,13 @@
             },
             "days": {
               "default": 7,
-              "description": "The number of days, 1 to 180. Each 15 days take about a second.",
+              "description": "Number of days, 1 to 180. Every 15 days take about a second.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "from": {
-              "description": "The first day, like `2027-01-31`. Default today.",
+              "description": "First day, e.g. `2027-01-31`. Defaults to today.",
               "type": [
                 "string",
                 "null"
@@ -3787,27 +3794,20 @@
                   "type": "null"
                 }
               ],
-              "description": "Only what can be booked with the insurance of the patient: `public`\n(gesetzlich) or `private` (privat). Only in Germany. Default: the one\nin the settings of the user."
+              "description": "Only appointments that accept the patient's insurance: `public`\n(gesetzlich) or `private` (privat). Germany only. Defaults to the\nuser's setting."
             },
             "new_patient": {
               "default": false,
-              "description": "Only what the patient can book if they were never at the practice\nbefore. Many consultations are closed to new patients with public\ninsurance, so ask the user if you do not know.",
+              "description": "Only appointments open to patients who haven't been to this practice\nbefore. Many practices don't accept new patients with public insurance,\nso ask the user if you don't know.",
               "type": "boolean"
             },
-            "reason": {
-              "description": "The kind of appointment: its number or a part of its name, from\n`doctolib_profile`. Not needed if there is only one; else the tool\nfails with `ambiguous_reason` and lists the `candidates`.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "url": {
-              "description": "The `url` of a search result, or of any profile on Doctolib. With\n`pid` in it, only the appointments in that practice count.",
+              "description": "The `url` of a search result or any other Doctolib profile. If it\ncontains a `pid`, only appointments at that practice are listed.",
               "type": "string"
             },
             "weekdays": {
               "default": [],
-              "description": "Only appointments on these days of the week. Default: those in the\nsettings of the user.",
+              "description": "Only appointments on these days of the week. Defaults to the user's\nsetting.",
               "items": {
                 "$ref": "#/$defs/Weekday"
               },
@@ -3844,7 +3844,7 @@
               "type": "null"
             }
           ],
-          "description": "The free times of one profile, like the input of `doctolib_slots`.\n`from` and `days` do not count."
+          "description": "A single profile, with the same fields as `doctolib_slots`. `from` and\n`days` are ignored."
         },
         "search": {
           "anyOf": [
@@ -3855,10 +3855,10 @@
               "type": "null"
             }
           ],
-          "description": "A search at a place, like the input of `doctolib_earliest`. `from` does\nnot count. Either this or `profile`."
+          "description": "A search near a location, with the same fields as `doctolib_earliest`.\n`from` is ignored. Specify either this or `profile`."
         },
         "until": {
-          "description": "Only appointments up to this day, like `2027-01-31`. Default: 60 days\nfrom each check, which is also the most for a search. A profile can have\nup to 180 days.",
+          "description": "Last day to consider, e.g. `2027-01-31`. Defaults to 60 days from each\ncheck, which is also the maximum for a search. For a profile, it can be\nup to 180 days ahead.",
           "type": [
             "string",
             "null"
@@ -3871,7 +3871,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "checked": {
-          "description": "When it was checked last.",
+          "description": "Time of the last check.",
           "type": [
             "string",
             "null"
@@ -3886,7 +3886,7 @@
           "type": "string"
         },
         "until": {
-          "description": "The last day that matters, if there is one.",
+          "description": "Last day to consider, if set.",
           "type": [
             "string",
             "null"
@@ -3911,8 +3911,8 @@
   },
   {
     "name": "doctolib_watches",
-    "title": "Saved searches",
-    "description": "Lists the saved searches with their numbers and when they were checked last. Takes no input, and does not search.",
+    "title": "List saved searches",
+    "description": "Lists the user's saved searches with their numbers and when each was last checked. Takes no input and doesn't run them.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -3920,10 +3920,10 @@
     "outputSchema": {
       "$defs": {
         "Listed": {
-          "description": "A saved search in a list.",
+          "description": "Summary of a saved search.",
           "properties": {
             "checked": {
-              "description": "When it was checked last.",
+              "description": "Time of the last check.",
               "type": [
                 "string",
                 "null"
@@ -3938,7 +3938,7 @@
               "type": "string"
             },
             "until": {
-              "description": "The last day that matters, if there is one.",
+              "description": "Last day to consider, if set.",
               "type": [
                 "string",
                 "null"
@@ -3969,7 +3969,7 @@
       "type": "object"
     },
     "annotations": {
-      "title": "Saved searches",
+      "title": "List saved searches",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

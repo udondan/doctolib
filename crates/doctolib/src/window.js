@@ -1,8 +1,7 @@
-// Runs on the page where Doctolib signs users in, only there. Called with
-// the start of its address and what to do next: nothing, or a step and the text
-// for it.
+// Runs on Doctolib's sign-in page. Called with that page's URL prefix and,
+// optionally, the next step and the text to fill in.
 ((there, step, text) => {
-  // The page can have changed since `doctolib` looked.
+  // The page may have changed since `doctolib` checked.
   if (!location.href.startsWith(there)) return;
   const usable = (e) => e.offsetParent !== null && !e.disabled;
   const inputs = [...document.querySelectorAll("input")].filter(usable);
@@ -12,7 +11,7 @@
     password: with_("current-password"),
     code: with_("one-time-code"),
   };
-  // Only this button. The other one starts a new account.
+  // Pick this button, because the other one creates a new account.
   const choice = [...document.querySelectorAll("button")]
     .filter(usable)
     .filter((e) => /^(einloggen|anmelden|log ?in|sign in)$/i.test(e.textContent.trim()))
@@ -34,7 +33,7 @@
     };
     if (targets.length > 1) targets.forEach((e, i) => set(e, text[i] || ""));
     else set(targets[0], text);
-    // The page has to notice the text before it takes the form.
+    // Give the page time to register the input before submitting the form.
     setTimeout(() => {
       const form = targets[0].closest("form") || document;
       const button = form.querySelector("button[type=submit]");
@@ -43,7 +42,7 @@
     return;
   }
 
-  // Never what is in the fields.
+  // Report the state only, never the contents of the fields.
   const now = ["code", "password", "username"].find((name) => fields[name].length);
   const refused = now && fields[now].some((e) => e.getAttribute("aria-invalid") === "true");
   window.ipc.postMessage((now || (choice ? "choice" : "other")) + (refused ? " refused" : ""));

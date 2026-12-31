@@ -1,4 +1,4 @@
-//! Searches and profiles, with answers written by hand.
+//! Search and profile tests with handwritten responses.
 
 mod common;
 
@@ -23,7 +23,7 @@ fn answer(parts: &Parts, body: &str) -> Response {
     .into_response()
 }
 
-/// The public page of the profile, with a practice that it does not know.
+/// The public profile page, including a practice that isn't on the profile.
 fn page() -> Value {
     let hours = |day: u32, ranges: Value, enabled: bool| json!({ "day": day, "ranges": ranges, "enabled": enabled });
     json!({ "data": {
@@ -64,7 +64,8 @@ fn places(query: &str) -> Value {
     let place = |lat: &str| {
         json!([{
             "name": name, "display_name": "Musterstadt, Hessen, Deutschland", "lat": lat, "lon": "8.1",
-            // South, north, west, east. The west is closer than the margin.
+            // South, north, west, east. The western edge is closer than the
+            // margin.
             "boundingbox": ["50.0", "50.3", "8.09", "8.4"],
         }])
     };
@@ -92,7 +93,7 @@ fn keywords(text: &str) -> Value {
 }
 
 fn found(body: &Value) -> Value {
-    // Nobody at the place, but in the country.
+    // No results near the location, but some in the country.
     let place = &body["location"]["place"]["name"];
     let elsewhere = body["keyword"] == "seltenes-fach" && *place != "Deutschland";
     if body["keyword"] == "zahn" || elsewhere {
@@ -141,7 +142,8 @@ fn profile() -> Value {
                 { "insurance": "public", "disabled": false, "fee_id": 7 },
                 { "insurance": "private", "disabled": false, "fee_id": 8 },
                 { "insurance": "private", "disabled": false },
-                // A calendar has rules of its own, or takes those of all.
+                // A calendar either has its own rules or uses the general
+                // ones.
                 { "insurance": "public", "agenda_id": 21, "online_booking_status": "disabled" },
                 { "insurance": "private", "agenda_id": 21 },
             ] },
@@ -168,16 +170,16 @@ fn profile() -> Value {
     } })
 }
 
-fn query(speciality: &str) -> SearchQuery {
+fn query(specialty: &str) -> SearchQuery {
     SearchQuery {
-        speciality: speciality.to_owned(),
-        place: "Musterstadt".to_owned(),
+        specialty: specialty.to_owned(),
+        location: "Musterstadt".to_owned(),
         page: 1,
         ..SearchQuery::default()
     }
 }
 
-/// The paths and queries of the requests, and their bodies.
+/// Paths, queries and bodies of the requests received.
 fn received(server: &Server) -> Vec<(String, String)> {
     let requests = server.requests.lock().unwrap();
     let show = |(parts, body): &(Parts, String)| (parts.uri.to_string(), body.clone());
@@ -197,13 +199,13 @@ async fn filters_by_gender() {
             ..query("Dermatologe")
         };
         let page = server.client().search(&query).await.unwrap();
-        // Doctolib counts everybody.
+        // Doctolib counts everyone.
         assert_eq!((page.total, page.gender), (41, Some(gender)));
         let names = page.results.into_iter().map(|result| result.name);
         names.collect::<Vec<_>>()
     };
     assert_eq!(names(Gender::Female).await, ["Dr. Erika Muster"]);
-    // Nobody knows about the practices.
+    // The gender of practices is unknown.
     assert_eq!(names(Gender::Male).await, [""; 0]);
 }
 
@@ -218,7 +220,7 @@ async fn searches_within_a_radius() {
         server.client().search(&query).await
     };
     let page = search(12).await.unwrap();
-    // Nobody knows where the others are.
+    // The others have no coordinates.
     let distances: Vec<_> = page.results.iter().map(|found| found.distance).collect();
     assert_eq!(distances, [Some(11.1)]);
     assert_eq!((page.radius, page.total), (Some(12), 41));
@@ -246,7 +248,7 @@ async fn leaves_out_blocked_profiles() {
 }
 
 #[tokio::test]
-async fn searches_a_speciality_at_a_place() {
+async fn searches_for_a_specialty_near_a_location() {
     let server = Server::start(answer).await;
     let query = SearchQuery {
         languages: vec!["en".to_owned()],
@@ -255,31 +257,31 @@ async fn searches_a_speciality_at_a_place() {
         ..query("Dermatologe")
     };
     let result = server.client().search(&query).await.unwrap();
-    assert_eq!(result.speciality.slug, "hautarzt");
-    assert_eq!(result.place.name, "Musterstadt, Hessen, Deutschland");
+    assert_eq!(result.specialty.slug, "hautarzt");
+    assert_eq!(result.location.name, "Musterstadt, Hessen, Deutschland");
     assert_eq!((result.total, result.page), (41, 2));
 
     let [erika, praxis, without] = &result.results[..] else {
         panic!("{result:?}")
     };
     assert_eq!(erika.name, "Dr. Erika Muster");
-    assert_eq!(erika.speciality.as_deref(), Some("Hautärztin"));
+    assert_eq!(erika.specialty.as_deref(), Some("Hautärztin"));
     assert_eq!(erika.address.zipcode.as_deref(), Some("12345"));
     assert_eq!(erika.languages, ["de", "en"]);
     assert!(erika.telehealth);
     assert_eq!(erika.practice_id, Some(3));
     let url = erika.url.as_ref().unwrap();
     assert!(url.ends_with("/hautarzt/musterstadt/erika-muster?pid=practice-3"));
-    let reason = erika.visit_reason.as_ref().unwrap();
+    let reason = erika.appointment_type.as_ref().unwrap();
     assert_eq!((reason.id, &*reason.name), (1, "Kontrolle"));
     assert_eq!(reason.agenda_ids, [2]);
     let price = reason.price.unwrap();
     assert_eq!((price.from, price.to), (35.0, Some(35.0)));
-    let price = praxis.visit_reason.as_ref().unwrap().price.unwrap();
+    let price = praxis.appointment_type.as_ref().unwrap().price.unwrap();
     assert_eq!((price.from, price.to), (20.0, None));
-    // Without calendars of its own, it is in those of the practice.
-    assert_eq!(praxis.visit_reason.as_ref().unwrap().agenda_ids, [6]);
-    assert_eq!(without.visit_reason, None);
+    // Without calendars of its own, the type uses those of the practice.
+    assert_eq!(praxis.appointment_type.as_ref().unwrap().agenda_ids, [6]);
+    assert_eq!(without.appointment_type, None);
 
     let requests = received(&server);
     let (geocoder, search) = (&requests[1], &requests[2]);
@@ -300,25 +302,25 @@ async fn searches_a_speciality_at_a_place() {
         json!({ "lat": 50.0, "lng": 8.1 - 0.05 })
     );
     assert_eq!(viewport["northeast"], json!({ "lat": 50.3, "lng": 8.4 }));
-    // Only Doctolib sees a browser, and only OpenStreetMap the application.
+    // Doctolib sees a browser, OpenStreetMap sees the application's name.
     let agent = |i: usize| server.requests.lock().unwrap()[i].0.headers["user-agent"].clone();
     assert_eq!(agent(1), doctolib_core::client::GEOCODER_USER_AGENT);
     assert_eq!(agent(2), doctolib_core::client::USER_AGENT);
 }
 
 #[tokio::test]
-async fn tries_a_slug_before_the_best_guess() {
+async fn tries_a_slug_before_the_closest_match() {
     let server = Server::start(answer).await;
     let client = server.client();
     let result = client.search(&query("zahnmedizin")).await.unwrap();
-    assert_eq!(result.speciality.slug, "zahnmedizin");
-    // The slug exists, only nobody at the place.
+    assert_eq!(result.specialty.slug, "zahnmedizin");
+    // The slug exists, but there is no one near the location.
     let result = client.search(&query("seltenes-fach")).await.unwrap();
-    assert_eq!(result.speciality.slug, "seltenes-fach");
+    assert_eq!(result.specialty.slug, "seltenes-fach");
     assert_eq!(result.total, 0);
-    // There is no such slug, so the first suggestion is searched.
+    // The slug doesn't exist, so the first suggestion is used.
     let result = client.search(&query("zahn")).await.unwrap();
-    assert_eq!(result.speciality.slug, "prophylaxe");
+    assert_eq!(result.specialty.slug, "prophylaxe");
 }
 
 #[tokio::test]
@@ -335,11 +337,11 @@ async fn reports_what_it_cannot_search() {
         ("Nirgendwo", "not_found"),
         ("Kaputt", "unexpected_answer"),
     ] {
-        query.place = place.to_owned();
+        query.location = place.to_owned();
         assert_eq!(status(&client, &query).await, expected, "{place:?}");
     }
-    query.place = "Musterstadt".to_owned();
-    query.speciality = "Zauberer".to_owned();
+    query.location = "Musterstadt".to_owned();
+    query.specialty = "Zauberer".to_owned();
     assert_eq!(status(&client, &query).await, "not_found");
 }
 
@@ -349,7 +351,7 @@ async fn searches_in_other_countries() {
     let dir = tempfile::tempdir().unwrap();
     server.config.state_dir = Some(dir.path().to_owned());
     let german = server.client();
-    german.place("Musterstadt").await.unwrap();
+    german.location("Musterstadt").await.unwrap();
     let french = german.for_country(Country::France).unwrap();
     let query = SearchQuery {
         sectors: vec!["contracted_1".to_owned()],
@@ -360,7 +362,7 @@ async fn searches_in_other_countries() {
     let [_, keywords, geocoder, search] = &requests[..] else {
         panic!("{} requests", requests.len())
     };
-    // The place of the same name in Germany is another one.
+    // The German location of the same name is a different one.
     let places = "/search?q=musterstadt&countrycodes=fr&format=jsonv2&limit=1";
     assert_eq!(geocoder.0.uri.to_string(), places);
     let language = keywords.0.headers["accept-language"].to_str().unwrap();
@@ -374,7 +376,7 @@ async fn searches_in_other_countries() {
 }
 
 #[tokio::test]
-async fn knows_the_sectors_of_france_only() {
+async fn supports_sectors_only_in_france() {
     let server = Server::start(answer).await;
     let german = server.client();
     let french = german.for_country(Country::France).unwrap();
@@ -387,29 +389,35 @@ async fn knows_the_sectors_of_france_only() {
 }
 
 #[tokio::test]
-async fn looks_up_a_place_once() {
+async fn looks_up_a_location_once() {
     let mut server = Server::start(answer).await;
     let dir = tempfile::tempdir().unwrap();
     server.config.state_dir = Some(dir.path().to_owned());
-    let place = server.client().place("Musterstadt").await.unwrap();
-    assert_eq!(server.client().place(" musterstadt ").await.unwrap(), place);
+    let place = server.client().location("Musterstadt").await.unwrap();
+    assert_eq!(
+        server.client().location(" musterstadt ").await.unwrap(),
+        place
+    );
     assert_eq!(server.count(), 1);
 
-    // A file that cannot be used only costs a request.
+    // An unusable cache file only costs an extra request.
     std::fs::write(dir.path().join("places.json"), "nonsense").unwrap();
-    assert_eq!(server.client().place("Musterstadt").await.unwrap(), place);
+    assert_eq!(
+        server.client().location("Musterstadt").await.unwrap(),
+        place
+    );
     assert_eq!(server.count(), 2);
 }
 
 #[tokio::test]
-async fn names_an_address_in_full() {
+async fn prints_full_addresses() {
     let server = Server::start(answer).await;
-    let place = server.client().place("Musterweg 1").await.unwrap();
+    let place = server.client().location("Musterweg 1").await.unwrap();
     assert_eq!(place.town, "Musterstadt, Hessen, Deutschland");
 }
 
 #[tokio::test]
-async fn reads_the_page_of_a_profile() {
+async fn reads_the_public_profile_page() {
     let server = Server::start(answer).await;
     let client = server.client();
     let found = client.profile_page("/x/y/erika-muster?pid=practice-3");
@@ -435,10 +443,13 @@ async fn reads_the_page_of_a_profile() {
     let monday = "08:00-12:00 14:00-18:00".to_owned();
     assert_eq!(hours, [("mon", monday), ("sun", "10:00-12:00".to_owned())]);
 
-    // The rest counts without the page.
+    // The rest is still returned without the page.
     let found = client.profile_page("/x/y/no-page").await.unwrap();
-    assert_eq!((found.languages.len(), found.visit_reasons.len()), (0, 2));
-    let missing = found.details_missing.unwrap();
+    assert_eq!(
+        (found.languages.len(), found.appointment_types.len()),
+        (0, 2)
+    );
+    let missing = found.details_error.unwrap();
     assert!(missing.contains("/profiles/no-page.json"), "{missing}");
 }
 
@@ -449,12 +460,12 @@ async fn reads_a_profile() {
     let path = "/hautarzt/musterstadt/erika-muster/?pid=practice-3";
     let found = client.profile(path).await.unwrap();
     assert_eq!(found.name, "Dr. Erika Muster");
-    assert_eq!(found.speciality.as_deref(), Some("Hautarzt"));
+    assert_eq!(found.specialty.as_deref(), Some("Hautarzt"));
     assert_eq!(found.url, format!("{}{path}", server.config.base_url));
     assert_eq!(found.practices[0].ids, [3]);
     assert_eq!(found.practices[0].name, None);
-    // The others are disabled or in no calendar.
-    let [control, consultation] = &found.visit_reasons[..] else {
+    // The others are disabled or not in any calendar.
+    let [control, consultation] = &found.appointment_types[..] else {
         panic!("{found:?}")
     };
     assert_eq!(control.insurances, ["private", "public"]);
@@ -476,7 +487,7 @@ async fn reads_a_profile() {
         (control.ages.len(), control.ages[0].from_months),
         (1, Some(72))
     );
-    // Public insurance is allowed in general, but not in its only calendar.
+    // Public insurance is accepted in general, but not in the only calendar.
     assert_eq!(consultation.insurances, ["private"]);
     let price = control.price.unwrap();
     assert_eq!((price.from, price.to), (35.0, Some(70.5)));

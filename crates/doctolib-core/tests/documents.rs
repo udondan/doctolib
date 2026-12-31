@@ -1,4 +1,4 @@
-//! The documents of the account, with answers written by hand.
+//! Document tests with handwritten responses.
 
 mod common;
 
@@ -29,7 +29,7 @@ fn document(id: &str, more: &Value) -> Value {
     document
 }
 
-/// Two pages of documents, and their files.
+/// Two pages of documents and their files.
 fn doctolib(parts: &Parts, _: &str) -> Response {
     let query = parts.uri.query().unwrap_or_default();
     let to = |url: &str| (StatusCode::FOUND, [("location", url.to_owned())]).into_response();
@@ -80,7 +80,7 @@ fn account(server: &Server) -> Account {
 }
 
 #[tokio::test]
-async fn lists_the_documents_that_fit() {
+async fn filters_documents() {
     let server = Server::start(doctolib).await;
     let account = account(&server);
     let list = async |filter| {
@@ -95,7 +95,7 @@ async fn lists_the_documents_that_fit() {
     assert_eq!(mia.day(), Some(date(2027, 2, 1)));
     assert_eq!(mia.patient.as_deref(), Some("Mia Muster"));
     assert!(mia.unread && !mia.uploaded);
-    // Whoever uploads something knows it.
+    // Documents uploaded by the user never count as unread.
     assert!(!own.unread && own.uploaded && own.title.is_none() && own.patient.is_none());
     assert_eq!(own.from, None);
 
@@ -153,9 +153,9 @@ async fn reads_the_files() {
         assert!(account.content(&all.documents[other]).await.is_ok());
     }
     for (i, status) in [
-        // Without encryption, on another server.
+        // Hosted on another server without HTTPS.
         (1, "unexpected_answer"),
-        // Not the picture that it should be.
+        // Not the image it claims to be.
         (3, "unexpected_answer"),
         (4, "not_found"),
         (5, "unavailable"),
@@ -188,7 +188,7 @@ async fn starts_a_new_session_for_the_documents() {
 }
 
 #[tokio::test]
-async fn stops_when_a_file_leads_in_circles() {
+async fn stops_at_a_redirect_loop() {
     let server = Server::start(|parts, body| {
         if parts.uri.path().starts_with("/files/") {
             return (StatusCode::FOUND, [("location", "/files/again")]).into_response();

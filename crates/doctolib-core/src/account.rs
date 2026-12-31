@@ -1,10 +1,10 @@
-//! The appointments of the user, with the sign-in of their browser.
+//! The user's appointments, accessed with their browser sign-in.
 //!
-//! Doctolib does not let programs sign in with a password. Its identity
-//! service keeps a browser signed in with a cookie, and `doctolib` uses a copy
-//! of it: with this cookie, the service starts a new session on request, which
-//! lasts a few minutes, and usually replaces the cookie. Only the cookie is
-//! stored, in the keychain. It goes to Doctolib only and is never logged.
+//! Doctolib doesn't let programs sign in with a password. Its identity service
+//! keeps browsers signed in with a cookie, and `doctolib` uses a copy of that
+//! cookie. The service exchanges it for a session that lasts a few minutes and
+//! usually rotates the cookie in the process. Only this cookie is stored, in
+//! the keychain. It is sent to Doctolib only and never logged.
 
 use std::fmt;
 use std::sync::Arc;
@@ -20,39 +20,39 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::client::USER_AGENT;
 use crate::http::Http;
-use crate::keywords::full_name;
+use crate::lookup::full_name;
 use crate::model::{Address, Appointments, OwnAppointment, People, SignedIn};
 use crate::{Client, Config, Country, Error, Keychain};
 
-/// The variable with the cookie, instead of the keychain.
+/// Environment variable that supplies the cookie instead of the keychain.
 pub const ENV_SESSION: &str = "DOCTOLIB_SESSION";
 
 /// The cookie that keeps a browser signed in.
 const IDENTITY: &str = "KEYCLOAK_IDENTITY";
-/// Where the browser sends it.
+/// The path that browsers send it to.
 const REALM: &str = "/authn/patient/realms/doctolib-patient/";
-/// The cookie of a new session.
+/// The session cookie.
 const TOKEN: &str = "_doctolib_idp_access_token";
 const PATH: &str = "/account/appointments.json";
 
-/// A session lasts 10 minutes.
+/// Sessions last 10 minutes; renew a little earlier.
 const SESSION: Duration = Duration::from_mins(8);
-/// The most redirects of a sign-in.
+/// Maximum number of redirects during sign-in.
 const STEPS: usize = 6;
 
-/// Where the sign-in comes from.
+/// Where the sign-in cookie comes from.
 #[derive(Debug, Clone)]
 pub enum Login {
-    /// The keychain, which also gets the replaced cookies.
+    /// The keychain. Rotated cookies are written back to it.
     Keychain(Keychain),
-    /// The value of the cookie, like from [`ENV_SESSION`].
+    /// A fixed cookie value, e.g. from [`ENV_SESSION`].
     Given(SecretString),
-    /// There is none.
+    /// No sign-in available.
     None,
 }
 
 impl Login {
-    /// The cookie of [`ENV_SESSION`], else the keychain if there is one.
+    /// Uses the cookie from [`ENV_SESSION`], or the keychain if it isn't set.
     pub fn from_env(env: &impl Fn(&str) -> Option<String>) -> Self {
         if let Some(text) = env(ENV_SESSION).filter(|text| !text.is_empty()) {
             return cookie(&text).map_or(Self::None, Self::Given);
@@ -61,13 +61,13 @@ impl Login {
     }
 }
 
-/// The value of the cookie in what a browser copies: the value alone, a line
-/// of a table, a header or a whole request.
+/// Extracts the cookie value from whatever the user copied from their browser:
+/// the bare value, a table row, a header or an entire request.
 fn cookie(text: &str) -> Option<SecretString> {
     let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
     let named = text.match_indices(IDENTITY).filter_map(|(start, name)| {
         let rest = &text[start + name.len()..];
-        // Not a longer name.
+        // Skip longer names that merely start with this one.
         let value = rest.trim_start_matches(|c| !part(c));
         (value.len() < rest.len()).then_some(value)
     });
@@ -76,12 +76,12 @@ fn cookie(text: &str) -> Option<SecretString> {
         let token = value.split(|c| !part(c)).next()?;
         (token.starts_with("eyJ") && token.split('.').count() == 3).then_some((value, token))
     });
-    // What stands alone has nothing after it.
+    // A bare value must not be followed by anything else.
     let mut tokens = tokens.filter(|(value, token)| *value != alone || value == token);
     tokens.next().map(|(_, token)| token.into())
 }
 
-/// When a token ends, if it says so.
+/// Expiry time of a token, if it has one.
 fn end(token: &SecretString) -> Option<Timestamp> {
     #[derive(Deserialize)]
     struct Claims {
@@ -109,7 +109,7 @@ struct Data {
     #[serde(default)]
     done: Vec<Item>,
     has_next_page: Option<bool>,
-    /// Where the next page starts. Without it, pages have numbers.
+    /// Cursor for the next page. If missing, pages are numbered.
     next_cursor: Option<serde_json::Value>,
 }
 
@@ -137,7 +137,8 @@ struct Practice {
 #[derive(Deserialize)]
 struct Profile {
     name_with_title: Option<String>,
-    speciality: Option<String>,
+    #[serde(rename = "speciality")]
+    specialty: Option<String>,
     link: Option<String>,
 }
 
@@ -156,7 +157,7 @@ impl Item {
     fn appointment(self, http: &Http) -> OwnAppointment {
         let profile = self.profile.unwrap_or(Profile {
             name_with_title: None,
-            speciality: None,
+            specialty: None,
             link: None,
         });
         let patient = self
@@ -172,9 +173,9 @@ impl Item {
             start: self.start_date,
             end: self.end_date,
             practitioner: full_name(&[profile.name_with_title]),
-            speciality: profile.speciality,
+            specialty: profile.specialty,
             substitute: self.substitute_name,
-            visit_reason: self.visit_motive.and_then(|motive| motive.name),
+            appointment_type: self.visit_motive.and_then(|motive| motive.name),
             patient: patient.filter(|name| !name.is_empty()),
             address: self.practice.map(|practice| Address {
                 street: practice.address,
@@ -191,24 +192,24 @@ impl Item {
     }
 }
 
-/// The account of the user.
+/// The user's Doctolib account.
 pub struct Account {
     pub(crate) http: Http,
     jar: Arc<Jar>,
     login: Login,
     pub(crate) session: Mutex<Session>,
-    /// How long to wait before looking for a change again.
+    /// Delay between checks for whether a change has gone through.
     pub(crate) pause: Duration,
 }
 
 #[derive(Default)]
 pub(crate) struct Session {
     start: Option<Instant>,
-    /// What requests that change something need.
+    /// CSRF token required by requests that change something.
     pub(crate) token: Option<String>,
-    /// The number of the reservation that Doctolib holds in this session.
+    /// ID of the reservation Doctolib is holding in this session.
     pub(crate) held: Option<u64>,
-    /// The cookie that replaced the given one, which cannot be stored.
+    /// Rotated replacement for a fixed cookie, which can't be written back.
     newest: Option<SecretString>,
 }
 
@@ -220,13 +221,13 @@ impl Session {
 
 impl fmt::Debug for Account {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The client would show its cookies.
+        // Debug output of the HTTP client would include cookies.
         f.debug_struct("Account").finish_non_exhaustive()
     }
 }
 
 impl Account {
-    /// The account of `login`. It shares the limits of `client`.
+    /// Opens the account behind `login`. Shares its rate limits with `client`.
     pub fn new(client: &Client, config: &Config, login: Login) -> Result<Self, Error> {
         let jar = Arc::new(Jar::default());
         let http = client
@@ -241,8 +242,8 @@ impl Account {
         })
     }
 
-    /// Signs in with the cookie in `text`, as copied from a browser, and
-    /// stores it if Doctolib accepts it.
+    /// Signs in with a cookie copied from a browser and stores it if Doctolib
+    /// accepts it.
     pub async fn login(
         client: &Client,
         config: &Config,
@@ -250,7 +251,7 @@ impl Account {
         text: &str,
     ) -> Result<SignedIn, Error> {
         let Some(given) = cookie(text) else {
-            let message = format!("there is no cookie {IDENTITY} in the input");
+            let message = format!("the input doesn't contain a {IDENTITY} cookie");
             return Err(Error::InvalidInput(message));
         };
         let account = Self::new(client, config, Login::Given(given.clone()))?;
@@ -261,8 +262,8 @@ impl Account {
         Ok(SignedIn { signed_in: true })
     }
 
-    /// Starts a new session, with `newest` instead of a given cookie. Puts
-    /// the cookie that replaces the used one there, also if a later step fails.
+    /// Starts a new session. `newest` takes precedence over a fixed cookie and
+    /// receives the rotated one, even if a later step fails.
     async fn renew(&self, newest: &mut Option<SecretString>) -> Result<(), Error> {
         let identity = match &self.login {
             Login::Keychain(keychain) => keychain.get()?,
@@ -291,14 +292,14 @@ impl Account {
             if signed_in {
                 return Ok(());
             }
-            // Without a redirect, it is the page to sign in.
+            // No redirect means we've landed on the sign-in page.
             let next = step.next.ok_or(Error::LoginRequired)?;
             url = self.http.page(next.as_str()).ok_or_else(elsewhere)?;
         }
         Err(Error::LoginRequired)
     }
 
-    /// Starts a new session and keeps the replaced cookie.
+    /// Starts a new session and saves the rotated cookie.
     pub(crate) async fn start(&self, session: &mut Session) -> Result<(), Error> {
         let mut newest = session.newest.clone();
         let renewed = self.renew(&mut newest).await;
@@ -312,7 +313,7 @@ impl Account {
         Ok(())
     }
 
-    /// A session that Doctolib accepts, for several requests.
+    /// Returns a valid session, renewing it if necessary.
     pub(crate) async fn ready(&self) -> Result<MutexGuard<'_, Session>, Error> {
         let mut session = self.session.lock().await;
         if !session.fresh() {
@@ -321,8 +322,7 @@ impl Account {
         Ok(session)
     }
 
-    /// The appointments of the account: those to come, or with `past` every one
-    /// of the past instead.
+    /// Upcoming appointments, or all past ones if `past` is set.
     pub async fn appointments(&self, past: bool) -> Result<Appointments, Error> {
         let old = self.session.lock().await.fresh();
         let mut session = self.ready().await?;
@@ -334,7 +334,7 @@ impl Account {
             }
         };
         match load().await {
-            // Doctolib can end a session earlier.
+            // Doctolib may have ended the session early.
             Err(Error::LoginRequired) if old => {
                 self.start(&mut session).await?;
                 load().await
@@ -348,7 +348,7 @@ impl Account {
         let old = self.session.lock().await.fresh();
         let mut session = self.ready().await?;
         let people = match self.persons().await {
-            // Doctolib can end a session earlier.
+            // Doctolib may have ended the session early.
             Err(Error::LoginRequired) if old => {
                 self.start(&mut session).await?;
                 self.persons().await?
@@ -363,7 +363,7 @@ impl Account {
         })
     }
 
-    /// Every appointment of the past, in a session that is there.
+    /// All past appointments. Requires an active session.
     async fn past(&self) -> Result<Appointments, Error> {
         let mut past = Vec::new();
         let (mut page, mut cursor) = (1, None);
@@ -371,7 +371,7 @@ impl Account {
             let mut query = vec![("past", "true".to_owned()), ("page", page.to_string())];
             query.extend(cursor.map(|cursor| ("cursor", cursor)));
             let data = self.http.get::<Answer>(PATH, &query).await?.data;
-            // An empty page is the end, whatever else it says.
+            // Stop at an empty page, no matter what the metadata says.
             let more = data.has_next_page == Some(true) && !data.done.is_empty();
             past.extend(self.own(data.done));
             if !more {
@@ -388,11 +388,11 @@ impl Account {
             confirmed: Vec::new(),
             pending: Vec::new(),
             past,
-            more: false,
+            has_more: false,
         })
     }
 
-    /// The appointments to come, in a session that is there.
+    /// Upcoming appointments. Requires an active session.
     pub(crate) async fn list(&self) -> Result<Appointments, Error> {
         let data = self.http.get::<Answer>(PATH, &[]).await?.data;
         let mut pending = self.own(data.pending);
@@ -403,7 +403,7 @@ impl Account {
             confirmed: self.own(data.confirmed),
             pending,
             past: Vec::new(),
-            more: data.has_next_page.unwrap_or(false),
+            has_more: data.has_next_page.unwrap_or(false),
         })
     }
 
@@ -416,7 +416,7 @@ impl Account {
 fn elsewhere() -> Error {
     Error::UnexpectedAnswer {
         path: "/auth/patient_de".to_owned(),
-        reason: "the sign-in leads to another site".to_owned(),
+        reason: "the sign-in redirected to another site".to_owned(),
     }
 }
 
@@ -427,7 +427,7 @@ mod tests {
     const VALUE: &str = "eyJhbGci.eyJleHAiOjE3OTg3NTYyMDB9.sig-na_ture";
 
     #[test]
-    fn finds_the_cookie_in_what_browsers_copy() {
+    fn extracts_the_cookie_from_copied_text() {
         let found = |text: &str| cookie(text).map(|found| found.expose_secret().to_owned());
         for text in [
             VALUE.to_owned(),
@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_end_of_a_token() {
+    fn reads_the_expiry_of_a_token() {
         assert_eq!(end(&VALUE.into()).unwrap().as_second(), 1_798_756_200);
         for token in ["", "a.b.c", "a.eyJhIjoxfQ.c", "a.eyJleHAiOjB9.c"] {
             assert_eq!(end(&token.into()), None, "{token}");
@@ -460,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_cookie_of_the_environment_first() {
+    fn prefers_the_cookie_from_the_environment() {
         let login = |session: &str| {
             Login::from_env(&|name| {
                 let value = if name == ENV_SESSION { session } else { "1" };
@@ -470,7 +470,7 @@ mod tests {
         assert!(matches!(login(VALUE), Login::Given(_)));
         assert!(!format!("{:?}", login(VALUE)).contains("eyJ"));
         assert!(matches!(login("nonsense"), Login::None));
-        // The keychain is turned off.
+        // The keychain is disabled.
         assert!(matches!(login(""), Login::None));
     }
 }

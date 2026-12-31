@@ -8,47 +8,50 @@ use serde::Serialize;
 use crate::output::{self, Format};
 use crate::text;
 
-/// How to copy the cookie, for the help.
-pub(crate) const HOW: &str = "\
-On macOS, `doctolib login` asks for your email and password, opens a window with
-Doctolib's sign-in page and fills them in. If Doctolib sends you a code, it asks
-for that too. If you save your email and password in the keychain, you need at
-most a code next time. Leave the email empty to sign in manually in the window.
+/// Instructions for copying the cookie, shown in the help.
+pub(crate) const HOW: &str =
+    "On macOS, `doctolib login` asks for your email and password, opens Doctolib's
+sign-in page in a small window and fills them in. If Doctolib emails you a code,
+you'll be asked for that too. Save your credentials in the keychain and next
+time you'll need a code at most. To sign in manually in the window, leave the
+email empty.
 
-If you use Firefox, sign in at https://www.doctolib.de, keep Firefox open, wait
-half a minute and run `doctolib login --from firefox`.
+With Firefox, sign in at https://www.doctolib.de, keep the browser open, wait
+30 seconds and run `doctolib login --from firefox`.
 
-On other systems or in a remote shell, use the session cookie of your browser:
+On other systems, or over SSH, copy the session cookie from your browser:
 
-1. Sign in at https://www.doctolib.de in your browser, then open this page
-   (it only shows technical text):
+1. Sign in at https://www.doctolib.de, then open this page. It only shows
+   technical data:
    https://www.doctolib.de/authn/patient/realms/doctolib-patient/.well-known/openid-configuration
-2. Open the developer tools and copy the cookie KEYCLOAK_IDENTITY:
+2. Open the developer tools and copy the KEYCLOAK_IDENTITY cookie:
    Safari:  Develop > Show Web Inspector > Storage > Cookies
    Chrome:  View > Developer > Developer Tools > Application > Cookies
    Firefox: Tools > Browser Tools > Web Developer Tools > Storage > Cookies
-   Or reload the page in the Network tab and copy the request as cURL.
-3. Pipe the clipboard to doctolib:
+   Alternatively, reload the page in the Network tab and copy the request as
+   cURL.
+3. Pipe the clipboard into doctolib:
    macOS:   pbpaste | doctolib login
    Linux:   wl-paste | doctolib login    (or: xclip -o -selection clipboard)
    Windows: Get-Clipboard | doctolib login
 
-Treat the cookie like a password: it gives access to your account. doctolib
-stores it in the keychain and only sends it to Doctolib. Clear the clipboard
-afterwards.";
+Treat this cookie like a password, because it gives access to your account.
+doctolib stores it in the keychain and sends it to Doctolib only. Clear your
+clipboard when you're done.";
 
-/// The result of `logout`.
+/// Result of `logout`.
 #[derive(Debug, Serialize)]
 pub(crate) struct SignedOut {
-    /// Whether there was a sign-in to remove.
+    /// Whether a sign-in was removed.
     pub(crate) removed: bool,
-    /// Whether there were an email and a password to remove.
+    /// Whether saved credentials were removed.
     pub(crate) password_removed: bool,
 }
 
-/// The text with the cookie. A terminal cuts long lines, and would show it.
+/// Reads the text containing the cookie. Terminals truncate long lines and
+/// would display it, so it has to be piped in.
 pub(crate) fn input(terminal: bool, mut from: impl Read) -> anyhow::Result<String> {
-    anyhow::ensure!(!terminal, "pass the cookie on stdin\n\n{HOW}");
+    anyhow::ensure!(!terminal, "pipe the cookie into this command\n\n{HOW}");
     let mut text = Vec::new();
     from.read_to_end(&mut text)?;
     Ok(String::from_utf8_lossy(&text).into_owned())
@@ -131,8 +134,8 @@ mod tests {
         assert!(keychain.device().unwrap().is_none());
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "Signed in.\nSigned out.\nYou were not signed in.\n\
-             Removed the saved email and password from the keychain.\n"
+            "Signed in.\nSigned out.\nYou weren't signed in.\nRemoved your saved email and password \
+             from the keychain.\n"
         );
     }
 }

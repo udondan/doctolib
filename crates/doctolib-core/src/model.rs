@@ -1,4 +1,4 @@
-//! What the client returns, for output as JSON or YAML.
+//! Data returned by the client, serialized as JSON or YAML.
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -8,51 +8,51 @@ use serde::{Deserialize, Serialize};
 use crate::age::AgeLimit;
 use crate::{Age, Error, Gender, Hours, Insurance, Weekday};
 
-/// What a text can be searched with.
+/// Results of a lookup by name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-pub struct Keywords {
-    /// The specialities that fit the text.
-    pub keywords: Vec<Keyword>,
-    /// The practitioners and practices whose name fits the text, anywhere in
-    /// the country.
+pub struct Lookup {
+    /// Matching specialties.
+    pub specialties: Vec<SpecialtyName>,
+    /// Practitioners and practices with a matching name, anywhere in the
+    /// country.
     pub profiles: Vec<Profile>,
 }
 
-/// A speciality, like dentists.
+/// A medical specialty, e.g. dentistry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-pub struct Keyword {
-    /// The name to search with, like `zahnmedizin`.
+pub struct SpecialtyName {
+    /// The identifier used in searches, e.g. `zahnmedizin`.
     pub slug: String,
     pub name: String,
 }
 
-/// A practitioner or a practice.
+/// A practitioner or practice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Profile {
-    /// The name, with title and first name.
+    /// Full name including title.
     pub name: String,
-    /// The speciality of a practitioner or the kind of a practice.
+    /// A practitioner's specialty, or the type of practice.
     pub kind: Option<String>,
     pub city: Option<String>,
-    /// The page on Doctolib, where appointments are booked.
+    /// Doctolib profile page, where appointments can be booked.
     pub url: Option<String>,
 }
 
-/// A place on the map, from OpenStreetMap.
+/// A location from OpenStreetMap.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Place {
-    /// The name with its region, like `Musterstadt, Hessen, Deutschland`.
+pub struct Location {
+    /// Name including the region, e.g. `Musterstadt, Hessen, Deutschland`.
     pub name: String,
-    /// The name alone, like `Musterstadt`. Doctolib knows towns by it and
-    /// finds more than in the area alone.
+    /// Name only, e.g. `Musterstadt`. Doctolib recognizes towns by name and
+    /// returns more results than for the area alone.
     pub town: String,
     pub latitude: f64,
     pub longitude: f64,
-    /// The area that is searched.
+    /// The search area.
     pub area: Area,
 }
 
-/// The borders of an area, in degrees.
+/// Boundaries of an area in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Area {
     pub south: f64,
@@ -61,56 +61,53 @@ pub struct Area {
     pub east: f64,
 }
 
-/// One page of the practitioners and practices at a place.
+/// One page of search results.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Search {
-    /// The speciality that was searched.
-    pub speciality: Keyword,
-    pub place: Place,
-    /// How many there are on all pages.
+    /// The specialty that was searched for.
+    pub specialty: SpecialtyName,
+    pub location: Location,
+    /// Total number of results across all pages.
     pub total: u64,
-    /// The number of the page, from 1.
+    /// Page number, starting at 1.
     pub page: u32,
-    /// The gender that was asked for. Doctolib does not filter by it, so
-    /// `total` counts everybody, and `results` has only those of this page
-    /// who fit.
+    /// The requested gender. Doctolib doesn't support this filter, so `total`
+    /// counts everyone and `results` only contains the matches on this page.
     pub gender: Option<Gender>,
-    /// The radius in km that was asked for. `total` counts those outside too,
-    /// and `results` has only those of this page within it.
+    /// The requested radius in km. `total` includes results outside it,
+    /// `results` only those on this page that are within it.
     pub radius: Option<u32>,
-    /// How many results of this page are left out, since the user blocked
-    /// them.
+    /// Number of results on this page hidden by the user's blocklist.
     pub blocked: usize,
     pub results: Vec<SearchResult>,
 }
 
-/// A practitioner or a practice at an address.
+/// A practitioner or practice at a specific address.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct SearchResult {
-    /// The name, with title and first name.
+    /// Full name including title.
     pub name: String,
-    pub speciality: Option<String>,
-    /// The gender of the practitioner. `None` for a practice, or if Doctolib
-    /// does not say.
+    pub specialty: Option<String>,
+    /// Gender of the practitioner. `None` for practices or if unknown.
     pub gender: Option<Gender>,
     pub address: Address,
-    /// How far it is from the place of the search in km, as the crow flies.
-    /// For a town, that is its center.
+    /// Straight-line distance from the search location in km. For a town,
+    /// measured from its center.
     pub distance: Option<f64>,
-    /// Codes like `de`.
+    /// Language codes, e.g. `de`.
     pub languages: Vec<String>,
-    /// The contract with the public health insurance. In France a sector
-    /// like `contracted_1`, in Germany
-    /// `akzeptiert_gesetzlich_versicherte_patient` if patients with it are
-    /// accepted. `None` if Doctolib does not say.
+    /// How the practice works with public health insurance. In France, a
+    /// sector such as `contracted_1`. In Germany,
+    /// `akzeptiert_gesetzlich_versicherte_patient` if it accepts publicly
+    /// insured patients. `None` if unknown.
     pub sector: Option<String>,
-    /// Whether video consultations can be booked.
+    /// Whether video consultations are available.
     pub telehealth: bool,
-    /// The kind of appointment that fits the search. `None` if none can be
-    /// booked online.
-    pub visit_reason: Option<MatchedReason>,
+    /// The appointment type Doctolib suggests for this search. `None` if
+    /// online booking isn't available.
+    pub appointment_type: Option<MatchedType>,
     pub practice_id: Option<u64>,
-    /// The page on Doctolib, where appointments are booked.
+    /// Doctolib profile page, where appointments can be booked.
     pub url: Option<String>,
 }
 
@@ -122,7 +119,7 @@ pub struct Address {
 }
 
 impl Address {
-    /// Reads an address like `Musterweg 1, 12345 Musterstadt`.
+    /// Parses an address such as `Musterweg 1, 12345 Musterstadt`.
     pub fn parse(text: &str) -> Option<Self> {
         let (street, town) = text.trim().rsplit_once(',')?;
         let (zipcode, city) = town.trim().split_once(' ')?;
@@ -136,15 +133,15 @@ impl Address {
     }
 }
 
-/// The kind of appointment that fits a search.
+/// The appointment type that matches a search.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
-pub struct MatchedReason {
+pub struct MatchedType {
     pub id: u64,
     pub name: String,
     pub new_patients: Option<bool>,
-    /// What it costs, mostly in Italy.
+    /// Price, mostly given in Italy.
     pub price: Option<Price>,
-    /// The calendars with its appointments.
+    /// Calendars that offer this type.
     pub agenda_ids: Vec<u64>,
 }
 
@@ -152,32 +149,32 @@ pub struct MatchedReason {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct Price {
     pub from: f64,
-    /// The highest price, the same as `from` if it is fixed. `None` if
-    /// Doctolib does not name one.
+    /// Upper end of the price range. Same as `from` for fixed prices, `None`
+    /// if unknown.
     pub to: Option<f64>,
 }
 
-/// The practices and the kinds of appointments of a profile.
+/// A profile with its practices and appointment types.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct ProfileDetails {
-    /// Its number on Doctolib.
+    /// Doctolib's ID for the profile.
     pub id: Option<u64>,
-    /// The name, with the title.
+    /// Name including title.
     pub name: String,
-    pub speciality: Option<String>,
-    /// The page on Doctolib, where appointments are booked.
+    pub specialty: Option<String>,
+    /// Doctolib profile page, where appointments can be booked.
     pub url: String,
-    /// The languages they speak, codes like `de`. Empty if they do not say.
+    /// Codes of the languages spoken, e.g. `de`. Empty if not specified.
     pub languages: Vec<String>,
     pub website: Option<String>,
-    /// How they describe themselves, in their own words.
+    /// The practice's own description.
     pub description: Option<String>,
-    /// Why there are no opening hours, languages and other details, if Doctolib
-    /// did not send them.
-    pub details_missing: Option<String>,
+    /// Why opening hours, languages and other details are missing, if Doctolib
+    /// didn't return them.
+    pub details_error: Option<String>,
     pub practices: Vec<Practice>,
-    pub visit_reasons: Vec<VisitReason>,
-    /// Whether there can be appointments that the practice has to confirm.
+    pub appointment_types: Vec<AppointmentType>,
+    /// Whether some slots may need to be confirmed by the practice.
     #[serde(skip)]
     pub on_request: bool,
 }
@@ -188,50 +185,48 @@ pub struct Practice {
     pub name: Option<String>,
     pub address: Address,
     pub phone: Option<String>,
-    /// The ways to pay that it names. Few practices do.
+    /// Accepted payment methods. Rarely specified.
     pub payment: Vec<String>,
-    /// The days on which it is open. Appointments can be at other times.
+    /// Opening hours by day. Appointments may be available at other times.
     pub opening_hours: Vec<Opening>,
-    /// Stations nearby with their lines.
+    /// Nearby transit stops and their lines.
     pub stations: Vec<String>,
-    /// Hints like the floor, parking and access without barriers, in the
-    /// language of the country.
+    /// Notes on the floor, parking and accessibility, in the local language.
     pub access: Vec<String>,
 }
 
-/// When a practice is open on a day.
+/// Opening hours on one day.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Opening {
     pub day: Weekday,
-    /// Like `08:00-12:00`.
+    /// Time ranges, e.g. `08:00-12:00`.
     pub ranges: Vec<String>,
 }
 
-/// A kind of appointment that can be booked online.
+/// An appointment type that can be booked online.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
-pub struct VisitReason {
+pub struct AppointmentType {
     pub id: u64,
     pub name: String,
-    /// The insurances it can be booked with: `public`, `private`. Empty if
-    /// Doctolib does not say.
+    /// Accepted insurance types: `public`, `private`. Empty if not specified.
     pub insurances: Vec<String>,
-    /// What it costs, mostly in Italy.
+    /// Price, mostly given in Italy.
     pub price: Option<Price>,
-    /// The calendars with its appointments.
+    /// Calendars that offer this type.
     pub agenda_ids: Vec<u64>,
-    /// The practices with these calendars.
+    /// Practices these calendars belong to.
     pub practice_ids: Vec<u64>,
-    /// Calendars that patients with an insurance cannot book, although it is
-    /// one of `insurances`, which other calendars accept.
+    /// Calendars that don't accept a certain insurance, even though others for
+    /// this type do.
     pub closed: Vec<Closed>,
-    /// Calendars that new patients of the practice cannot book.
-    pub closed_to_new: Vec<Closed>,
-    /// Which ages it is for. Calendars without a limit take everybody.
+    /// Calendars that don't accept new patients.
+    pub closed_to_new_patients: Vec<Closed>,
+    /// Age limits. Calendars without one accept all ages.
     pub ages: Vec<AgeLimit>,
 }
 
-impl VisitReason {
-    /// The calendars that a patient can book with an insurance, or with any.
+impl AppointmentType {
+    /// Calendars this patient can book. `None` for the insurance means any.
     pub fn calendars(
         &self,
         insurance: Option<Insurance>,
@@ -259,7 +254,7 @@ impl VisitReason {
         patients.retain(accepted);
         let open = |id: &u64| {
             patients.iter().any(|own| {
-                let new = new_patient && shut(&self.closed_to_new, *id, *own);
+                let new = new_patient && shut(&self.closed_to_new_patients, *id, *own);
                 !new && !refused(*id, *own) && !shut(&self.closed, *id, *own)
             })
         };
@@ -267,139 +262,138 @@ impl VisitReason {
     }
 }
 
-/// Calendars that some patients cannot book.
+/// Calendars that some patients can't book.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Closed {
-    /// `public` or `private`, if it is only for patients with this insurance.
+    /// `public` or `private` if this only applies to that insurance.
     pub insurance: Option<String>,
     pub agenda_ids: Vec<u64>,
 }
 
-/// The free appointments of a profile.
+/// Available appointments of a profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Slots {
-    /// The name of the practitioner or the practice.
+    /// Name of the practitioner or practice.
     pub name: String,
-    pub visit_reason: ReasonName,
-    /// The first day.
+    pub appointment_type: TypeName,
+    /// First day covered.
     #[schemars(with = "String")]
     pub from: Date,
-    /// The number of days.
+    /// Number of days covered.
     pub days: u32,
-    /// The free times on these days, in the local time of the practice.
+    /// Available start times in the practice's local time.
     pub slots: Vec<String>,
-    /// Who stands in for the practitioner at some of these times.
+    /// Substitutes who cover for the practitioner at some of these times.
     pub substitutes: Vec<Substitute>,
-    /// Times that can only be requested: the practice confirms or declines
-    /// them later. Only the website can request them.
+    /// Start times that can only be requested on the website. The practice
+    /// then accepts or declines the request.
     pub requests: Vec<String>,
-    /// The hours and weekdays that were asked for. Other times are left out.
+    /// The requested hours and weekdays. Other times are left out.
     pub hours: Option<Hours>,
-    /// The first free time after these days, if Doctolib names one.
+    /// First available start time after this period, if known.
     pub next_slot: Option<String>,
-    /// Whether the practice has not opened these days for booking yet, which
-    /// is not the same as fully booked.
+    /// True if the practice hasn't opened these days for booking yet, as
+    /// opposed to being fully booked.
     pub not_yet_open: bool,
-    /// The page on Doctolib, where appointments are booked.
+    /// Doctolib profile page, where appointments can be booked.
     pub url: String,
 }
 
-/// Somebody who stands in for the practitioner.
+/// Someone covering for the practitioner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Substitute {
     pub name: String,
-    /// The times when they do.
+    /// Start times of the appointments they cover.
     pub slots: Vec<String>,
 }
 
-/// A kind of appointment.
+/// An appointment type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-pub struct ReasonName {
+pub struct TypeName {
     pub id: u64,
     pub name: String,
 }
 
-/// The earliest free appointments with a speciality at a place.
+/// The earliest available appointments for a specialty at a location.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Earliest {
-    /// The speciality that was searched.
-    pub speciality: Keyword,
-    pub place: Place,
-    /// How many practitioners were checked.
+    /// The specialty that was searched for.
+    pub specialty: SpecialtyName,
+    pub location: Location,
+    /// Number of practitioners checked.
     pub checked: usize,
-    /// How many there are: those with a free appointment within
-    /// `within` days, or all if that is `null`.
+    /// Number of practitioners found: those with availability within `within`
+    /// days, or all of them if that is `null`.
     pub total: u64,
     pub within: Option<u32>,
-    /// The gender that was asked for. Doctolib does not filter by it, so
-    /// `total` counts everybody.
+    /// The requested gender. Doctolib doesn't support this filter, so `total`
+    /// counts everyone.
     pub gender: Option<Gender>,
-    /// The radius in km that was asked for. `total` counts those outside too.
+    /// The requested radius in km. `total` includes results outside it.
     pub radius: Option<u32>,
-    /// The insurance the appointments can be booked with, if one was asked
-    /// for.
+    /// The requested insurance type.
     pub insurance: Option<Insurance>,
-    /// Whether the appointments are only those that new patients can book.
+    /// Whether only appointments open to new patients are included.
     pub new_patient: bool,
-    /// The age that was asked for, like `6 years`.
+    /// The requested age, e.g. `6 years`.
     pub age: Option<String>,
-    /// The names of the kinds of appointments that were asked for. Empty if
-    /// it is the kind that Doctolib picks for the search.
-    pub reasons: Vec<String>,
-    /// The hours and weekdays that were asked for. Appointments at other times
-    /// do not count.
+    /// The requested appointment types. Empty if Doctolib's suggestion was
+    /// used.
+    pub appointment_types: Vec<String>,
+    /// The requested hours and weekdays. Appointments at other times are
+    /// ignored.
     pub hours: Option<Hours>,
-    /// The last day on which appointments were looked for, if hours or weekdays
-    /// were asked for. Somebody without a result can have a fitting one later.
+    /// Last day searched, if hours or weekdays were requested. Practitioners
+    /// without a result may still have a match after that.
     #[schemars(with = "Option<String>")]
     pub until: Option<Date>,
-    /// How far away the farthest one is that was checked, if not everybody was.
-    /// Somebody farther away can be missing for that reason alone.
+    /// Distance in km to the farthest practitioner checked, if some weren't.
+    /// Anyone farther away may be missing for that reason alone.
     #[serde(skip)]
     pub reach: Option<f64>,
-    /// How many of the checked are left out, since they have no such kind of
-    /// appointment, or none for that insurance or for new patients.
-    pub left_out: usize,
-    /// How many were not checked, since the user blocked them.
+    /// Number of practitioners checked who don't offer a matching appointment
+    /// type, or not for this insurance, age or new patients.
+    pub excluded: usize,
+    /// Number of practitioners skipped because of the user's blocklist.
     pub blocked: usize,
-    /// Whether everybody who can have the earliest appointment was checked.
-    /// If not, somebody else can have an earlier one.
+    /// Whether everyone who could have the earliest appointment was checked.
+    /// If not, someone else may have an earlier one.
     pub complete: bool,
-    /// The earliest appointment of each practitioner that has one, the
-    /// earliest first.
+    /// The earliest appointment of each practitioner who has one, sorted by
+    /// time.
     pub appointments: Vec<Appointment>,
 }
 
-/// The earliest free appointment of a practitioner.
+/// A practitioner's earliest available appointment.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Appointment {
-    /// In the local time of the practice.
+    /// Start time in the practice's local time.
     pub time: String,
-    /// Who stands in for the practitioner then. `None` if nobody does, or if
-    /// Doctolib does not say, like for later days.
+    /// Substitute covering for the practitioner. `None` if there is none or
+    /// it's unknown, which is usually the case for later dates.
     pub substitute: Option<String>,
-    /// Whether it can only be requested on the website, and the practice
-    /// confirms or declines it later.
-    pub request: bool,
+    /// True if the appointment can only be requested on the website. The
+    /// practice then accepts or declines the request.
+    pub on_request: bool,
     pub practitioner: SearchResult,
 }
 
-/// The appointments of the account.
+/// Appointments in the user's account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Appointments {
-    /// Confirmed, the next ones.
+    /// Upcoming appointments that are confirmed.
     pub confirmed: Vec<OwnAppointment>,
-    /// Requested, but not confirmed by the practice yet.
+    /// Requested appointments the practice hasn't confirmed yet.
     pub pending: Vec<OwnAppointment>,
-    /// In the past, the last ones first. Only there if asked for, and then the
-    /// others are not.
+    /// Past appointments, most recent first. Only included on request, in
+    /// which case the other lists are empty.
     pub past: Vec<OwnAppointment>,
-    /// Whether Doctolib has more to come than these.
-    pub more: bool,
+    /// Whether Doctolib has more upcoming appointments than listed here.
+    pub has_more: bool,
 }
 
 impl Appointments {
-    /// Only those for the patient with this name, or this part of it, in whole
+    /// Keeps only appointments for this patient. The name must match in whole
     /// words.
     pub fn only_for(mut self, name: &str) -> Result<Self, Error> {
         if name.trim().is_empty() {
@@ -413,7 +407,7 @@ impl Appointments {
     }
 }
 
-/// Whether somebody has this name, or this part of it, in whole words.
+/// Whether a person's name contains all words of `name`.
 pub(crate) fn called(person: Option<&str>, name: &str) -> bool {
     let person = person.unwrap_or_default().to_lowercase();
     let name = name.to_lowercase();
@@ -421,121 +415,121 @@ pub(crate) fn called(person: Option<&str>, name: &str) -> bool {
         .all(|word| person.split_whitespace().any(|part| part == word))
 }
 
-/// Documents of the account.
+/// Documents in the user's account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Documents {
     pub documents: Vec<Document>,
 }
 
-/// A document of the account, without what is in it.
+/// A document in the user's account, without its contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Document {
-    /// Its id, to save it.
+    /// ID for downloading the document.
     pub id: String,
     /// When it was shared or uploaded.
     pub created: String,
-    /// What it is, as Doctolib names it, like `prescription`.
+    /// Doctolib's name for the document type, e.g. `prescription`.
     pub kind: Option<String>,
     pub title: Option<String>,
     /// Who shared it.
     pub from: Option<String>,
-    /// Whom it is for.
+    /// The patient it belongs to.
     pub patient: Option<String>,
-    /// The type of the file, like `application/pdf`.
+    /// MIME type, e.g. `application/pdf`.
     pub content_type: Option<String>,
-    /// Whether nobody has opened it yet.
+    /// Whether it hasn't been opened yet.
     pub unread: bool,
-    /// Whether the user uploaded it.
+    /// Whether the user uploaded it themselves.
     pub uploaded: bool,
-    /// Where the file is.
+    /// Location of the file.
     #[serde(skip)]
     pub path: Option<String>,
 }
 
-/// An appointment of the account.
+/// An appointment in the user's account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct OwnAppointment {
-    /// Its number, to cancel it.
+    /// ID for canceling the appointment.
     pub id: Option<String>,
-    /// In the local time of the practice.
+    /// Start time in the practice's local time.
     pub start: String,
     pub end: Option<String>,
-    /// The name of the practitioner or the practice.
+    /// Name of the practitioner or practice.
     pub practitioner: String,
-    pub speciality: Option<String>,
-    /// Who stands in for the practitioner.
+    pub specialty: Option<String>,
+    /// Substitute covering for the practitioner.
     pub substitute: Option<String>,
-    /// The kind of appointment, if Doctolib says.
-    pub visit_reason: Option<String>,
-    /// Whom the appointment is for.
+    /// Appointment type, if known.
+    pub appointment_type: Option<String>,
+    /// The patient.
     pub patient: Option<String>,
-    /// Where the practice is.
+    /// Address of the practice.
     pub address: Option<Address>,
     pub canceled: bool,
     /// Whether the practice still has to confirm it.
     pub pending: bool,
-    /// The page of the practitioner on Doctolib.
+    /// The practitioner's Doctolib profile.
     pub url: Option<String>,
 }
 
-/// The people in the account, for whom appointments can be booked.
+/// People in the account who appointments can be booked for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct People {
     pub people: Vec<Person>,
 }
 
-/// Somebody in the account.
+/// A person in the account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Person {
     pub name: String,
-    /// Whether this is the owner of the account.
-    pub main: bool,
+    /// Whether this person owns the account.
+    pub account_holder: bool,
     pub insurance: Option<Insurance>,
-    /// In years.
+    /// Age in years.
     pub age: Option<u32>,
 }
 
-/// An appointment that Doctolib holds for the user, before it is booked.
+/// Details of a reserved appointment before it's booked.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct BookingPlan {
-    /// In the local time of the practice.
+    /// Start time in the practice's local time.
     pub start: String,
-    /// The name of the practitioner or the practice.
+    /// Name of the practitioner or practice.
     pub name: String,
     pub address: Address,
-    pub visit_reason: ReasonName,
-    /// Whom the appointment is for.
+    pub appointment_type: TypeName,
+    /// The patient.
     pub patient: String,
-    /// The address of the patient, if the practice wants it.
+    /// The patient's address, if the practice requires it.
     pub patient_address: Option<Address>,
     pub new_patient: bool,
     pub insurance: Option<Insurance>,
     pub price: Option<Price>,
-    /// Who stands in for the practitioner.
+    /// Substitute covering for the practitioner.
     pub substitute: Option<String>,
-    /// What the practice wants the patient to know.
+    /// Notices from the practice.
     pub notices: Vec<String>,
-    /// The page on Doctolib.
+    /// Doctolib profile page.
     pub url: String,
 }
 
-/// A successful sign-in.
+/// Result of a successful sign-in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SignedIn {
     pub signed_in: bool,
 }
 
-/// An error for machines.
+/// Machine-readable error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ErrorBody {
     pub error: String,
-    /// A stable name of the kind of error, like `blocked`.
+    /// Stable identifier of the error, e.g. `blocked`.
     pub status: String,
-    /// When requests are allowed again, if the error is about that.
+    /// When requests are allowed again, for errors caused by rate limits.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub retry_after: Option<Timestamp>,
-    /// What fits, if the error is about a choice.
+    /// Valid choices, for errors about an ambiguous or unknown choice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<String>,
 }
