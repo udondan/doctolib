@@ -618,7 +618,8 @@ async fn watched(command: WatchCommand, context: &Context, format: Format) -> an
         }
         WatchCommand::List => output::show(&watch::list()?, format, out, text::watches),
         WatchCommand::Check { id } => {
-            let found = watch::check(&reader(context.country).await?, id).await?;
+            let country = watch::country(id)?.unwrap_or(context.country);
+            let found = watch::check(&client(country).await?, id).await?;
             output::show(&found, format, out, text::news)?;
             let failed = found.results.iter().any(|result| result.error.is_some());
             anyhow::ensure!(!failed, "some saved searches couldn't be checked");
@@ -775,23 +776,18 @@ fn config(country: Country) -> Config {
 /// Client for a country. In Germany, it uses the user's session if they are
 /// signed in.
 async fn client(country: Country) -> anyhow::Result<Client> {
-    if country == Country::Germany {
-        return reader(country).await;
+    let config = config(country);
+    let client = Client::new(&config)?;
+    if country != Country::Germany {
+        return Ok(client);
     }
-    Ok(Client::new(&config(country))?)
-}
-
-/// Client that uses the user's session for all requests to Germany.
-async fn reader(country: Country) -> anyhow::Result<Client> {
-    let config = config(Country::Germany);
-    let german = Client::new(&config)?;
-    let account = Account::new(&german, &config, Login::from_env(&env))?;
-    let reader = account.reader(&german).await?;
+    let account = Account::new(&client, &config, Login::from_env(&env))?;
+    let reader = account.reader(&client).await?;
     // Keep quiet in cron jobs, which would send an email.
     let expired = matches!(reader, Reader::Expired(_)) && io::stderr().is_terminal();
     let note = "Your Doctolib session has expired. Searching anonymously.\n";
     eprint!("{}", if expired { note } else { "" });
-    Ok(reader.client().for_country(country)?)
+    Ok(reader.client())
 }
 
 /// Client for the country of `url`, or for `country` if the URL doesn't

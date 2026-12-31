@@ -401,12 +401,6 @@ impl Server {
         self.client.for_country(country)
     }
 
-    /// Client that uses the user's session for all requests to Germany.
-    async fn reader(&self, country: Country) -> Result<Client, Error> {
-        let reader = self.account.reader(&self.client).await?;
-        reader.client().for_country(country)
-    }
-
     /// The country from the call, or the user's default.
     fn country(&self, country: Option<Country>) -> Country {
         country.unwrap_or(self.context.country)

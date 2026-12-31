@@ -495,7 +495,7 @@ offer more to patients they know. It also means that Doctolib can link your sear
 Searches in France and Italy are always anonymous.
 
 If your session has expired, searches still work, but anonymously. To search anonymously without signing
-out, set `DOCTOLIB_NO_KEYCHAIN=1`.
+out, set `DOCTOLIB_NO_KEYCHAIN=1`. If you use `DOCTOLIB_SESSION`, unset it.
 
 ### Appointments
 

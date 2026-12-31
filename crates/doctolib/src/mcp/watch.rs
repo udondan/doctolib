@@ -113,7 +113,8 @@ impl Server {
         Parameters(params): Parameters<CheckParams>,
     ) -> CallToolResult {
         let found = async {
-            let client = self.reader(self.context.country).await?;
+            let country = watch::country(params.id).map_err(plain)?;
+            let client = self.client(self.country(country)).await?;
             watch::check(&client, params.id).await.map_err(plain)
         };
         respond(found.await, |found| {

@@ -10,8 +10,9 @@ instead of opening a public issue.
 
 You can search without an account, in which case no cookies are sent. Once you're signed
 in, all requests to doctolib.de use your session, so Doctolib can link your searches to
-your account. To avoid that, sign out or set `DOCTOLIB_NO_KEYCHAIN=1`. Your sign-in is
-never used for doctolib.fr or doctolib.it, even if you search there.
+your account. To avoid that, sign out or set `DOCTOLIB_NO_KEYCHAIN=1`, and unset
+`DOCTOLIB_SESSION` if you use it. Your sign-in is never used for doctolib.fr or
+doctolib.it, even if you search there.
 
 `doctolib login` stores a single cookie, `KEYCLOAK_IDENTITY`. Treat it like a password,
 because it gives access to your Doctolib account.
