@@ -56,6 +56,7 @@ For Claude Desktop, add the server to `claude_desktop_config.json`:
 | `doctolib_keywords` | Specialities, practitioners and practices that fit a text |
 | `doctolib_appointments` | Your own appointments, with a login |
 | `doctolib_people` | The people your account can book for, with a login |
+| `doctolib_documents`, `doctolib_download_documents` | List and save your documents, if you allow it |
 | `doctolib_book` | Books an appointment, if you allow it |
 | `doctolib_cancel` | Cancels an appointment, if you allow it |
 | `doctolib_block`, `doctolib_unblock`, `doctolib_blocklist` | The practitioners and practices to leave out |

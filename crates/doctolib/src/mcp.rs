@@ -7,6 +7,7 @@
 
 mod blocklist;
 mod booking;
+mod documents;
 mod watch;
 
 use std::sync::Arc;
@@ -62,7 +63,8 @@ pub(crate) async fn serve(
         tool_router: Server::tool_router()
             + Server::booking_router()
             + Server::blocklist_router()
-            + Server::watch_router(),
+            + Server::watch_router()
+            + Server::documents_router(),
     };
     let server = server.serve(rmcp::transport::stdio()).await;
     let server = server.context("cannot start the MCP server")?;

@@ -122,7 +122,10 @@ fn keeps_settings() {
     doctolib(&["config", "set", "insurance", "private"]);
     doctolib(&["config", "set", "output", "text"]);
     let (shown, _) = doctolib(&["config"]);
-    assert!(shown.starts_with("country        fr  (file)\n"), "{shown}");
+    assert!(
+        shown.starts_with("country          fr  (file)\n"),
+        "{shown}"
+    );
 
     // Germany has insurances, and the option for the country wins.
     let slots = ["--country", "de", "slots", "/x/erika-muster"];
@@ -539,6 +542,46 @@ async fn keeps_a_blocklist() {
     assert!(error.contains("is not valid"), "{error}");
     let (shown, _) = doctolib(&["profile", page]).await;
     assert!(shown.starts_with("Praxis Muster\n"), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_and_saves_documents() {
+    let (url, _) = practice(false, false).await;
+    let home = tempfile::tempdir().unwrap();
+    let to = home.path().join("files");
+    let to = to.to_str().unwrap();
+    let doctolib = async |args: &[&str]| {
+        let args = [&["-o", "text", "documents"], args].concat();
+        let mut command = command(home.path(), &url, &args);
+        command.env("DOCTOLIB_SESSION", "eyJhbGci.x.sig");
+        let output = run(command).await;
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let mia = "1a2b3c4d  2027-01-31  prescription, Dr. Erika Muster, for Mia, unread\n";
+    let (list, _) = doctolib(&[]).await;
+    assert_eq!(list, format!("{mia}5e6f7a8b  soon  uploaded by you\n"));
+    let (list, _) = doctolib(&["--for", "Mia", "--since", "2027-01-31"]).await;
+    assert_eq!(list, mia);
+    let (none, _) = doctolib(&["--kind", "invoice"]).await;
+    assert_eq!(none, "No documents.\n");
+
+    let name = "2027-01-31 prescription Dr Erika Muster 1a2b3c4d.pdf";
+    let (saved, error) = doctolib(&["download", "1a2b", "--to", to]).await;
+    assert_eq!(saved, format!("Saved: {to}/{name}\n"), "{error}");
+    let file = home.path().join("files").join(name);
+    assert_eq!(std::fs::read(&file).unwrap(), b"%PDF-1.7");
+    let (again, _) = doctolib(&["download", "--unread", "--to", to]).await;
+    assert_eq!(again, format!("Already there: {to}/{name}\n"));
+    let (none, _) = doctolib(&["download", "--kind", "invoice", "--to", to]).await;
+    assert_eq!(none, "No documents.\n");
+    let (_, error) = doctolib(&["download"]).await;
+    assert!(error.contains("name the documents to save"), "{error}");
+    let (_, error) = doctolib(&["download", "--all", "--to", to]).await;
+    assert!(error.contains("the document has no file"), "{error}");
+    let file = file.to_str().unwrap();
+    let (_, error) = doctolib(&["download", "--all", "--to", file]).await;
+    assert!(error.contains("cannot write"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

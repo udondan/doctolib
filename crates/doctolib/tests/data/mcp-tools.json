@@ -1072,6 +1072,206 @@
     }
   },
   {
+    "name": "doctolib_documents",
+    "title": "Documents of the user",
+    "description": "Lists the documents in the user's account on Doctolib in Germany, like prescriptions and invoices, each with its day, kind, practice and the person it is for, not what is in them. These are health data, so use it only if the task needs them. To read one, save it with doctolib_download_documents. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_documents on`, and with login_required without a sign-in: call doctolib_login.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "kind": {
+          "description": "Only this kind, as in the `kind` of the documents, like `prescription`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "person": {
+          "description": "Only those of this person: a first name or a whole name, like `Mia`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
+          "description": "Only those from this day on, like `2027-01-31`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unread": {
+          "default": false,
+          "description": "Only those that the user has not opened yet. Default: false.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Document": {
+          "description": "A document of the account, without what is in it.",
+          "properties": {
+            "content_type": {
+              "description": "The type of the file, like `application/pdf`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created": {
+              "description": "When it was shared or uploaded.",
+              "type": "string"
+            },
+            "from": {
+              "description": "Who shared it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Its id, to save it.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "What it is, as Doctolib names it, like `prescription`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patient": {
+              "description": "Whom it is for.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unread": {
+              "description": "Whether nobody has opened it yet.",
+              "type": "boolean"
+            },
+            "uploaded": {
+              "description": "Whether the user uploaded it.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "created",
+            "kind",
+            "title",
+            "from",
+            "patient",
+            "content_type",
+            "unread",
+            "uploaded"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "documents": {
+          "items": {
+            "$ref": "#/$defs/Document"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "documents"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Documents of the user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "doctolib_download_documents",
+    "title": "Save documents of the user",
+    "description": "Saves documents of the user from Doctolib as files in a directory on the computer that runs this server, and returns their paths. Get the ids from doctolib_documents. Files that are there already stay as they are. Doctolib may mark the documents as read. It fails with not_enabled until the user allows it in a terminal with `doctolib config set agent_documents on`, and with login_required without a sign-in.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "directory": {
+          "description": "The absolute path of the directory for the files. It is created if it\nis not there.",
+          "type": "string"
+        },
+        "ids": {
+          "description": "The `id` of each document from `doctolib_documents`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids",
+        "directory"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "SavedFile": {
+          "description": "The file of a document.",
+          "properties": {
+            "existed": {
+              "description": "Whether the file was there before, and was left as it is.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "The id of the document.",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "path",
+            "existed"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/SavedFile"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Save documents of the user",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "doctolib_earliest",
     "title": "Earliest free appointments",
     "description": "Finds the earliest free appointments with a speciality at a place, one for each practitioner, the earliest first, with the url to book. It checks up to `check` practitioners, about one per second (two with an insurance), and starts with those who have an appointment until tomorrow. If `complete` is false, somebody else can have an earlier appointment: tell the user, or call it again with a larger `check`. It looks at the kinds of appointments in `reasons`, else at the one Doctolib picks for the search. With `insurance` or `new_patient`, it leaves out appointments that they cannot book and counts them in `left_out`; without, check that with doctolib_profile.",

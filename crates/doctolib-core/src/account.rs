@@ -299,7 +299,7 @@ impl Account {
     }
 
     /// Starts a new session and keeps the replaced cookie.
-    async fn start(&self, session: &mut Session) -> Result<(), Error> {
+    pub(crate) async fn start(&self, session: &mut Session) -> Result<(), Error> {
         let mut newest = session.newest.clone();
         let renewed = self.renew(&mut newest).await;
         match (&self.login, newest) {
