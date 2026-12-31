@@ -229,7 +229,7 @@ enum Command {
     ///
     /// While you're signed in, searches on that site use your session too, so
     /// Doctolib can link them to your account.
-    #[command(after_help = account::how())]
+    #[command(after_help = account::how(help::country(&env)))]
     Login(LoginArgs),
     /// Sign out of doctolib. Your browser stays signed in.
     Logout {
@@ -801,10 +801,7 @@ impl From<Insurance> for doctolib_core::Insurance {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    // Paths don't have to be valid UTF-8.
-    let args = std::env::args_os().skip(1);
-    let args = args.map(|arg| arg.to_string_lossy().into_owned());
-    help::language(args, &env).set();
+    help::language(help::arguments(), &env).set();
     completion::complete(|| help::texts(Cli::command()));
     let cli: Cli = help::parse();
     if let Some(lang) = cli.global.lang {
@@ -922,7 +919,7 @@ async fn login(args: LoginArgs, country: Country, format: Format) -> anyhow::Res
         let cookie = window::sign_in(&config.base_url, keychain).await?;
         return account::login(&config, Ok(keychain.clone()), &cookie, format, out).await;
     }
-    let text = account::input(terminal, io::stdin())?;
+    let text = account::input(country, terminal, io::stdin())?;
     account::login(&config, keychain, &text, format, out).await
 }
 
